@@ -7,6 +7,7 @@ isn't the person's own (never when the engine is simply down).
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse, urlunparse
 
 from fastapi import APIRouter, Form, Request
@@ -18,17 +19,23 @@ from dialo_intel.digest import build_digest
 from dialo_intel.engine_client import EngineClient, EngineError, meeting_ref, parse_time
 from dialo_intel.hubspot import valid_deal_id
 from dialo_intel import meeting_view as view
+from dialo_intel.call_stats import call_stats, clock
+from dialo_intel.scheduler import GRACE, RecordingPlanner
 from dialo_intel.transcript_export import FORMATS
-from dialo_intel.sharing import invited, meeting_key, meeting_time, was_in
+from dialo_intel.sharing import invited, meeting_key, meeting_time, same_meeting, was_in
 from dialo_intel.service import DialoService, is_settled
 from dialo_intel.transcript import render_for_prompt
-from dialo_intel.web_calendar import UPCOMING_STATES
+from dialo_intel.web_calendar import UPCOMING_STATES, upcoming, with_plans
 from dialo_intel.web_common import Pages, current_user, go, require
 
 ALLOWED_MEETING_HOSTS = ("teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft", "meet.google.com", "zoom.us")
 MAX_TRANSCRIPT_LINES_ON_PAGE = 1500
 LIVE_STATES = {"requested", "joining", "awaiting_admission", "active", "stopping"}
 NOT_FOUND = "That meeting doesn't exist, or it isn't yours."
+MISSED_FOR = timedelta(days=14)            # how far back calendar meetings without a recording are listed
+COMING_UP = 3
+ENGINE_PAGE = 100                          # the most rows the engine returns at once
+NOT_SENT = "The notetaker wasn't sent: Dialo or the meeting engine wasn't running"
 
 
 def clean_meeting_url(url: str) -> str | None:
@@ -57,6 +64,14 @@ class MeetingAccess:
     def own(self, request: Request) -> EngineClient:
         return self.accounts.engine_for(current_user(request))
 
+    @staticmethod
+    def rows_of(engine: EngineClient) -> list[dict]:
+        """A person's latest meetings plus their calendar meetings (the engine pages at 100 rows)."""
+        rows = {r.get("id"): r for r in engine.meetings(limit=ENGINE_PAGE)}
+        for row in engine.planned_meetings(limit=ENGINE_PAGE):
+            rows.setdefault(row.get("id"), row)
+        return list(rows.values())
+
     def __call__(self, request: Request, meeting_id: int, write: bool = False) -> tuple[EngineClient, dict]:
         user, own = current_user(request), self.own(request)
         try:
@@ -76,7 +91,7 @@ class MeetingAccess:
 
     def _may_read(self, user, own: EngineClient, row: dict) -> bool:
         return (user.can("team.read") or (user.vouched and invited(row, user.email))
-                or was_in(own.meetings(limit=200), row))
+                or was_in(self.rows_of(own), row))
 
     def shared_with(self, own_rows: list[dict], user) -> list[dict]:
         """Colleagues' recordings of meetings this person was in (and didn't record themselves)."""
@@ -122,33 +137,60 @@ def _history(row: dict) -> list[dict]:
             for s in steps if isinstance(s, dict) and s.get("to")]
 
 
+def _planned(rows: list[dict]) -> list[dict]:
+    return [r for r in rows if r.get("id") is not None and (r.get("status") or "").lower() in UPCOMING_STATES]
+
+
+def _missed(planned: list[dict], recorded: list[dict], planner: RecordingPlanner, now: datetime) -> list[dict]:
+    """Calendar meetings of the last two weeks that nobody recorded, with Dialo's reason."""
+    gone = [r for r in planned if (at := meeting_time(r)) is not None and now - MISSED_FOR <= at < now - GRACE
+            and not any(same_meeting(r, rec) for rec in recorded)]
+    plans = planner.plans.plans_for(r["id"] for r in gone)
+    return [{**r, "dialo_reason": (plans[r["id"]]["reason"] if r["id"] in plans and not plans[r["id"]]["record"]
+                                   else NOT_SENT)} for r in gone]
+
+
+def _entry(service: DialoService, accounts: Accounts, row: dict, user, analyses: dict) -> dict:
+    missed = row.get("dialo_reason")
+    ref = meeting_ref(row)
+    return {"row": row, "ref": ref, "when": ref.started_at or meeting_time(row), "analysis": analyses.get(str(row["id"])),
+            "busy": service.is_busy(int(row["id"])), "by": _recorded_by(accounts, row, user),
+            "status": "not_recorded" if missed else view.display_status(row),
+            "reason": missed or view.not_recorded(row) or "", "link": not missed}
+
+
 def meetings_router(service: DialoService, accounts: Accounts, settings: Settings, page: Pages,
-                    access: MeetingAccess) -> APIRouter:
+                    access: MeetingAccess, planner: RecordingPlanner) -> APIRouter:
     router = APIRouter()
 
     @router.get("/", response_class=HTMLResponse)
     def index(request: Request, q: str = "", platform: str = "", status: str = ""):
-        rows, problem, user = [], "", current_user(request)
+        rows, planned, problem, user = [], [], "", current_user(request)
         q, platform, status = q.strip()[:100], platform.strip().lower()[:20], status.strip().lower()[:30]
         try:
-            rows = access.own(request).meetings(limit=50)
+            own = access.own(request)
+            rows = own.meetings(limit=50)
             service.store.remember_meetings(rows)
+            planned = own.planned_meetings()
         except EngineError as error:
             problem = str(error)
-        shared = [r for r in access.shared_with(rows, user) if (r.get("status") or "").lower() not in UPCOMING_STATES]
-        past = sorted([r for r in rows if r.get("id") is not None
-                       and (r.get("status") or "").lower() not in UPCOMING_STATES] + shared,
+        now = datetime.now(timezone.utc)
+        planned = list({r["id"]: r for r in _planned(rows) + _planned(planned)}.values())
+        shared = [r for r in access.shared_with(rows + planned, user)
+                  if (r.get("status") or "").lower() not in UPCOMING_STATES]
+        recorded = [r for r in rows if r.get("id") is not None
+                    and (r.get("status") or "").lower() not in UPCOMING_STATES] + shared
+        past = sorted(recorded + _missed(planned, recorded, planner, now),
                       key=lambda r: str(meeting_time(r) or ""), reverse=True)
         analyses = service.store.get_many(r["id"] for r in past)
-        shown = [r for r in past if view.matches(r, q, platform, status)]
-        meetings = [{"row": r, "ref": meeting_ref(r), "analysis": analyses.get(str(r["id"])),
-                     "busy": service.is_busy(int(r["id"])), "by": _recorded_by(accounts, r, user)} for r in shown]
-        upcoming = sum(1 for r in rows if (r.get("status") or "").lower() in UPCOMING_STATES)
-        return page(request, "index.html", meetings=meetings, upcoming=upcoming, problem=problem, total=len(past),
+        entries = [_entry(service, accounts, r, user, analyses) for r in past]
+        shown = [e for e in entries if view.matches(e["row"], q, platform, status, e["status"])]
+        return page(request, "index.html", meetings=shown, problem=problem, total=len(entries),
+                    coming_up=with_plans(upcoming(planned, now), planner, accounts)[:COMING_UP],
                     bot_name=settings.bot_name, hubspot_live=bool(settings.hubspot_token),
                     q=q, platform=platform, status=status,
                     platforms=sorted({(r.get("platform") or "").lower() for r in past if r.get("platform")}),
-                    statuses=sorted({(r.get("status") or "").lower() for r in past if r.get("status")}))
+                    statuses=sorted({e["status"] for e in entries if e["status"]}))
 
     @router.post("/join")
     def join(request: Request, meeting_url: str = Form(...)):
@@ -174,9 +216,11 @@ def meetings_router(service: DialoService, accounts: Accounts, settings: Setting
             recording = None
         user, status = current_user(request), (row.get("status") or "").lower()
         shown = lines[:MAX_TRANSCRIPT_LINES_ON_PAGE]
+        stats = call_stats(lines, source)
         mine = row.get("user_id") in (None, user.engine_user_id)
         return page(request, "meeting.html", recorded_by=_recorded_by(accounts, row, user),
                     blocks=view.transcript_blocks(shown, source), facts=view.facts(row, lines),
+                    stats=stats, clock=clock,
                     people=_people(row, lines), history=_history(row), formats=tuple(FORMATS),
                     questions=service.store.questions(user.id, f"meeting:{meeting_id}", limit=5), ref=meeting_ref(row), stored=service.store.get(meeting_id), source=source,
                     status=status, live=status in LIVE_STATES, recording=recording,

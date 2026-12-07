@@ -114,11 +114,11 @@ def test_people_in_the_meeting_cannot_change_it(world):
 def test_the_meeting_page_shows_who_was_there_and_the_timeline(world):
     world.operator_engine.rows = [{**ROW, "data": {
         "attendees": [{"name": "Ana", "email": "ana@acme.test", "partstat": "ACCEPTED"}],
-        "completion_reason": "stopped_by_user",
+        "completion_reason": "stopped",
         "status_transition": [{"to": "awaiting_admission", "timestamp": "2026-12-07T10:25:40Z"},
                               {"to": "active", "timestamp": "2026-12-07T10:26:01Z"}]}}]
     page = world.client(ADMIN).get("/meetings/6").text
-    assert "Sam" in page and "ana@acme.test" in page and "accepted" in page and "stopped by user" in page
+    assert "Sam" in page and "ana@acme.test" in page and "accepted" in page and "Stopped from Dialo" in page
     assert "12 min" in page and 'class="seg"' in page and "spk0" in page
     assert "awaiting admission" in page and "active" in page
 
@@ -290,6 +290,6 @@ def test_meetings_list_search_and_filters(world):
     assert "/meetings/6" in page and "/meetings/7" in page and 'data-href="/meetings/7"' in page
     assert "/meetings/7" in admin.get("/?q=globex").text and "/meetings/6" not in admin.get("/?q=globex").text
     assert "/meetings/6" in admin.get("/?platform=teams").text and "/meetings/7" not in admin.get("/?platform=teams").text
-    failed = admin.get("/?status=failed").text
+    failed = admin.get("/?status=not_recorded").text
     assert "/meetings/7" in failed and "/meetings/6" not in failed and "1 of 2" in failed
     assert "No meetings match" in admin.get("/?q=nothing-like-this").text

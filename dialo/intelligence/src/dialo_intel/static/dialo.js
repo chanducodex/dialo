@@ -65,7 +65,7 @@
 
   // Transcript: play from a line, search, and show one speaker.
   var player = document.getElementById("player");
-  $(".seg .when[data-seek]").forEach(function (button) {
+  $("[data-seek]").forEach(function (button) {     // transcript lines and the Who talked timeline
     button.addEventListener("click", function () {
       if (!player) { return; }
       player.currentTime = parseFloat(button.getAttribute("data-seek")) || 0;

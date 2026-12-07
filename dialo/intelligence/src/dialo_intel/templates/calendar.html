@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_plan.html" import decision, switch %}
 {% block title %}Calendar{% endblock %}
 {% block content %}
 <h1>Calendar</h1>
@@ -17,18 +18,24 @@
     </div>
   </div>
   {% if status.last_error %}<div class="banner err small" style="margin-top:12px">The last check failed: {{ status.last_error }}</div>{% endif %}
-  <form method="post" action="/calendar/auto-join" class="row" style="margin-top:12px">
-    <label><input type="checkbox" name="auto_join" {{ 'checked' if config.auto_join }}> Send {{ bot_name }} to my meetings automatically</label>
-    <button class="btn ghost">Save</button>
+</div>
+
+<div class="card">
+  <h2>Which meetings {{ bot_name }} records</h2>
+  <form method="post" action="/calendar/rule">
+    {% for key, label in rules.items() %}<label class="choice"><input type="radio" name="rule" value="{{ key }}" {{ 'checked' if key == rule }}> {{ label }}</label>{% endfor %}
+    <button class="btn ghost" style="margin-top:8px">Save</button>
   </form>
+  <p class="muted small" style="margin:10px 0 0">One notetaker per meeting: when colleagues are invited too, only one {{ bot_name }} joins and everyone who was in the meeting gets the recording. Switch any single meeting on or off below.</p>
 </div>
 
 <div class="card">
   <h2>Upcoming meetings</h2>
-  {% if meetings %}<table><tr><th>When</th><th>Meeting</th><th>Notetaker</th></tr>
-  {% for m in meetings %}<tr><td class="small">{{ m.at|local }}</td>
-    <td><strong>{{ m.ref.title or (m.ref.platform|capitalize ~ " meeting") }}</strong><br><span class="muted small">{{ m.ref.platform }}</span></td>
-    <td>{% if config.auto_join and m.auto_join %}<span class="pill good">Joins</span>{% else %}<span class="pill">Won't join</span>{% endif %}</td></tr>{% endfor %}
+  {% if meetings %}<table class="upcoming"><tr><th>When</th><th>Meeting</th><th>Notetaker</th><th></th></tr>
+  {% for m in meetings %}<tr><td class="small nowrap">{{ m.at|local("%a %d %b, %H:%M") if m.at else "No time" }}</td>
+    <td><strong>{{ m.ref.title or (m.ref.platform|capitalize ~ " meeting") }}</strong><br><span class="muted small">{{ m.ref.platform|capitalize or "No meeting link" }}</span></td>
+    <td>{{ decision(m, bot_name) }}</td>
+    <td class="nowrap">{{ switch(m, "/calendar") }}</td></tr>{% endfor %}
   </table>{% else %}<p class="muted">No upcoming online meetings in your calendar.</p>{% endif %}
 </div>
 {% endif %}
@@ -45,7 +52,8 @@
       <input type="url" name="ics_url" placeholder="https://outlook.office365.com/owa/calendar/…/calendar.ics" autocomplete="off" required style="flex:1; min-width:320px">
       <button class="btn">{{ 'Replace' if config.ics_url_set else 'Connect' }}</button>
     </div>
-    <label class="small"><input type="checkbox" name="auto_join" checked> Send {{ bot_name }} to my meetings automatically</label>
+    {% if not config.ics_url_set %}<p class="small" style="margin:10px 0 4px"><strong>Record</strong></p>
+    {% for key, label in rules.items() %}<label class="choice small"><input type="radio" name="rule" value="{{ key }}" {{ 'checked' if key == rule }}> {{ label }}</label>{% endfor %}{% endif %}
   </form>
   <p class="muted small">Google Calendar works too: Settings → your calendar → <em>Secret address in iCal format</em>.</p>
 </div>

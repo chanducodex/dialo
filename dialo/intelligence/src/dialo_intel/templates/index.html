@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_plan.html" import decision, switch %}
 {% block title %}Meetings{% endblock %}
 {% block content %}
 <div class="card">
@@ -11,11 +12,20 @@
 
 {% if problem %}<div class="banner err">{{ problem }}</div>{% endif %}
 
-<div class="card row" style="justify-content:space-between">
-  {% if upcoming %}<span><strong>{{ upcoming }}</strong> upcoming meeting{{ '' if upcoming == 1 else 's' }} from your calendar.</span>
-  <a href="/calendar">See what {{ bot_name }} will join</a>
-  {% else %}<span class="muted">Connect your Outlook calendar and {{ bot_name }} joins your meetings by itself.</span>
-  <a href="/calendar">Connect your calendar</a>{% endif %}
+<div class="card">
+  <div class="row" style="justify-content:space-between; margin-bottom:6px">
+    <h2 style="margin:0">Coming up</h2>
+    <a class="small" href="/calendar">{{ 'All upcoming meetings and your recording rule' if coming_up else 'Connect your calendar' }}</a>
+  </div>
+  {% if coming_up %}<table class="upcoming">
+    {% for m in coming_up %}<tr>
+      <td class="small nowrap">{{ m.at|local("%a %d %b, %H:%M") if m.at else "No time" }}<br><span class="muted">{{ m.at|ago }}</span></td>
+      <td><strong>{{ m.ref.title or (m.ref.platform|capitalize ~ " meeting") }}</strong><br><span class="muted small">{{ m.ref.platform|capitalize or "No meeting link" }}</span></td>
+      <td>{{ decision(m, bot_name) }}</td>
+      <td class="nowrap">{{ switch(m, "/") }}</td>
+    </tr>{% endfor %}
+  </table>
+  {% else %}<p class="muted small" style="margin:0">Nothing planned. Connect your Outlook calendar and {{ bot_name }} joins your meetings by itself: one notetaker per meeting, however many colleagues are invited.</p>{% endif %}
 </div>
 
 <div class="card">
@@ -36,12 +46,12 @@
   <table>
     <tr><th>Meeting</th><th>When</th><th>Length</th><th>Status</th><th>Lead score</th><th>Sentiment</th></tr>
     {% for m in meetings %}
-    <tr data-href="/meetings/{{ m.row.id }}">
-      <td><a class="meeting-title" href="/meetings/{{ m.row.id }}">{{ m.ref.title or (m.ref.platform|capitalize ~ " meeting " ~ m.ref.native_id) }}</a><br>
+    <tr {% if m.link %}data-href="/meetings/{{ m.row.id }}"{% else %}class="muted-row"{% endif %}>
+      <td>{% if m.link %}<a class="meeting-title" href="/meetings/{{ m.row.id }}">{{ m.ref.title or (m.ref.platform|capitalize ~ " meeting " ~ m.ref.native_id) }}</a>{% else %}<span class="meeting-title">{{ m.ref.title or (m.ref.platform|capitalize ~ " meeting") }}</span>{% endif %}<br>
         <span class="muted small">{{ m.ref.platform|capitalize }} · #{{ m.row.id }}</span>{% if m.by %} <span class="pill">Recorded by {{ m.by }}</span>{% endif %}</td>
-      <td class="small">{{ m.ref.started_at|local("%d %b, %H:%M") }}<br><span class="muted">{{ m.ref.started_at|ago }}</span></td>
+      <td class="small">{{ m.when|local("%d %b, %H:%M") }}<br><span class="muted">{{ m.when|ago }}</span></td>
       <td class="small">{{ duration(m.ref.started_at, m.ref.ended_at) or "—" }}</td>
-      <td class="small"><span class="dot {{ status_tone(m.row.status) }}"></span>{{ status_label(m.row.status) }}</td>
+      <td class="small"><span class="dot {{ status_tone(m.status) }}"></span>{{ status_label(m.status) }}{% if m.reason %}<br><span class="muted">{{ m.reason }}</span>{% endif %}</td>
       <td>{% if m.analysis %}<span class="pill {{ 'hot' if m.analysis.analysis.lead_score.score >= 70 else ('warn' if m.analysis.analysis.lead_score.score >= 40 else '') }}">{{ m.analysis.analysis.lead_score.score }}</span>
           {% elif m.busy %}<img class="loader" src="/brand/dialo-loader.svg" alt="Analysing"> <span class="small muted">analysing…</span>{% else %}<span class="muted">—</span>{% endif %}</td>
       <td class="small">{% if m.analysis %}{{ m.analysis.analysis.sentiment.overall }}{% else %}<span class="muted">—</span>{% endif %}</td>

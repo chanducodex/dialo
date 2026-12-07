@@ -80,6 +80,16 @@ class EngineClient:
     def meeting(self, meeting_id: int) -> dict:
         return dict(self._get(f"/meetings/{meeting_id}"))
 
+    def planned_meetings(self, limit: int = 100) -> list[dict]:
+        """Calendar meetings that haven't started: the engine sends a notetaker to each armed one."""
+        payload = self._get(f"/meetings?status=scheduled&limit={int(limit)}")
+        rows = payload.get("meetings", payload) if isinstance(payload, dict) else payload
+        return list(rows or [])
+
+    def set_auto_join(self, meeting_id: int, on: bool) -> dict:
+        """Arm (or disarm) one planned meeting. The engine marks it as set by hand, so calendar sync keeps it."""
+        return self._send("PATCH", f"/meetings/{int(meeting_id)}", {"auto_join": bool(on)})
+
     def segments(self, meeting_id: int) -> list[dict]:
         payload = self._get(f"/transcripts/by-id/{meeting_id}")
         return list(payload.get("segments", []) if isinstance(payload, dict) else [])

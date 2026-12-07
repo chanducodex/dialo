@@ -1,0 +1,16 @@
+{% macro decision(m, bot_name) -%}
+  {%- if m.plan is none %}<span class="pill">Checking…</span>
+  {%- elif m.plan.record %}<span class="pill good">{{ bot_name }} joins</span>
+  {%- elif m.recorder %}<span class="pill">{{ m.recorder }} records it</span>
+  {%- else %}<span class="pill">Not recording</span>{% endif %}
+  {%- if m.plan %}<br><span class="muted small">{{ m.plan.reason }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro switch(m, back) -%}
+<form method="post" action="/calendar/meetings/{{ m.row.id }}/record" class="inline">
+  <input type="hidden" name="back" value="{{ back }}">
+  {% if m.plan and m.plan.record %}<button class="btn ghost small" name="choice" value="off">Don't record</button>
+  {% elif not (m.plan and m.recorder) %}<button class="btn ghost small" name="choice" value="on">Record</button>{% endif %}
+  {% if m.switch is not none %}<button class="linkbtn small" name="choice" value="auto">Use my rule</button>{% endif %}
+</form>
+{%- endmacro %}

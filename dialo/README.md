@@ -39,7 +39,7 @@ uv sync
 uv run dialo --engine-key-file <operator engine key> --engine-admin-key-file <engine admin key> serve
 #   then open http://dialo.localhost:3220 (or http://127.0.0.1:3220)
 uv run dialo analyze <meeting id>                                   # one meeting, in the terminal
-uv run pytest --cov=dialo_intel                                     # 169 tests
+uv run pytest --cov=dialo_intel                                     # 217 tests
 ```
 
 - **Model:** the Claude Code CLI signed in on this machine (`claude -p` with a JSON schema, no tools, an empty working
@@ -90,9 +90,32 @@ On **Calendar**, each person pastes their Outlook calendar's private ICS link:
 2. Choose "Can view all details", then publish.
 3. Copy the ICS link.
 
-The engine reads the feed every few minutes, lists upcoming Teams, Meet and Zoom meetings with their titles, and
-sends the notetaker (always named `DIALO_BOT_NAME`) to each one as it starts. Google Calendar's secret iCal address
-works too. The link is a secret: the engine stores it, and Dialo never shows it back or puts it in a URL.
+The engine reads the feed every few minutes and lists upcoming Teams, Meet and Zoom meetings with their titles.
+Google Calendar's secret iCal address works too. The link is a secret: the engine stores it, and Dialo never shows it
+back or puts it in a URL.
+
+**Which meetings get recorded** is each person's choice on Calendar:
+- all their meetings that have a link
+- only meetings with people from outside the company
+- only the meetings they switch on
+
+"Outside the company" means an invitee whose email domain isn't in `DIALO_ALLOWED_EMAIL_DOMAINS` or in any Dialo
+account's email. This needs the calendar published with all details, so Dialo can see who's invited.
+
+Any single upcoming meeting can be switched on or off, on Calendar or under **Coming up** on Meetings.
+
+**One notetaker per meeting.** Dialo's recording planner runs every minute (`DIALO_PLAN_RECORDINGS`, on by default):
+- It reads everyone's planned meetings and groups them: the same link within 30 minutes is one meeting.
+- It arms exactly one notetaker per meeting. The person already chosen keeps it while they still want it; otherwise
+  it goes to the earliest account.
+- Everyone else who was invited gets the recording too, through the same-meeting access rule.
+- Each upcoming meeting shows what Dialo decided and why, for example "Asha's notetaker records it".
+
+Under the hood:
+- Dialo turns the engine's own per-calendar auto-join off and arms each meeting with a per-meeting switch, which
+  calendar sync keeps.
+- If a person's meetings can't be read, nobody else's notetaker is sent to a meeting that person was chosen for.
+- If Dialo isn't running, calendar meetings aren't recorded. They show as "Not recorded" afterwards.
 
 ## Connections
 
@@ -119,9 +142,18 @@ Every screen has the same frame:
 - when each meeting happened ("4 h ago"), how long it lasted, and a status dot
 - rows you can click
 - "Recorded by …" on colleagues' meetings that you were in
+- **Coming up:** your next three calendar meetings, what Dialo decided for each, and a Record / Don't record switch
+- **Not recorded** rows with the reason. Examples: nobody let the notetaker in from the lobby; it was an internal
+  meeting and your rule records only external ones; you switched it off.
 
 **A meeting** has:
 - the recording on top
+- **Who talked**, worked out from the transcript (no AI cost):
+  - each speaker's share of the talk time
+  - a timeline per speaker; click a bar to play that moment
+  - the longest monologue (it ends at a pause of more than 3 seconds)
+  - questions asked and speaker changes
+  - Line lengths are estimated from the words, so treat the times as close, not exact.
 - three tabs:
   - **AI notes:** summary, scores, BANT/MEDDICC, risks, signals, the follow-up email and HubSpot.
   - **Transcript:** grouped by speaker in colours, with search, a speaker filter, and a play button on every line
@@ -175,5 +207,9 @@ In `deploy/transcription/.env`, set `COMPUTE_TYPE=float16`.
 - Vexa records audio only. There is no video recording path.
 - Teams audio for an anonymous bot is occasionally silent on some joins. The Teams captions feed covers those gaps.
 - The name "Dialo" still needs a professional trademark search before external launch.
+- One notetaker per meeting covers calendar meetings. If two people paste the same link into "Send notetaker", two
+  notetakers can still join.
+- Teams' default policy for outside bots is "require approval before joining". In a customer's Teams meeting the
+  notetaker may wait in the lobby until someone admits it.
 
 Licence: Apache-2.0, as upstream (`LICENSE`, `NOTICE`). "Vexa" is the upstream project's name. Dialo is not affiliated with or endorsed by Vexa.

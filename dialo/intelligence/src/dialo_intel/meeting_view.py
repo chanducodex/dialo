@@ -5,16 +5,32 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from dialo_intel.call_stats import speaker_colours
 from dialo_intel.engine_client import meeting_ref
 from dialo_intel.models import Line
 
-SPEAKER_COLOURS = 8
 GROUP_GAP_MS = 60_000             # a speaker's lines within a minute read as one block
 STATUS_LABELS = {"completed": "Done", "active": "Live", "failed": "Failed", "requested": "Starting",
                  "joining": "Joining", "awaiting_admission": "In the lobby", "stopping": "Leaving",
-                 "scheduled": "Scheduled", "idle": "Planned"}
+                 "scheduled": "Scheduled", "idle": "Planned", "not_recorded": "Not recorded"}
 STATUS_TONES = {"completed": "good", "active": "hot", "failed": "bad", "awaiting_admission": "warn",
-                "joining": "warn", "requested": "warn", "stopping": "warn"}
+                "joining": "warn", "requested": "warn", "stopping": "warn", "not_recorded": "bad"}
+# Why a notetaker came back with nothing: the engine's completion reasons, in plain words
+NOTHING_RECORDED = {
+    "awaiting_admission_timeout": "Nobody let the notetaker in from the lobby within 15 minutes",
+    "awaiting_admission_rejected": "Someone in the meeting declined to let the notetaker in",
+    "join_failure": "The notetaker couldn't join the meeting",
+    "startup_alone": "Nobody else was in the meeting when the notetaker arrived",
+    "auth_session_missing": "The notetaker needed a sign-in it doesn't have",
+    "validation_error": "The meeting link couldn't be used",
+}
+STOP_REASONS = {
+    **NOTHING_RECORDED,
+    "stopped": "Stopped from Dialo",
+    "left_alone": "Left when everyone else had gone",
+    "evicted": "Removed from the meeting by someone in it",
+    "max_bot_time_exceeded": "Reached the longest recording time",
+}
 
 
 def ago(when: datetime | None, now: datetime | None = None) -> str:
@@ -46,12 +62,37 @@ def status_tone(status: str) -> str:
     return STATUS_TONES.get((status or "").lower(), "")
 
 
-def matches(row: dict, query: str, platform: str, status: str) -> bool:
+def stop_reason(row: dict) -> str:
+    """Why the notetaker left, in plain words ('' when the engine doesn't say)."""
+    data = row.get("data") or {}
+    reason = str(data.get("completion_reason") or "").lower()
+    if reason:
+        return STOP_REASONS.get(reason, reason.replace("_", " ").capitalize())
+    if (row.get("status") or "").lower() == "failed":
+        stage = str(data.get("failure_stage") or "").replace("_", " ")
+        return f"The notetaker failed while {stage}" if stage else "The notetaker failed"
+    return ""
+
+
+def not_recorded(row: dict) -> str | None:
+    """The reason this meeting has no recording, or None when it has (or may still get) one."""
+    status = (row.get("status") or "").lower()
+    reason = str((row.get("data") or {}).get("completion_reason") or "").lower()
+    if status == "failed" or reason in NOTHING_RECORDED:
+        return stop_reason(row)
+    return None
+
+
+def display_status(row: dict) -> str:
+    return "not_recorded" if not_recorded(row) is not None else (row.get("status") or "").lower()
+
+
+def matches(row: dict, query: str, platform: str, status: str, shown_status: str | None = None) -> bool:
     """The meetings-list filters: free text over title and meeting id, plus platform and status."""
     ref = meeting_ref(row)
     if platform and ref.platform.lower() != platform:
         return False
-    if status and (row.get("status") or "").lower() != status:
+    if status and (shown_status if shown_status is not None else display_status(row)) != status:
         return False
     text = f"{ref.title or ''} {ref.native_id} {ref.platform}".lower()
     return all(word in text for word in query.lower().split())
@@ -78,11 +119,11 @@ def transcript_blocks(lines: list[Line], source: str) -> list[Block]:
     if not lines:
         return []
     origin = 0 if source == "whisper" else lines[0].start_ms
-    colours: dict[str, int] = {}
+    colours = speaker_colours(lines)
     blocks: list[Block] = []
     last_ms = None
     for line in lines:
-        colour = colours.setdefault(line.speaker, len(colours) % SPEAKER_COLOURS)
+        colour = colours[line.speaker]
         seconds = max(0, line.start_ms - origin) / 1000
         if blocks and blocks[-1].speaker == line.speaker and last_ms is not None and line.start_ms - last_ms <= GROUP_GAP_MS:
             blocks[-1] = Block(blocks[-1].speaker, blocks[-1].colour, blocks[-1].label, blocks[-1].seek_s,
@@ -96,8 +137,8 @@ def transcript_blocks(lines: list[Line], source: str) -> list[Block]:
 def facts(row: dict, lines: list[Line]) -> dict:
     """The meeting-info panel."""
     ref = meeting_ref(row)
-    reason = ((row.get("data") or {}).get("completion_reason") or "").replace("_", " ")
+    shown = display_status(row)
     return {"platform": ref.platform.capitalize(), "when": ref.started_at, "duration": duration(ref.started_at, ref.ended_at),
-            "status": status_label(row.get("status") or ""), "tone": status_tone(row.get("status") or ""),
-            "reason": reason, "speakers": len({line.speaker for line in lines}),
+            "status": status_label(shown), "tone": status_tone(shown), "reason": stop_reason(row),
+            "speakers": len({line.speaker for line in lines}),
             "words": sum(len(line.text.split()) for line in lines)}

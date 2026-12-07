@@ -57,7 +57,7 @@ def visible_analyses(service: DialoService, access: MeetingAccess, request: Requ
         return service.store.all()
     own = service.store.all(owner_id=user.engine_user_id)
     try:
-        rows = access.own(request).meetings(limit=200)
+        rows = access.rows_of(access.own(request))
     except EngineError:
         rows = []
     shared_ids = [r["id"] for r in access.shared_with(rows, user)]

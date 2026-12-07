@@ -34,6 +34,23 @@
 <div class="split">
   <div>
     {% if recording %}<div class="card player"><audio id="player" controls preload="metadata" src="/meetings/{{ ref.meeting_id }}/recording"></audio></div>{% endif %}
+    {% if stats %}<div class="card talk">
+      <div class="row" style="justify-content:space-between; margin-bottom:6px">
+        <h2 style="margin:0">Who talked</h2>
+        <span class="muted small">Longest monologue {{ clock(stats.longest.ms) }} ({{ stats.longest.speaker }}) · {{ stats.questions }} question{{ '' if stats.questions == 1 else 's' }} · {{ stats.switches }} speaker change{{ '' if stats.switches == 1 else 's' }}</span>
+      </div>
+      <table class="talk-rows">
+      {% for r in stats.rows %}<tr>
+        <td class="who spk{{ r.speaker.colour }}" title="{{ r.speaker.speaker }}">{{ r.speaker.speaker }}</td>
+        <td class="share">{{ r.speaker.share }}%<br><span class="muted small">{{ clock(r.speaker.talk_ms) }}</span></td>
+        <td class="lane"><svg viewBox="0 0 1000 14" preserveAspectRatio="none" role="img" aria-label="When {{ r.speaker.speaker }} spoke">
+          <rect class="track" x="0" y="0" width="1000" height="14"></rect>
+          {% for s in r.spans %}<rect class="spk{{ r.speaker.colour }}" x="{{ '%.1f'|format(s.start_pct * 10) }}" y="0" width="{{ '%.1f'|format([s.width_pct * 10, 2]|max) }}" height="14"{% if recording %} data-seek="{{ '%.1f'|format(s.seek_s) }}"{% endif %}><title>{{ r.speaker.speaker }} at {{ clock(s.seek_s * 1000) }}</title></rect>{% endfor %}
+        </svg></td>
+      </tr>{% endfor %}
+      </table>
+      <p class="muted small" style="margin:6px 0 0">Worked out from the transcript: each line's length is estimated from its words.{% if recording %} Click a bar to play that moment.{% endif %}</p>
+    </div>{% endif %}
     <div class="tabs" role="tablist">
       <button type="button" role="tab" data-tab="notes" aria-selected="true">AI notes</button>
       <button type="button" role="tab" data-tab="transcript" aria-selected="false">Transcript <span class="muted small">{{ lines|length }}</span></button>

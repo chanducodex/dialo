@@ -45,6 +45,8 @@ class Settings:
     auto_analyze: bool = True
     auto_analyze_every_s: int = 60
     auto_analyze_lookback_h: int = 24
+    plan_recordings: bool = True                  # Dialo decides which notetaker joins each calendar meeting
+    plan_every_s: int = 60
     session_days: int = 7
     allow_registrations: bool = False             # invite-only unless switched on
     allowed_email_domains: tuple[str, ...] = ()   # empty -> any domain
@@ -67,6 +69,7 @@ class Settings:
             port=int(_env("DIALO_PORT", str(base.port))),
             auto_analyze=_flag("DIALO_AUTO_ANALYZE", True),
             auto_analyze_lookback_h=int(_env("DIALO_AUTO_ANALYZE_LOOKBACK_H", str(base.auto_analyze_lookback_h))),
+            plan_recordings=_flag("DIALO_PLAN_RECORDINGS", base.plan_recordings),
             session_days=max(1, int(_env("DIALO_SESSION_DAYS", str(base.session_days)))),
             allow_registrations=_flag("DIALO_ALLOW_REGISTRATIONS", base.allow_registrations),
             allowed_email_domains=_domains(_env("DIALO_ALLOWED_EMAIL_DOMAINS")),

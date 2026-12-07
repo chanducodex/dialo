@@ -8,6 +8,8 @@ from dialo_intel.config import Settings
 from dialo_intel.engine_admin import EngineAdminError
 from dialo_intel.engine_client import EngineError
 from dialo_intel.models import Line
+from dialo_intel.plan_store import PlanStore
+from dialo_intel.scheduler import RecordingPlanner
 from dialo_intel.service import DialoService
 from dialo_intel.store import Store
 from dialo_intel.users import UserStore
@@ -26,7 +28,7 @@ class FakeEngine:
     def __init__(self, rows=None, account=OPERATOR):
         self.sent, self.rows, self.stopped = [], list(rows if rows is not None else [ROW]), None
         self.account, self.key_works, self.down, self.closed = account, True, False, False
-        self.deleted = []
+        self.deleted, self.arming = [], []
         self.hook = {"webhook_url": None, "webhook_secret_set": False}
         self.calendar_config = {"ics_url_set": False, "ics_url_masked": None, "auto_join": True, "bot_name": "Vexa"}
         self.calendar_calls, self.sync_result = [], {"last_sync": "2026-12-07T10:00:00+00:00", "last_error": None}
@@ -47,6 +49,17 @@ class FakeEngine:
     def meetings(self, limit=50):
         self._check()
         return self.rows
+
+    def planned_meetings(self, limit=100):
+        self._check()
+        return [r for r in self.rows if r.get("status") == "scheduled"]
+
+    def set_auto_join(self, meeting_id, on):
+        self._check()
+        self.arming.append((meeting_id, on))
+        self.rows = [{**r, "data": {**(r.get("data") or {}), "auto_join": on, "auto_join_user_set": True}}
+                     if r["id"] == meeting_id else r for r in self.rows]
+        return {"id": meeting_id}
 
     def meeting(self, meeting_id):
         self._check()
@@ -194,7 +207,8 @@ class World:
         lookup = operator if callable(operator) else (lambda: operator)
         self.accounts = Accounts(UserStore(tmp_path / "d.db"), self.admin, self.settings,
                                  engine_factory=self.engine_for_key, operator_account=lookup)
-        self.app = create_app(self.service, self.accounts, self.settings)
+        self.planner = RecordingPlanner(self.accounts, PlanStore(tmp_path / "d.db"), self.settings)
+        self.app = create_app(self.service, self.accounts, self.settings, self.planner)
 
     @property
     def operator_engine(self) -> FakeEngine:

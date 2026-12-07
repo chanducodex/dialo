@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from html import unescape
 
 import pytest
@@ -44,10 +45,12 @@ def test_upcoming_lists_calendar_meetings_soonest_first():
 def test_connecting_a_calendar_joins_as_dialo_and_reads_it_at_once(world):
     browser = world.client(ADMIN)
     assert "Connect your Outlook calendar" in browser.get("/calendar").text
-    done = browser.post("/calendar/connect", data={"ics_url": OUTLOOK, "auto_join": "on"}, headers=ORIGIN)
+    done = browser.post("/calendar/connect", data={"ics_url": OUTLOOK, "rule": "external"}, headers=ORIGIN)
     assert "Calendar connected" in done.text and "Connected" in done.text
     call = world.operator_engine.calendar_calls[0]
-    assert call == {"ics_url": OUTLOOK, "auto_join": True, "bot_name": "Dialo Notetaker"}
+    # Dialo arms each meeting itself, so the engine's own auto-join stays off
+    assert call == {"ics_url": OUTLOOK, "auto_join": False, "bot_name": "Dialo Notetaker"}
+    assert world.planner.plans.rule(world.accounts.users.by_email(ADMIN).id) == "external"
     assert OUTLOOK not in done.text                     # the secret link is never shown back
 
 
@@ -69,24 +72,68 @@ def test_the_first_read_failing_is_reported(world):
     assert "could+not+be+read" in synced.headers["location"] and "404" not in synced.headers["location"]
 
 
-def test_the_calendar_page_lists_meetings_and_fixes_the_notetaker_name(world):
+TOMORROW = (datetime.now(timezone.utc) + timedelta(days=1)).replace(microsecond=0)
+
+
+def planned(row_id=7, at=TOMORROW, title="Acme renewal", **data):
+    return dict(ROW, id=row_id, status="scheduled", start_time=None, end_time=None,
+                data={"scheduled_at": at.isoformat(), "title": title, "calendar_managed": True,
+                      "attendees": [{"email": "sam@acme.test"}], **data})
+
+
+def test_the_calendar_page_lists_meetings_with_what_dialo_decided(world):
     engine = world.operator_engine
     engine.calendar_config = {"ics_url_set": True, "ics_url_masked": "outlook.office365.com/…f00d",
                               "auto_join": True, "bot_name": "Vexa"}
-    engine.rows = [ROW, dict(ROW, id=7, status="scheduled",
-                             data={"scheduled_at": "2026-12-09T10:00:00Z", "title": "Acme renewal"})]
+    engine.rows = [ROW, planned()]
     browser = world.client(ADMIN)
-    page = browser.get("/calendar").text
-    assert "Acme renewal" in page and "Joins" in page
+    assert "Checking" in browser.get("/calendar").text              # not planned yet
+    world.planner.run_once()
+    page = unescape(browser.get("/calendar").text)
+    assert "Acme renewal" in page and "Dialo Notetaker joins" in page and "Your rule: all your meetings" in page
     assert engine.calendar_config["bot_name"] == "Dialo Notetaker"
-    assert "1</strong> upcoming meeting from your calendar" in browser.get("/").text
+    assert engine.calendar_config["auto_join"] is False                # the planner took over from the engine
+    home = unescape(browser.get("/").text)
+    assert "Coming up" in home and "Acme renewal" in home and "Don't record" in home
 
 
-def test_auto_join_sync_and_disconnect(world):
+def test_the_recording_rule_is_saved_and_applied(world):
     browser = world.client(ADMIN)
     engine = world.operator_engine
-    assert "Auto-join is off" in browser.post("/calendar/auto-join", data={}, headers=ORIGIN).text
-    assert engine.calendar_config["auto_join"] is False
+    engine.rows = [planned()]
+    saved = browser.post("/calendar/rule", data={"rule": "manual"}, headers=ORIGIN)
+    assert "Saved" in saved.text and world.planner.plans.rule(world.accounts.users.by_email(ADMIN).id) == "manual"
+    assert engine.calendar_config["auto_join"] is False and (7, False) in engine.arming
+    assert "Pick which meetings" in browser.post("/calendar/rule", data={"rule": "sometimes"}, headers=ORIGIN).text
+
+
+def test_one_meeting_can_be_switched_on_off_and_back_to_the_rule(world):
+    browser = world.client(ADMIN)
+    engine = world.operator_engine
+    engine.rows = [ROW, planned()]
+    admin_id = world.accounts.users.by_email(ADMIN).id
+    off = browser.post("/calendar/meetings/7/record", data={"choice": "off", "back": "/"}, headers=ORIGIN,
+                       follow_redirects=False)
+    assert off.headers["location"].startswith("/?") and "Acme" not in off.headers["location"]
+    assert world.planner.plans.switches() == {7: False} and engine.arming[-1] == (7, False)
+    browser.post("/calendar/meetings/7/record", data={"choice": "auto"}, headers=ORIGIN)
+    assert world.planner.plans.switches() == {} and engine.arming[-1] == (7, True)
+    assert admin_id is not None
+
+
+@pytest.mark.parametrize("row_id, choice, words", [(99, "on", "isn't in your calendar"),
+                                                    (6, "on", "already started or ended"),
+                                                    (7, "maybe", "Choose record")])
+def test_switching_is_refused_for_other_or_finished_meetings(world, row_id, choice, words):
+    world.operator_engine.rows = [ROW, planned()]
+    page = world.client(ADMIN).post(f"/calendar/meetings/{row_id}/record", data={"choice": choice, "back": "//evil"},
+                                    headers=ORIGIN)
+    assert words in unescape(page.text) and world.planner.plans.switches() == {}
+
+
+def test_sync_and_disconnect(world):
+    browser = world.client(ADMIN)
+    engine = world.operator_engine
     assert "checked just now" in browser.post("/calendar/sync", headers=ORIGIN).text
     assert "disconnected" in browser.post("/calendar/disconnect", headers=ORIGIN).text
     assert engine.calendar_calls[-1]["ics_url"] == ""

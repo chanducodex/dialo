@@ -19,6 +19,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from dialo_intel.accounts import Accounts, PermissionDenied
 from dialo_intel.config import Settings
+from dialo_intel.plan_store import PlanStore
+from dialo_intel.scheduler import RecordingPlanner, planner_loop
 from dialo_intel.service import DialoService
 from dialo_intel.web_auth import auth_router, users_router
 from dialo_intel.web_calendar import calendar_router
@@ -53,7 +55,7 @@ def _signed_out_response(request: Request) -> Response:
     return go("/login", error="Your session ended. Sign in again.")
 
 
-def _lifespan(service: DialoService, accounts: Accounts, settings: Settings):
+def _lifespan(service: DialoService, accounts: Accounts, settings: Settings, planner: RecordingPlanner):
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         loop_done = threading.Event()
@@ -61,6 +63,9 @@ def _lifespan(service: DialoService, accounts: Accounts, settings: Settings):
             threading.Thread(target=_auto_analyze_loop,
                              args=(service, accounts, settings.auto_analyze_every_s, loop_done),
                              daemon=True, name="dialo-auto-analyze").start()
+        if settings.plan_recordings:
+            threading.Thread(target=planner_loop, args=(planner, settings.plan_every_s, loop_done),
+                             daemon=True, name="dialo-recording-planner").start()
         yield
         loop_done.set()
 
@@ -99,8 +104,10 @@ def _install_error_pages(app: FastAPI, page: Pages) -> None:
         return page(request, "error.html", status_code=403, problem=str(error))
 
 
-def create_app(service: DialoService, accounts: Accounts, settings: Settings) -> FastAPI:
-    app = FastAPI(title="Dialo", lifespan=_lifespan(service, accounts, settings),
+def create_app(service: DialoService, accounts: Accounts, settings: Settings,
+               planner: RecordingPlanner | None = None) -> FastAPI:
+    planner = planner or RecordingPlanner(accounts, PlanStore(settings.data_dir / "dialo.db"), settings)
+    app = FastAPI(title="Dialo", lifespan=_lifespan(service, accounts, settings, planner),
                   docs_url=None, redoc_url=None, openapi_url=None)
     # DNS-rebinding guard: a page that rebinds its own domain to 127.0.0.1 is refused by Host
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(LOCAL_HOSTS))
@@ -121,11 +128,11 @@ def create_app(service: DialoService, accounts: Accounts, settings: Settings) ->
 
     app.include_router(auth_router(accounts, settings, page))
     app.include_router(users_router(accounts, page))
-    app.include_router(calendar_router(accounts, settings, page))
+    app.include_router(calendar_router(accounts, settings, page, planner))
     app.include_router(connections_router(accounts, settings, page))
     app.include_router(profile_router(accounts, page))
     app.include_router(live_router(accounts, page))
     access = MeetingAccess(service, accounts)
     app.include_router(meeting_tools_router(service, accounts, page, access))
-    app.include_router(meetings_router(service, accounts, settings, page, access))
+    app.include_router(meetings_router(service, accounts, settings, page, access, planner))
     return app
