@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Weekly digest{% endblock %}
+{% block content %}
+<h1>Weekly digest</h1>
+<p class="muted">{{ digest.since.strftime("%d %b") }} – {{ digest.until.strftime("%d %b %Y") }} · {{ digest.meeting_count }} meeting(s) analysed</p>
+<div class="grid">
+  <div class="card"><h2>Hottest deals</h2>
+    {% for s in digest.hottest %}<p style="margin:0 0 8px"><span class="pill {{ 'hot' if s.analysis.lead_score.score >= 70 else '' }}">{{ s.analysis.lead_score.score }}</span>
+      {% if s.meeting.meeting_id is not none %}<a href="/meetings/{{ s.meeting.meeting_id }}">{{ s.meeting.title or s.meeting.native_id }}</a>{% else %}{{ s.meeting.title or s.meeting.native_id }}{% endif %} <span class="muted small">{{ s.analysis.meeting_type }}</span></p>
+    {% else %}<p class="muted">No meetings this week.</p>{% endfor %}</div>
+  <div class="card"><h2>Top risks</h2>
+    {% for risk, count in digest.top_risks %}<p style="margin:0 0 8px"><span class="pill bad">{{ risk }}</span> × {{ count }}</p>
+    {% else %}<p class="muted">No risks flagged.</p>{% endfor %}</div>
+</div>
+<div class="card"><h2>Open action items</h2>
+  {% if digest.action_items %}<table><tr><th>Task</th><th>Owner</th><th>Due</th><th>Meeting</th></tr>
+  {% for s, i in digest.action_items %}<tr><td>{{ i.task }}</td><td>{{ i.owner }}</td><td>{{ i.due or "—" }}</td>
+    <td>{% if s.meeting.meeting_id is not none %}<a href="/meetings/{{ s.meeting.meeting_id }}">{{ s.meeting.title or s.meeting.native_id }}</a>{% else %}{{ s.meeting.title or s.meeting.native_id }}{% endif %}</td></tr>{% endfor %}
+  </table>{% else %}<p class="muted">Nothing open.</p>{% endif %}</div>
+{% endblock %}

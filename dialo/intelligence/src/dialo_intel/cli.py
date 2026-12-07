@@ -1,0 +1,106 @@
+"""`dialo` command: serve the web app, analyse one meeting, or print the weekly digest."""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+from dialo_intel.config import Settings
+from dialo_intel.digest import build_digest
+from dialo_intel.llm import ClaudeCliBackend
+from dialo_intel.service import DialoService
+from dialo_intel.store import Store
+from dialo_intel.vexa_client import CaptionsSource, VexaClient
+
+
+def build_service(settings: Settings) -> DialoService:
+    vexa = VexaClient(settings.vexa_api_base, settings.vexa_api_key())
+    return DialoService(vexa=vexa, captions=CaptionsSource(settings.docker_bin),
+                        llm=ClaudeCliBackend(model=settings.claude_model),
+                        store=Store(settings.data_dir / "dialo.db"),
+                        model_name=f"claude-cli:{settings.claude_model}", hubspot_token=settings.hubspot_token,
+                        lookback_h=settings.auto_analyze_lookback_h)
+
+
+def _settings(args: argparse.Namespace) -> Settings:
+    settings = Settings.from_env()
+    if getattr(args, "vexa_key_file", None):
+        settings = replace(settings, vexa_key_file=Path(args.vexa_key_file))
+    if getattr(args, "data_dir", None):
+        settings = replace(settings, data_dir=Path(args.data_dir))
+    if getattr(args, "port", None):
+        settings = replace(settings, port=args.port)
+    return settings
+
+
+def cmd_analyze(args: argparse.Namespace) -> int:
+    stored = build_service(_settings(args)).analyze(args.meeting_id)
+    a = stored.analysis
+    print(f"Meeting {args.meeting_id} · source {stored.transcript_source} · {stored.model}")
+    print(f"Type: {a.meeting_type} · lead score {a.lead_score.score}/100 · sentiment {a.sentiment.overall}")
+    print(f"\nSummary: {a.summary}\n")
+    for item in a.action_items:
+        print(f"- [ ] {item.task} ({item.owner}{', due ' + item.due if item.due else ''})")
+    if args.json:
+        print(json.dumps(json.loads(stored.model_dump_json()), indent=2))
+    return 0
+
+
+def cmd_digest(args: argparse.Namespace) -> int:
+    settings = _settings(args)
+    digest = build_digest(Store(settings.data_dir / "dialo.db").all())
+    print(f"{digest.meeting_count} meeting(s) analysed in the last 7 days")
+    for stored in digest.hottest:
+        print(f"  {stored.analysis.lead_score.score:3d}  {stored.meeting.title or stored.meeting.native_id}")
+    for risk, count in digest.top_risks:
+        print(f"  risk: {risk} ×{count}")
+    return 0
+
+
+def cmd_hubspot_setup(args: argparse.Namespace) -> int:
+    results = build_service(_settings(args)).hubspot_setup()
+    for r in results:
+        print(f"{'ok ' if r.get('ok') else 'ERR'} {r['kind']} {r.get('status', '')}")
+    return 0 if all(r.get("ok") for r in results) else 1
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from dialo_intel.web import create_app
+
+    settings = _settings(args)
+    app = create_app(build_service(settings), settings)
+    uvicorn.run(app, host=settings.host, port=settings.port, log_level="info")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    parser = argparse.ArgumentParser(prog="dialo", description="Dialo Intelligence")
+    parser.add_argument("--vexa-key-file")
+    parser.add_argument("--data-dir")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("analyze", help="analyse one meeting by its Dialo meeting id")
+    p.add_argument("meeting_id", type=int)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_analyze)
+    sub.add_parser("digest", help="print the weekly digest").set_defaults(func=cmd_digest)
+    sub.add_parser("hubspot-setup", help="create the Dialo deal properties in HubSpot (once)").set_defaults(
+        func=cmd_hubspot_setup)
+    s = sub.add_parser("serve", help="run the Dialo web app")
+    s.add_argument("--port", type=int)
+    s.set_defaults(func=cmd_serve)
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except (RuntimeError, ValueError) as error:
+        print(f"dialo: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

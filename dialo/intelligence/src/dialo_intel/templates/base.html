@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Dialo{% endblock %} · Dialo by Atlas Systems</title>
+  <link rel="icon" href="/brand/dialo-icon-small.svg" type="image/svg+xml">
+  <style>
+    :root { --maroon:#821719; --maroon-soft:#F8ECEC; --ink:#231F20; --grey:#6D6E71; --line:#E7E4DE;
+            --paper:#F7F6F3; --ok:#1F7A4D; --warn:#B26A00; --bad:#B3261E; }
+    * { box-sizing: border-box; }
+    body { margin:0; font:15px/1.55 Inter, "Segoe UI", Arial, sans-serif; color:var(--ink); background:var(--paper); }
+    header { background:#fff; border-bottom:1px solid var(--line); }
+    .bar { max-width:1180px; margin:0 auto; padding:12px 24px; display:flex; align-items:center; gap:28px; }
+    .bar img { height:46px; }
+    nav a { color:var(--ink); text-decoration:none; margin-right:18px; font-weight:500; }
+    nav a:hover { color:var(--maroon); }
+    main { max-width:1180px; margin:24px auto 64px; padding:0 24px; }
+    h1 { font-size:24px; margin:0 0 4px; } h2 { font-size:17px; margin:0 0 10px; }
+    .muted { color:var(--grey); } .small { font-size:13px; }
+    .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:18px 20px; margin-bottom:16px; }
+    .grid { display:grid; gap:16px; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); }
+    .banner { padding:10px 14px; border-radius:10px; margin-bottom:16px; }
+    .banner.ok { background:#E8F4EE; color:var(--ok); } .banner.err { background:#FBEAE8; color:var(--bad); }
+    table { width:100%; border-collapse:collapse; } th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+    th { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--grey); font-weight:600; }
+    a { color:var(--maroon); }
+    .btn { background:var(--maroon); color:#fff; border:0; border-radius:8px; padding:9px 16px; font:inherit; font-weight:600; cursor:pointer; }
+    .btn.ghost { background:#fff; color:var(--maroon); border:1px solid var(--maroon); }
+    .btn[disabled] { opacity:.45; cursor:not-allowed; }
+    input[type=text], input[type=url] { font:inherit; padding:9px 12px; border:1px solid var(--line); border-radius:8px; min-width:0; }
+    .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+    .pill { display:inline-block; padding:2px 10px; border-radius:999px; font-size:12px; font-weight:600; background:#EFEDE8; color:var(--ink); }
+    .pill.hot { background:var(--maroon); color:#fff; } .pill.good { background:#E8F4EE; color:var(--ok); }
+    .pill.warn { background:#FFF3E0; color:var(--warn); } .pill.bad { background:#FBEAE8; color:var(--bad); }
+    .score { font-size:34px; font-weight:700; color:var(--maroon); line-height:1; }
+    .kv { display:grid; grid-template-columns:150px 1fr; gap:6px 14px; font-size:14px; }
+    .kv dt { color:var(--grey); } .kv dd { margin:0; }
+    blockquote { margin:4px 0 0; padding-left:10px; border-left:3px solid var(--line); color:var(--grey); font-size:13px; }
+    pre { background:#FAF9F6; border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; font-size:12.5px; max-height:420px; white-space:pre-wrap; }
+    details summary { cursor:pointer; font-weight:600; }
+    .loader { width:22px; height:22px; vertical-align:middle; }
+  </style>
+</head>
+<body>
+<header><div class="bar">
+  <a href="/"><img src="/brand/dialo-lockup-horizontal.svg" alt="Dialo by Atlas Systems"></a>
+  <nav><a href="/">Meetings</a><a href="/digest">Weekly digest</a></nav>
+</div></header>
+<main>
+  {% if message %}<div class="banner ok">{{ message }}</div>{% endif %}
+  {% if error %}<div class="banner err">{{ error }}</div>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>

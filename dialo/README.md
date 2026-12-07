@@ -15,6 +15,39 @@ rest of the tree is Vexa as released, apart from one fix to the transcription Do
 | `tools/auto_leave_watcher.py` | Removes a Teams bot 60 s after every other participant has left (Vexa's own rule is silence-based). |
 | `tools/teams_captions.py` | Streams the Teams live captions the bot records, one final line per sentence, to `transcripts/*_captions.md`. |
 
+## Dialo Intelligence (`intelligence/`): Phase 1 of Proshort parity
+
+This is a local web app at http://127.0.0.1:3220. It takes each finished meeting's transcript (Whisper, or the Teams captions the bot
+recorded, whichever captured more) and Claude writes:
+
+- a summary, key points and decisions
+- action items with owners, each with a supporting quote
+- next steps
+- **BANT and MEDDICC**
+- a **lead score (0–100)**, **sentiment**, **risk flags** and **buying signals**, each backed by a quote
+- product custom fields
+- a **follow-up email**
+
+The **HubSpot sync** is a preview by default. It shows the exact CRM v3 calls: log the meeting on the deal, one task per action
+item, and the `dialo_*` deal properties. It writes to HubSpot only when `HUBSPOT_TOKEN` is set and you press Send. Run
+`dialo hubspot-setup` once to create the properties. A **weekly digest** page lists the hottest deals, top risks and
+open action items.
+
+```
+cd dialo/intelligence
+uv sync
+uv run dialo --vexa-key-file <path to your Vexa API key> serve      # http://127.0.0.1:3220
+uv run dialo analyze <meeting id>                                   # one meeting, in the terminal
+uv run pytest --cov=dialo_intel                                     # 62 tests, 89% coverage
+```
+
+- **Model:** the Claude Code CLI signed in on this machine (`claude -p` with a JSON schema, no tools, an empty working
+  directory, no Dialo secrets in its environment). A Claude subscription is a personal licence, so switch to an Atlas
+  Anthropic API key before other people use Dialo.
+- **Security:** the app only listens on 127.0.0.1. Host-header checks block DNS rebinding; Origin checks block cross-site posts;
+  `X-Frame-Options`/CSP block framing. Meeting links are checked against Teams, Meet and Zoom. Transcripts are treated as
+  untrusted input, so what they can push into HubSpot is capped and escaped.
+
 ## Changed in the Vexa tree
 
 - `core/meetings/services/transcription/Dockerfile` now uses CUDA 12.8 and CTranslate2 >= 4.9.1, so the GPU transcription
