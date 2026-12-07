@@ -54,7 +54,7 @@ def test_captions_are_copied_out_of_the_bot_container(tmp_path):
     def runner(args, **kwargs):
         calls.append(args)
         if args[1] == "ps":
-            return subprocess.CompletedProcess(args, 0, "engine-mtg-6-abc\n", "")
+            return subprocess.CompletedProcess(args, 0, "vexa-mtg-6-abc\n", "")
         target = Path(args[-1])
         (target / "x.captions.jsonl").write_text(
             json.dumps({"type": "caption", "name": "Sam", "text": "Hello there", "t": 5}) + "\nnot json\n",
@@ -63,7 +63,7 @@ def test_captions_are_copied_out_of_the_bot_container(tmp_path):
 
     lines = CaptionsSource(runner=runner).lines(6)
     assert [(line.speaker, line.text) for line in lines] == [("Sam", "Hello there")]
-    assert calls[1][:2] == ["docker", "cp"] and calls[1][2] == "engine-mtg-6-abc:/tmp/captured-signal/."
+    assert calls[1][:2] == ["docker", "cp"] and calls[1][2] == "vexa-mtg-6-abc:/tmp/captured-signal/."
 
 
 def test_no_container_means_no_captions():
@@ -142,3 +142,137 @@ def test_cli_reports_errors_without_a_traceback(tmp_path, capsys, monkeypatch):
     monkeypatch.delenv("DIALO_ENGINE_KEY", raising=False)
     code = cli.main(["--engine-key-file", str(tmp_path / "missing"), "--data-dir", str(tmp_path), "analyze", "1"])
     assert code == 1 and "No Dialo engine key" in capsys.readouterr().err
+
+
+# ---- the engine's admin API and the per-person calendar calls ---------------------------------
+from dialo_intel.engine_admin import EngineAdmin, EngineAdminError  # noqa: E402
+
+
+def admin_with(handler) -> EngineAdmin:
+    client = httpx.Client(base_url="http://admin", transport=httpx.MockTransport(handler))
+    return EngineAdmin("http://admin", "admin-key", client=client)
+
+
+def test_admin_api_finds_creates_and_issues_keys():
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append((request.method, request.url.path, dict(request.url.params)))
+        if request.url.path.startswith("/admin/users/email/new") or request.url.path.endswith("/404"):
+            return httpx.Response(404, json={"detail": "User not found"})
+        if request.url.path == "/admin/users" and request.method == "POST":
+            return httpx.Response(201, json={"id": 7, "email": "new@example.test"})
+        if request.url.path == "/admin/users/7/tokens":
+            return httpx.Response(201, json={"id": 31, "token": "vx-secret", "user_id": 7, "scopes": ["bot", "tx"]})
+        if request.url.path == "/admin/tokens/31":
+            return httpx.Response(204)
+        if request.url.path == "/admin/tokens/32":
+            return httpx.Response(404)
+        return httpx.Response(200, json={"id": 7, "max_concurrent_bots": 4})
+
+    admin = admin_with(handler)
+    assert admin.create_user("new@example.test")["id"] == 7
+    assert admin.issue_key(7) == {"id": 31, "token": "vx-secret"}
+    assert seen[-1][2] == {"scopes": "bot,tx", "name": "dialo"}
+    assert admin.user(7)["max_concurrent_bots"] == 4 and admin.user(404) is None
+    assert admin.set_bot_limit(7, 4)["max_concurrent_bots"] == 4
+    admin.revoke_key(31)
+    admin.revoke_key(32)                       # already gone is fine
+    assert ("PATCH", "/admin/users/7", {}) in seen
+
+
+def test_admin_api_failures_are_readable():
+    with pytest.raises(EngineAdminError, match="refused the admin key"):
+        admin_with(lambda request: httpx.Response(403)).user(1)
+    with pytest.raises(EngineAdminError, match="unreadable"):
+        admin_with(lambda request: httpx.Response(200, text="<html>")).create_user("a@example.test")
+    with pytest.raises(EngineAdminError, match="without an id"):
+        admin_with(lambda request: httpx.Response(200, json={"email": "a@example.test"})).create_user("a@example.test")
+    with pytest.raises(EngineAdminError, match="key without an id"):
+        admin_with(lambda request: httpx.Response(201, json={"token": "x"})).issue_key(1)
+    with pytest.raises(EngineAdminError, match="create the account \(500\)"):
+        admin_with(lambda request: httpx.Response(500)).create_user("a@example.test")
+
+    def offline(request):
+        raise httpx.ConnectError("refused")
+
+    with pytest.raises(EngineAdminError, match="Cannot reach"):
+        admin_with(offline).user(1)
+
+
+def test_engine_calendar_calls_and_account():
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append((request.method, request.url.path, request.content))
+        if request.url.path == "/auth/me":
+            return httpx.Response(200, json={"user_id": 1, "email": "op@example.test", "scopes": ["bot", "tx"]})
+        if request.url.path == "/user/calendar" and request.method == "PUT":
+            return httpx.Response(200, json={"ics_url_set": True, "auto_join": True, "bot_name": "Dialo Notetaker"})
+        if request.url.path == "/user/calendar":
+            return httpx.Response(200, json={"ics_url_set": False})
+        return httpx.Response(200, json={"last_sync": "2026-12-07T10:00:00Z", "last_error": None})
+
+    engine = engine_with(handler)
+    assert engine.me()["user_id"] == 1 and engine.calendar() == {"ics_url_set": False}
+    assert engine.set_calendar(ics_url="https://outlook.office365.com/a.ics", bot_name="Dialo Notetaker")["ics_url_set"]
+    assert json.loads(seen[-1][2]) == {"ics_url": "https://outlook.office365.com/a.ics", "bot_name": "Dialo Notetaker"}
+    assert engine.calendar_sync()["last_error"] is None and engine.calendar_status()["last_sync"]
+    assert [s[0] for s in seen[-2:]] == ["POST", "GET"]
+
+
+def test_engine_calendar_errors_never_echo_the_feed_link():
+    engine = engine_with(lambda request: httpx.Response(422, text="bad https://secret.example/feed.ics"))
+    with pytest.raises(EngineError) as caught:
+        engine.set_calendar(ics_url="https://secret.example/feed.ics")
+    assert "422" in str(caught.value) and "secret" not in str(caught.value)
+
+    def offline(request):
+        raise httpx.ConnectError("refused")
+
+    with pytest.raises(EngineError, match="Cannot reach"):
+        engine_with(offline).calendar_sync()
+
+
+def test_settings_read_sign_in_options_from_the_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("DIALO_ALLOWED_EMAIL_DOMAINS", " Atlas.test, @atlas.test ,other.test")
+    monkeypatch.setenv("DIALO_ALLOW_REGISTRATIONS", "false")
+    monkeypatch.setenv("DIALO_SESSION_DAYS", "0")
+    monkeypatch.setenv("DIALO_ENGINE_ADMIN_KEY", "from-env")
+    settings = Settings.from_env()
+    assert settings.allowed_email_domains == ("atlas.test", "other.test")
+    assert not settings.allow_registrations and settings.session_days == 1
+    assert settings.engine_admin_key() == "from-env"
+    monkeypatch.delenv("DIALO_ENGINE_ADMIN_KEY")
+    missing = Settings(engine_admin_key_file=tmp_path / "none")
+    with pytest.raises(RuntimeError, match="DIALO_ENGINE_ADMIN_KEY"):
+        missing.engine_admin_key()
+    (tmp_path / "k").write_text("from-file\n", encoding="utf-8")
+    assert Settings(engine_admin_key_file=tmp_path / "k").engine_admin_key() == "from-file"
+
+
+def test_captions_only_come_from_this_stacks_container():
+    def runner_with(names):
+        return lambda args, **kwargs: subprocess.CompletedProcess(args, 0, names, "")
+
+    assert CaptionsSource(runner=runner_with("vexa-mtg-6-abc\n")).container_for(6) == "vexa-mtg-6-abc"
+    assert CaptionsSource(runner=runner_with("other-mtg-6-abc\nvexa-mtg-61-x\n")).container_for(6) is None
+    assert CaptionsSource(runner=runner_with("vexa-mtg-6-a\nvexa-mtg-6-b\n")).container_for(6) is None
+    assert CaptionsSource(prefix="dialo-mtg-", runner=runner_with("dialo-mtg-6-a\n")).container_for(6) == "dialo-mtg-6-a"
+    with pytest.raises(ValueError):
+        CaptionsSource(prefix="bad prefix")
+
+
+def test_engine_errors_say_whether_the_engine_refused_or_was_down():
+    refused = engine_with(lambda request: httpx.Response(404, json={"detail": "nope"}))
+    with pytest.raises(EngineError) as caught:
+        refused.meeting(9)
+    assert caught.value.status == 404 and caught.value.refused
+
+    def offline(request):
+        raise httpx.ConnectError("refused")
+
+    with pytest.raises(EngineError) as down:
+        engine_with(offline).meeting(9)
+    assert down.value.status is None and not down.value.refused
+    engine_with(offline).close()

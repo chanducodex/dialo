@@ -1,7 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Weekly digest{% endblock %}
 {% block content %}
-<h1>Weekly digest</h1>
+<div class="row" style="justify-content:space-between">
+  <h1>Weekly digest{% if team %}: whole team{% endif %}</h1>
+  {% if can_team %}<span class="small">{% if team %}<a href="/digest">Just my meetings</a>{% else %}<a href="/digest?scope=team">Whole team</a>{% endif %}</span>{% endif %}
+</div>
 <p class="muted">{{ digest.since.strftime("%d %b") }} – {{ digest.until.strftime("%d %b %Y") }} · {{ digest.meeting_count }} meeting(s) analysed</p>
 <div class="grid">
   <div class="card"><h2>Hottest deals</h2>

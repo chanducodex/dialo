@@ -1,0 +1,87 @@
+/* Dialo by Atlas Systems: one frame for every screen (side menu, header with profile, content). */
+:root { --maroon:#821719; --maroon-soft:#F8ECEC; --ink:#231F20; --grey:#6D6E71; --line:#E7E4DE;
+        --paper:#F7F6F3; --ok:#1F7A4D; --warn:#B26A00; --bad:#B3261E; --side:248px; --top:60px; }
+* { box-sizing: border-box; }
+body { margin:0; font:15px/1.55 Inter, "Segoe UI", Arial, sans-serif; color:var(--ink); background:var(--paper); }
+a { color:var(--maroon); }
+
+/* ---- frame ---------------------------------------------------------------------------------- */
+.side { position:fixed; inset:0 auto 0 0; width:var(--side); background:#fff; border-right:1px solid var(--line);
+        display:flex; flex-direction:column; z-index:20; }
+.side .brand { display:flex; align-items:center; height:var(--top); padding:0 20px; border-bottom:1px solid var(--line); }
+.side .brand img { height:38px; }
+.side nav { padding:14px 12px; display:flex; flex-direction:column; gap:2px; }
+.side nav a { display:flex; align-items:center; gap:12px; padding:9px 12px; border-radius:9px; color:var(--ink);
+              text-decoration:none; font-weight:500; }
+.side nav a:hover { background:var(--paper); }
+.side nav a.on { background:var(--maroon-soft); color:var(--maroon); font-weight:600; }
+.side nav svg { width:19px; height:19px; flex:none; }
+.side .foot { margin-top:auto; padding:14px 20px; font-size:12px; color:var(--grey); border-top:1px solid var(--line); }
+.main { margin-left:var(--side); min-height:100vh; }
+.top { position:sticky; top:0; z-index:10; height:var(--top); background:#fff; border-bottom:1px solid var(--line);
+       display:flex; align-items:center; justify-content:space-between; padding:0 28px; }
+.top .title { font-weight:600; font-size:16px; }
+.content { max-width:1180px; margin:24px auto 64px; padding:0 28px; }
+
+/* profile menu (a <details> dropdown: works without script, closes on outside click with it) */
+.profile { position:relative; }
+.profile summary { list-style:none; display:flex; align-items:center; gap:10px; cursor:pointer; padding:5px 8px;
+                   border-radius:999px; }
+.profile summary::-webkit-details-marker { display:none; }
+.profile summary:hover, .profile[open] summary { background:var(--paper); }
+.avatar { width:34px; height:34px; border-radius:50%; background:var(--maroon); color:#fff; display:inline-flex;
+          align-items:center; justify-content:center; font-weight:700; font-size:13px; flex:none; }
+.avatar.lg { width:44px; height:44px; font-size:16px; }
+.profile .menu { position:absolute; right:0; top:calc(100% + 8px); width:280px; background:#fff; border:1px solid var(--line);
+                 border-radius:12px; box-shadow:0 12px 32px rgba(35,31,32,.12); padding:8px; }
+.profile .menu .head { display:flex; gap:12px; align-items:center; padding:10px 10px 12px; border-bottom:1px solid var(--line);
+                       margin-bottom:6px; }
+.profile .menu a, .profile .menu button { display:flex; width:100%; padding:8px 10px; border-radius:8px; color:var(--ink);
+                                          text-decoration:none; background:none; border:0; font:inherit; cursor:pointer; text-align:left; }
+.profile .menu a:hover, .profile .menu button:hover { background:var(--paper); }
+.profile .menu form { margin:4px 0 0; border-top:1px solid var(--line); padding-top:4px; }
+
+/* pages without a signed-in person (sign-in) */
+.bare header { background:#fff; border-bottom:1px solid var(--line); height:var(--top); display:flex; align-items:center; padding:0 24px; }
+.bare header img { height:40px; }
+.bare main { max-width:1180px; margin:24px auto 64px; padding:0 24px; }
+
+@media (max-width: 860px) {
+  :root { --side:64px; }
+  .side .brand { padding:0 12px; } .side .brand img { height:30px; width:40px; object-fit:cover; object-position:left; }
+  .side nav a span, .side .foot, .profile .who-name { display:none; }
+  .top, .content { padding-left:16px; padding-right:16px; }
+}
+
+/* ---- building blocks -------------------------------------------------------------------------- */
+h1 { font-size:24px; margin:0 0 4px; } h2 { font-size:17px; margin:0 0 10px; }
+.muted { color:var(--grey); } .small { font-size:13px; }
+.card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:18px 20px; margin-bottom:16px; }
+.grid { display:grid; gap:16px; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); }
+.banner { padding:10px 14px; border-radius:10px; margin-bottom:16px; }
+.banner.ok { background:#E8F4EE; color:var(--ok); } .banner.err { background:#FBEAE8; color:var(--bad); }
+table { width:100%; border-collapse:collapse; }
+th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--grey); font-weight:600; }
+.btn { background:var(--maroon); color:#fff; border:0; border-radius:8px; padding:9px 16px; font:inherit; font-weight:600; cursor:pointer; }
+.btn.ghost { background:#fff; color:var(--maroon); border:1px solid var(--maroon); }
+.btn[disabled] { opacity:.45; cursor:not-allowed; }
+.linkbtn { background:none; border:0; padding:0; font:inherit; color:var(--maroon); cursor:pointer; text-decoration:underline; }
+input[type=text], input[type=url], input[type=email], input[type=number], select {
+  font:inherit; padding:9px 12px; border:1px solid var(--line); border-radius:8px; min-width:0; background:#fff; }
+.row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.pill { display:inline-block; padding:2px 10px; border-radius:999px; font-size:12px; font-weight:600; background:#EFEDE8; color:var(--ink); }
+.pill.hot { background:var(--maroon); color:#fff; } .pill.good { background:#E8F4EE; color:var(--ok); }
+.pill.warn { background:#FFF3E0; color:var(--warn); } .pill.bad { background:#FBEAE8; color:var(--bad); }
+.score { font-size:34px; font-weight:700; color:var(--maroon); line-height:1; }
+.kv { display:grid; grid-template-columns:150px 1fr; gap:6px 14px; font-size:14px; }
+.kv dt { color:var(--grey); } .kv dd { margin:0; }
+blockquote { margin:4px 0 0; padding-left:10px; border-left:3px solid var(--line); color:var(--grey); font-size:13px; }
+pre { background:#FAF9F6; border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; font-size:12.5px;
+      max-height:420px; white-space:pre-wrap; }
+details summary { cursor:pointer; font-weight:600; }
+.loader { width:22px; height:22px; vertical-align:middle; }
+.narrow { max-width:460px; margin:8vh auto 0; }
+.steps { margin:6px 0 0 18px; padding:0; } .steps li { margin-bottom:4px; }
+.conn { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; }
+.conn + .conn { border-top:1px solid var(--line); padding-top:14px; margin-top:14px; }

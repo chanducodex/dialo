@@ -1,6 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Meetings{% if hubspot_live %}<div class="card"><h2>HubSpot</h2><form method="post" action="/hubspot/setup" class="row"><button class="btn ghost">Set up HubSpot fields</button><span class="muted small">Run once per HubSpot account: creates the "Dialo Meeting AI" group and the dialo_ deal properties.</span></form></div>{% endif %}
-{% endblock %}
+{% block title %}Meetings{% endblock %}
 {% block content %}
 <div class="card">
   <h2>Send the notetaker</h2>
@@ -13,6 +12,13 @@
 
 {% if problem %}<div class="banner err">{{ problem }}</div>{% endif %}
 
+<div class="card row" style="justify-content:space-between">
+  {% if upcoming %}<span><strong>{{ upcoming }}</strong> upcoming meeting{{ '' if upcoming == 1 else 's' }} from your calendar.</span>
+  <a href="/calendar">See what {{ bot_name }} will join</a>
+  {% else %}<span class="muted">Connect your Outlook calendar and {{ bot_name }} joins your meetings by itself.</span>
+  <a href="/calendar">Connect your calendar</a>{% endif %}
+</div>
+
 <div class="card">
   <h2>Meetings</h2>
   {% if not meetings %}<p class="muted">No meetings yet.</p>{% else %}
@@ -20,7 +26,7 @@
     <tr><th>Meeting</th><th>Started</th><th>Status</th><th>Lead score</th><th>Sentiment</th><th></th></tr>
     {% for m in meetings %}
     <tr>
-      <td><strong>{{ m.ref.title or (m.ref.platform|capitalize ~ " " ~ m.ref.native_id) }}</strong><br><span class="muted small">#{{ m.row.id }} · {{ m.ref.platform }}</span></td>
+      <td><strong>{{ m.ref.title or (m.ref.platform|capitalize ~ " " ~ m.ref.native_id) }}</strong><br><span class="muted small">#{{ m.row.id }} · {{ m.ref.platform }}</span>{% if m.by %} <span class="pill">Recorded by {{ m.by }}</span>{% endif %}</td>
       <td class="small">{{ m.ref.started_at|local }}</td>
       <td><span class="pill {{ 'good' if m.row.status == 'active' else '' }}">{{ m.row.status or "unknown" }}</span></td>
       <td>{% if m.analysis %}<span class="pill {{ 'hot' if m.analysis.analysis.lead_score.score >= 70 else ('warn' if m.analysis.analysis.lead_score.score >= 40 else '') }}">{{ m.analysis.analysis.lead_score.score }}</span>
@@ -32,4 +38,5 @@
   </table>
   {% endif %}
 </div>
+
 {% endblock %}

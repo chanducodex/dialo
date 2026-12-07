@@ -25,6 +25,7 @@ class MeetingRef(Strict):
     native_id: str
     title: str | None = None
     meeting_id: int | None = None          # the engine's numeric meeting id, when known
+    owner_id: int | None = None            # the engine account that recorded it
     started_at: datetime | None = None
     ended_at: datetime | None = None
 

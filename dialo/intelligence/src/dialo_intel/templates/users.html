@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Users{% endblock %}
+{% block content %}
+<h1>Users</h1>
+<p class="muted">Everyone who can sign in to Dialo. Members see their own meetings; managers also see the whole team's
+  digest and reports; admins manage users and HubSpot.</p>
+
+<div class="card">
+  <h2>Add a person</h2>
+  <form method="post" action="/admin/users/invite" class="row">
+    <input type="email" name="email" placeholder="name@company.com" required style="flex:1; min-width:260px">
+    <select name="role">{% for r in roles %}<option value="{{ r }}" {{ 'selected' if r == 'member' }}>{{ role_labels[r] }}</option>{% endfor %}</select>
+    <button class="btn">Add</button>
+  </form>
+  <p class="muted small">They sign in with that email. Their meetings, calendar and notetaker are their own.</p>
+</div>
+
+<div class="card">
+  <h2>People ({{ people|length }})</h2>
+  <table>
+    <tr><th>Person</th><th>Role</th><th>Bot limit</th><th>Last sign-in</th><th>Status</th></tr>
+    {% for p in people %}{% set u = p.user %}
+    <tr>
+      <td><strong>{{ u.display_name }}</strong>{% if u.id == me.id %} <span class="pill">you</span>{% endif %}<br><span class="muted small">{{ u.email }}</span></td>
+      <td><form method="post" action="/admin/users/{{ u.id }}/role" class="row">
+        <select name="role" aria-label="Role for {{ u.email }}">{% for r in roles %}<option value="{{ r }}" {{ 'selected' if r == u.role }}>{{ role_labels[r] }}</option>{% endfor %}</select>
+        <button class="btn ghost">Save</button></form></td>
+      <td>{% if p.bot_limit is not none %}<form method="post" action="/admin/users/{{ u.id }}/bot-limit" class="row">
+        <input type="number" name="limit" min="0" max="20" value="{{ p.bot_limit }}" style="width:70px" aria-label="Bot limit for {{ u.email }}">
+        <button class="btn ghost">Save</button></form>{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="small">{{ u.last_login_at[:16].replace('T', ' ') ~ ' UTC' if u.last_login_at else 'never' }}</td>
+      <td>{% if u.active %}<span class="pill good">On</span>{% else %}<span class="pill bad">Off</span>{% endif %}
+        {% if u.id != me.id %}<form method="post" action="/admin/users/{{ u.id }}/active" style="display:inline">
+          <input type="hidden" name="active" value="{{ '' if u.active else 'on' }}">
+          <button class="linkbtn small">{{ 'Turn off' if u.active else 'Turn on' }}</button></form>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  <p class="muted small">Turning someone off signs them out everywhere and cancels their meeting key at once. Their meetings are kept.</p>
+</div>
+
+<div class="card">
+  <h2>Recent activity</h2>
+  {% if audit %}<table><tr><th>When (UTC)</th><th>Who</th><th>What</th><th>Whom</th><th></th></tr>
+  {% for a in audit %}<tr class="small"><td>{{ a.at[:16].replace('T', ' ') }}</td><td>{{ a.actor }}</td><td>{{ a.action }}</td><td>{{ a.target }}</td><td class="muted">{{ a.detail }}</td></tr>{% endfor %}
+  </table>{% else %}<p class="muted">Nothing yet.</p>{% endif %}
+</div>
+{% endblock %}

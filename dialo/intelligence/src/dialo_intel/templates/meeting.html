@@ -8,10 +8,10 @@
       {{ ref.started_at|local }} ·
       transcript: {{ source }} ({{ lines|length }} lines)</div>
   </div>
-  <form method="post" action="/meetings/{{ ref.meeting_id }}/analyze">
+  {% if can_act %}<form method="post" action="/meetings/{{ ref.meeting_id }}/analyze">
     <button class="btn {{ 'ghost' if stored else '' }}" {{ 'disabled' if busy or not lines }}>
       {% if busy %}Analysing…{% elif stored %}Re-analyse{% else %}Analyse with Claude{% endif %}</button>
-  </form>
+  </form>{% else %}<span class="pill">Recorded by {{ recorded_by or "a colleague" }} · read only</span>{% endif %}
 </div>
 
 {% if live %}
@@ -19,7 +19,7 @@
   <meta http-equiv="refresh" content="10">
   <div class="row" style="justify-content:space-between">
     <div><img class="loader" src="/brand/dialo-loader.svg" alt=""> <strong>Live</strong> · the notetaker is {{ status.replace('_', ' ') }}. This page updates every 10 seconds.</div>
-    <form method="post" action="/meetings/{{ ref.meeting_id }}/stop"><button class="btn ghost">Stop the notetaker</button></form>
+    {% if can_act %}<form method="post" action="/meetings/{{ ref.meeting_id }}/stop"><button class="btn ghost">Stop the notetaker</button></form>{% endif %}
   </div>
 </div>
 {% endif %}
@@ -82,10 +82,10 @@
   <h2>Follow-up email</h2>
   <p><strong>{{ a.follow_up_email.subject }}</strong></p>
   <pre id="email">{{ a.follow_up_email.body }}</pre>
-  <button class="btn ghost" type="button" onclick="navigator.clipboard.writeText(document.getElementById('email').innerText); this.innerText='Copied'">Copy email</button>
+  <button class="btn ghost" type="button" data-copy="email">Copy email</button>
 </div>
 
-<div class="card" id="hubspot">
+{% if can_act %}<div class="card" id="hubspot">
   <h2>HubSpot</h2>
   <form method="post" action="/meetings/{{ ref.meeting_id }}/hubspot" class="row">
     <input type="text" name="deal_id" inputmode="numeric" placeholder="HubSpot deal ID (optional)" value="{{ sync.deal_id if sync and sync.deal_id else '' }}">
@@ -100,7 +100,7 @@
     {% if sync.results %}<pre>{{ sync.results|pretty }}</pre>{% endif %}
     <details><summary>The {{ sync.plan.steps|length }} HubSpot API calls</summary><pre>{{ sync.plan.steps|pretty }}</pre></details>
   {% endif %}
-</div>
+</div>{% endif %}
 <p class="muted small">Analysed {{ stored.analyzed_at|local }} by {{ stored.model }} from the {{ stored.transcript_source }} transcript.</p>
 {% endif %}
 

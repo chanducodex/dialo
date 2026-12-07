@@ -1,5 +1,6 @@
 # local secrets and meeting data: never commit
 .dialo-engine-key
+.dialo-admin-key
 .last-meeting.json
 transcripts/
 recordings/

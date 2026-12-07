@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Connections{% endblock %}
+{% block content %}
+<h1>Connections</h1>
+<p class="muted">What Dialo is connected to and how each connection is doing.</p>
+<div class="card">
+  {% for c in connections %}
+  <div class="conn">
+    <div><strong>{{ c.name }}</strong> <span class="pill {{ c.tone }}">{{ c.status }}</span>
+      <div class="muted small">{{ c.detail }}</div></div>
+    {% if c.link %}<a class="btn ghost" href="{{ c.link }}">{{ c.link_label }}</a>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% if hubspot_live and can_setup_hubspot %}
+<div class="card"><h2>HubSpot fields</h2>
+  <form method="post" action="/hubspot/setup" class="row"><button class="btn ghost">Set up HubSpot fields</button>
+    <span class="muted small">Run once per HubSpot account: creates the "Dialo Meeting AI" group and the dialo_ deal properties.</span></form></div>
+{% endif %}
+{% endblock %}

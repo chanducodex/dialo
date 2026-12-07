@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Calendar{% endblock %}
+{% block content %}
+<h1>Calendar</h1>
+<p class="muted">Connect your calendar and {{ bot_name }} joins your Teams, Google Meet and Zoom meetings by itself,
+  then writes the notes when each call ends. Meeting titles come from your calendar.</p>
+{% if problem %}<div class="banner err">{{ problem }}</div>{% endif %}
+
+{% if config.ics_url_set %}
+<div class="card">
+  <div class="row" style="justify-content:space-between">
+    <div><h2 style="margin:0">Connected</h2>
+      <span class="muted small">{{ config.ics_url_masked }}{% if status.last_sync %} · checked {{ status.last_sync[:16].replace('T', ' ') }} UTC{% endif %}</span></div>
+    <div class="row">
+      <form method="post" action="/calendar/sync"><button class="btn ghost">Check now</button></form>
+      <form method="post" action="/calendar/disconnect"><button class="linkbtn">Disconnect</button></form>
+    </div>
+  </div>
+  {% if status.last_error %}<div class="banner err small" style="margin-top:12px">The last check failed: {{ status.last_error }}</div>{% endif %}
+  <form method="post" action="/calendar/auto-join" class="row" style="margin-top:12px">
+    <label><input type="checkbox" name="auto_join" {{ 'checked' if config.auto_join }}> Send {{ bot_name }} to my meetings automatically</label>
+    <button class="btn ghost">Save</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Upcoming meetings</h2>
+  {% if meetings %}<table><tr><th>When</th><th>Meeting</th><th>Notetaker</th></tr>
+  {% for m in meetings %}<tr><td class="small">{{ m.at|local }}</td>
+    <td><strong>{{ m.ref.title or (m.ref.platform|capitalize ~ " meeting") }}</strong><br><span class="muted small">{{ m.ref.platform }}</span></td>
+    <td>{% if config.auto_join and m.auto_join %}<span class="pill good">Joins</span>{% else %}<span class="pill">Won't join</span>{% endif %}</td></tr>{% endfor %}
+  </table>{% else %}<p class="muted">No upcoming online meetings in your calendar.</p>{% endif %}
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>{{ 'Replace the calendar link' if config.ics_url_set else 'Connect your Outlook calendar' }}</h2>
+  <ol class="steps small">
+    <li>Open <strong>Outlook on the web</strong>, then <strong>Settings</strong> (the gear) → <strong>Calendar</strong> → <strong>Shared calendars</strong>.</li>
+    <li>Under <strong>Publish a calendar</strong>, pick your calendar and <strong>Can view all details</strong>, then <strong>Publish</strong>.</li>
+    <li>Copy the <strong>ICS</strong> link and paste it here. Keep it private: anyone with the link can read your calendar.</li>
+  </ol>
+  <form method="post" action="/calendar/connect" style="margin-top:12px">
+    <div class="row">
+      <input type="url" name="ics_url" placeholder="https://outlook.office365.com/owa/calendar/…/calendar.ics" autocomplete="off" required style="flex:1; min-width:320px">
+      <button class="btn">{{ 'Replace' if config.ics_url_set else 'Connect' }}</button>
+    </div>
+    <label class="small"><input type="checkbox" name="auto_join" checked> Send {{ bot_name }} to my meetings automatically</label>
+  </form>
+  <p class="muted small">Google Calendar works too: Settings → your calendar → <em>Secret address in iCal format</em>.</p>
+</div>
+{% endblock %}

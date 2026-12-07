@@ -36,19 +36,79 @@ open action items.
 ```
 cd dialo/intelligence
 uv sync
-uv run dialo --engine-key-file <path to the engine key> serve      # http://127.0.0.1:3220
+uv run dialo --engine-key-file <operator engine key> --engine-admin-key-file <engine admin key> serve
+#   then open http://dialo.localhost:3220 (or http://127.0.0.1:3220)
 uv run dialo analyze <meeting id>                                   # one meeting, in the terminal
-uv run pytest --cov=dialo_intel                                     # 66 tests
+uv run pytest --cov=dialo_intel                                     # 147 tests
 ```
 
 - **Model:** the Claude Code CLI signed in on this machine (`claude -p` with a JSON schema, no tools, an empty working
   directory, no Dialo secrets in its environment). A Claude subscription is a personal licence, so switch to an Atlas
   Anthropic API key before other people use Dialo.
-- **Security:** the app only listens on 127.0.0.1. Host-header checks block DNS rebinding; Origin checks block cross-site posts;
-  `X-Frame-Options`/CSP block framing. Meeting links are checked against Teams, Meet and Zoom. Transcripts are treated as
-  untrusted input, so what they can push into HubSpot is capped and escaped.
+- **Security:**
+  - The app only listens on 127.0.0.1.
+  - Host-header checks block DNS rebinding.
+  - Origin checks block cross-site posts.
+  - `X-Frame-Options` and the CSP block framing; the CSP also refuses inline scripts.
+  - Banner messages are signed, so a link can't make Dialo display text it didn't write.
+  - Sessions live on the server, and only a hash of the cookie is stored.
+  - Sign-in is rate-limited per address and per email.
+  - Meeting links are checked against Teams, Meet and Zoom.
+  - Transcripts are treated as untrusted input, so what they can push into HubSpot is capped and escaped.
+
+## Sign-in, people and access
+
+Dialo uses the meeting engine's own sign-in: an email resolves to one engine account, and each
+person gets a personal engine key, so the engine itself keeps everyone's meetings apart.
+
+- **First sign-in:** the first person to sign in becomes the admin and takes over the operator
+  account, which holds every meeting recorded before sign-in existed. That sign-in also needs a one-time setup code.
+  Dialo writes the code to `first-admin-code.txt` in its data folder and deletes it once used.
+- **Invite-only by default:** admins add people on the **Users** page.
+  - `DIALO_ALLOW_REGISTRATIONS=true` lets anyone with an allowed email sign up.
+  - `DIALO_ALLOWED_EMAIL_DOMAINS=atlassystems.com` limits which emails are allowed.
+- **Roles:**
+  - **Member:** their own meetings.
+  - **Manager:** also the whole team's digest and the team's analysed meetings, read only.
+  - **Admin:** also users, bot limits, HubSpot setup, and acting on team meetings.
+- **Everyone in a meeting can open it.** If a colleague recorded a meeting you were in, it appears in your list as
+  "Recorded by …" and you can read it. "Were in" means the same meeting link sits in your own meetings, from your
+  calendar or because you sent the notetaker, within 3 hours. The time check stops one occurrence of a recurring
+  Teams meeting from opening all the others.
+- **Turning someone off** signs them out everywhere, disconnects their calendar so the notetaker stops joining for
+  them, sets their bot limit to 0, and revokes their engine key. Their meetings are kept. The Users page keeps an
+  audit log.
+- **Email sign-in proves nothing about who is typing.** So Dialo only listens on this machine, and the setup code
+  guards the admin claim. Use Microsoft single sign-on before Dialo goes on a network. Open it as
+  `http://dialo.localhost:3220`, so its session cookie isn't shared with other apps on `127.0.0.1`.
+
+## Calendar auto-join
+
+On **Calendar**, each person pastes their Outlook calendar's private ICS link:
+
+1. In Outlook on the web, go to Settings → Calendar → Shared calendars → Publish a calendar.
+2. Choose "Can view all details", then publish.
+3. Copy the ICS link.
+
+The engine reads the feed every few minutes, lists upcoming Teams, Meet and Zoom meetings with their titles, and
+sends the notetaker (always named `DIALO_BOT_NAME`) to each one as it starts. Google Calendar's secret iCal address
+works too. The link is a secret: the engine stores it, and Dialo never shows it back or puts it in a URL.
+
+## Connections
+
+**Connections** shows what Dialo is connected to and how each connection is doing:
+
+- the meeting notetaker
+- the calendar
+- HubSpot (live or preview only)
+- Claude
+- Microsoft 365 (not connected yet)
+- sign-in
 
 ## One screen, one name
+
+Every screen has the same side menu (Meetings, Calendar, Weekly digest, Connections, and Users for admins) and the
+same header with your profile and Sign out.
 
 Dialo is the only screen people use. It covers sending the notetaker, a live transcript while the call runs, stopping the bot,
 recording playback, AI notes, scores, HubSpot and the digest. The engine's own portal and Dashboard stay switched off

@@ -2,63 +2,23 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from fastapi.testclient import TestClient
 
-from dialo_intel.config import Settings
-from dialo_intel.models import Analysis, Line, MeetingRef, StoredAnalysis
-from dialo_intel.service import DialoService, is_settled
-from dialo_intel.store import Store
 from dialo_intel.engine_client import meeting_ref
-from dialo_intel.web import clean_meeting_url, create_app
-from tests.test_analyze import SAMPLE, FakeLlm
+from dialo_intel.models import Analysis, MeetingRef, StoredAnalysis
+from dialo_intel.service import is_settled
+from dialo_intel.store import Store
+from dialo_intel.web import clean_meeting_url
+from tests.fakes import ORIGIN as SAME_ORIGIN
+from tests.fakes import ROW, World
+from tests.test_analyze import SAMPLE
 
-ROW = {"id": 6, "platform": "teams", "native_meeting_id": "2908", "status": "completed",
-       "start_time": "2026-12-07T10:25:50", "end_time": "2026-12-07T10:38:10", "data": {}}
-SAME_ORIGIN = {"origin": "http://127.0.0.1:3220"}
-
-
-class FakeEngine:
-    def __init__(self, rows=None):
-        self.sent, self.rows = [], rows or [ROW]
-
-    def meetings(self, limit=50):
-        return self.rows
-
-    def meeting(self, meeting_id):
-        return next(r for r in self.rows if r["id"] == meeting_id)
-
-    def segments(self, meeting_id):
-        return [{"speaker": "Sam", "text": "Our CAQH backlog is hurting us", "start": 1, "completed": True}]
-
-    def send_bot(self, url, name):
-        self.sent.append((url, name))
-        return {"status": "requested"}
-
-    def stop_bot(self, platform, native_id):
-        self.stopped = (platform, native_id)
-
-    def recording_for(self, meeting_id):
-        return {"id": 11, "media_id": 22, "format": "webm"} if meeting_id == 6 else None
-
-    def media(self, recording_id, media_id, byte_range=None):
-        return 200, {"content-type": "audio/webm", "content-length": "4"}, iter([b"OGG!"])
-
-
-class FakeCaptions:
-    def __init__(self):
-        self.calls = 0
-
-    def lines(self, meeting_id):
-        self.calls += 1
-        return [Line(speaker="Sam", text="hi", start_ms=0)]
+ADMIN = "admin@example.test"
 
 
 def make(tmp_path, rows=None, token=""):
-    engine, captions = FakeEngine(rows), FakeCaptions()
-    service = DialoService(engine, captions, FakeLlm(SAMPLE), Store(tmp_path / "d.db"), "fake", hubspot_token=token)
-    settings = Settings(data_dir=tmp_path, auto_analyze=False, port=3220, hubspot_token=token)
-    client = TestClient(create_app(service, settings), base_url="http://127.0.0.1:3220")
-    return service, engine, captions, client
+    world = World(tmp_path, rows=rows, hubspot_token=token)
+    client = world.client(ADMIN)                     # the first sign-in: admin, operator account
+    return world.service, world.operator_engine, world.captions, client
 
 
 @pytest.fixture
@@ -76,8 +36,21 @@ def test_store_round_trip_sync_log_and_unloadable_rows(tmp_path):
     assert store.keys() == {"7"}
     store.log_sync(7, "preview", None, {"steps": []}, None)
     assert store.last_sync(7)["mode"] == "preview" and store.last_live_sync(7) is None
-    store._db.execute("INSERT INTO analyses VALUES ('8', '2026-12-08', '{\"broken\": true}')")
+    store._db.execute("INSERT INTO analyses VALUES ('8', '2026-12-08', '{\"broken\": true}', NULL)")
     assert [s.meeting.meeting_id for s in store.all()] == [7]       # old/bad rows don't break pages
+    assert store.all(owner_id=1) == [] and store.adopt_unowned(1) == 2
+    assert [s.meeting.meeting_id for s in store.all(owner_id=1)] == [7] and store.owner_of(7) == 1
+
+
+def test_store_upgrades_a_database_from_before_sign_in(tmp_path):
+    import sqlite3
+
+    old = sqlite3.connect(tmp_path / "old.db")
+    old.execute("CREATE TABLE analyses (meeting_key TEXT PRIMARY KEY, analyzed_at TEXT NOT NULL, payload TEXT NOT NULL)")
+    old.commit()
+    old.close()
+    store = Store(tmp_path / "old.db")
+    assert store.owner_of(1) is None and store.all() == []
 
 
 def test_engine_times_are_utc():
@@ -85,28 +58,29 @@ def test_engine_times_are_utc():
 
 
 def test_service_picks_the_richer_transcript_and_caches_only_settled_meetings(setup):
-    service, _, captions, _ = setup
-    assert service.analyze(6).transcript_source == "whisper"
-    service.transcript(6, settled=True)
-    service.transcript(6, settled=True)
+    service, engine, captions, _ = setup
+    assert service.analyze(engine, 6).transcript_source == "whisper"
+    service.transcript(engine, 6, settled=True)
+    service.transcript(engine, 6, settled=True)
     assert captions.calls == 1              # the analysis filled the cache; page loads reuse it
-    assert service.analyze_pending() == []  # already analysed
+    assert service.analyze_pending([engine]) == []  # already analysed
 
 
 def test_auto_analysis_waits_for_the_meeting_to_settle_and_skips_old_meetings(tmp_path):
     ended = datetime(2026, 12, 7, 10, 38, 10, tzinfo=timezone.utc)
-    service, *_ = make(tmp_path)
+    service, engine, *_ = make(tmp_path)
     assert not is_settled(ROW, now=ended + timedelta(minutes=1))
-    assert service.analyze_pending(now=ended + timedelta(minutes=1)) == []
-    assert service.analyze_pending(now=ended + timedelta(days=3)) == []       # outside the lookback
-    assert service.analyze_pending(now=ended + timedelta(minutes=5)) == [6]
+    assert service.analyze_pending([engine], now=ended + timedelta(minutes=1)) == []
+    assert service.analyze_pending([engine], now=ended + timedelta(days=3)) == []       # outside the lookback
+    assert service.analyze_pending([engine], now=ended + timedelta(minutes=5)) == [6]
+    assert service.store.owner_of(6) == 1                                              # kept per account
 
 
 def test_hubspot_preview_requires_an_analysis_and_never_sends(setup):
-    service, *_ = setup
+    service, engine, *_ = setup
     with pytest.raises(RuntimeError):
         service.hubspot(6, None, live=False)
-    service.analyze(6)
+    service.analyze(engine, 6)
     outcome = service.hubspot(6, "123", live=False)
     assert outcome["results"] is None and outcome["plan"]["steps"][0]["kind"] == "create-meeting"
 
@@ -114,8 +88,8 @@ def test_hubspot_preview_requires_an_analysis_and_never_sends(setup):
 def test_live_send_resumes_after_a_failure_and_refuses_to_send_twice(tmp_path, monkeypatch):
     from dialo_intel import service as service_module
 
-    service, *_ = make(tmp_path, token="tok")
-    service.analyze(6)
+    service, engine, *_ = make(tmp_path, token="tok")
+    service.analyze(engine, 6)
     calls = []
 
     def fake_send(plan, token, skip=0):
@@ -133,11 +107,12 @@ def test_live_send_resumes_after_a_failure_and_refuses_to_send_twice(tmp_path, m
 
 
 def test_pages_render_and_carry_security_headers(setup):
-    service, _, _, client = setup
+    service, engine, _, client = setup
     home = client.get("/")
     assert "Send the notetaker" in home.text and home.headers["x-frame-options"] == "DENY"
     assert "frame-ancestors 'none'" in home.headers["content-security-policy"]
-    service.analyze(6)
+    assert home.headers["cache-control"] == "no-store"
+    service.analyze(engine, 6)
     page = client.get("/meetings/6").text
     assert "Acme Health wants faster provider credentialing." in page and "BANT" in page
     assert "Weekly digest" in client.get("/digest").text
@@ -190,8 +165,8 @@ def test_analyse_button_runs_in_the_background(setup):
 
 
 def test_live_send_is_blocked_without_a_token_and_deal_id_must_be_numeric(setup):
-    service, _, _, client = setup
-    service.analyze(6)
+    service, engine, _, client = setup
+    service.analyze(engine, 6)
     live = client.post("/meetings/6/hubspot", data={"deal_id": "1", "action": "send"}, headers=SAME_ORIGIN,
                        follow_redirects=False)
     assert "HUBSPOT_TOKEN" in live.headers["location"].replace("+", " ")
@@ -224,9 +199,11 @@ def test_a_live_meeting_page_refreshes_and_offers_stop(tmp_path):
     assert 'http-equiv="refresh"' in page and "/meetings/6/stop" in page
 
 
-def test_no_page_shows_the_engine_name(setup):
-    service, _, _, client = setup
-    service.analyze(6)
-    pages = [client.get(path).text.lower() for path in ("/", "/meetings/6", "/digest")]
+def test_no_page_shows_the_upstream_name(setup):
+    service, engine, _, client = setup
+    service.analyze(engine, 6)
+    pages = [client.get(path).text.lower()
+             for path in ("/", "/meetings/6", "/digest", "/calendar", "/admin/users", "/digest?scope=team")]
     pages.append(client.post("/join", data={"meeting_url": "x"}, headers=SAME_ORIGIN).text.lower())
-    assert all("engine" not in page.replace("/brand/", "") for page in pages)
+    pages.append(client.post("/logout", headers=SAME_ORIGIN).text.lower())        # lands on sign-in
+    assert len(pages) == 8 and all("vexa" not in page for page in pages)
