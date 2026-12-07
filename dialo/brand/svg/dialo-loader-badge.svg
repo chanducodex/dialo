@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>Dialo is loading</title>
+  <style>
+    .bar { transform-box: fill-box; transform-origin: center; animation: dialo-talk 1.1s ease-in-out infinite; }
+    @keyframes dialo-talk { 0%, 100% { transform: scaleY(1); } 45% { transform: scaleY(0.42); } }
+    @media (prefers-reduced-motion: reduce) { .bar { animation: none; } }
+  </style>
+  <path fill="#821719" d="M4 128 A124 124 0 1 1 252 128 A124 124 0 1 1 4 128 Z"/>
+  <g transform="translate(22 28) scale(0.78)">
+    <path class="bar" style="animation-delay:0.00s" fill="#FFFFFF" d="M66 50 H76 A6 6 0 0 1 82 56 V200 A6 6 0 0 1 76 206 H66 A6 6 0 0 1 60 200 V56 A6 6 0 0 1 66 50 Z"/>
+    <path class="bar" style="animation-delay:0.09s" fill="#FFFFFF" d="M93 50 H93 A6 6 0 0 1 99 56 V200 A6 6 0 0 1 93 206 H93 A6 6 0 0 1 87 200 V56 A6 6 0 0 1 93 50 Z"/>
+    <path class="bar" style="animation-delay:0.18s" fill="#FFFFFF" d="M110 50 H110 A6 6 0 0 1 116 56 V200 A6 6 0 0 1 110 206 H110 A6 6 0 0 1 104 200 V56 A6 6 0 0 1 110 50 Z"/>
+    <path class="bar" style="animation-delay:0.27s" fill="#FFFFFF" d="M127 50 H127 A6 6 0 0 1 133 56 V200 A6 6 0 0 1 127 206 H127 A6 6 0 0 1 121 200 V56 A6 6 0 0 1 127 50 Z"/>
+    <path class="bar" style="animation-delay:0.36s" fill="#FFFFFF" d="M144 53 H144 A6 6 0 0 1 150 59 V197 A6 6 0 0 1 144 203 H144 A6 6 0 0 1 138 197 V59 A6 6 0 0 1 144 53 Z"/>
+    <path class="bar" style="animation-delay:0.45s" fill="#FFFFFF" d="M161 60 H161 A6 6 0 0 1 167 66 V189 A6 6 0 0 1 161 195 H161 A6 6 0 0 1 155 189 V66 A6 6 0 0 1 161 60 Z"/>
+    <path class="bar" style="animation-delay:0.54s" fill="#FFFFFF" d="M178 74 H178 A6 6 0 0 1 184 80 V177 A6 6 0 0 1 178 183 H178 A6 6 0 0 1 172 177 V80 A6 6 0 0 1 178 74 Z"/>
+    <path class="bar" style="animation-delay:0.63s" fill="#FFFFFF" d="M195 101 H195 A6 6 0 0 1 201 107 V150 A6 6 0 0 1 195 156 H195 A6 6 0 0 1 189 150 V107 A6 6 0 0 1 195 101 Z"/>
+  </g>
+</svg>

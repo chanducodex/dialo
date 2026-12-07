@@ -2,7 +2,9 @@
 # Transcription worker (GPU) — faster-whisper / CTranslate2 on CUDA. CTranslate2 ships its own
 # CUDA support (no PyTorch); the cuda-cudnn runtime base provides the libs. Build context is the
 # carve root (compose `context: ../..`) to match the other core services.
-FROM nvidia/cuda:12.3.2-cudnn9-runtime-ubuntu22.04
+# Dialo: CUDA 12.8 + CTranslate2 >= 4.9.1 so Blackwell GPUs (RTX 50xx, sm_120) work;
+# on 12.3 + CTranslate2 4.8 they fail with CUBLAS_STATUS_NOT_SUPPORTED.
+FROM nvidia/cuda:12.8.1-cudnn-runtime-ubuntu22.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
     UV_LINK_MODE=copy \
@@ -25,7 +27,7 @@ WORKDIR /app
 
 COPY core/meetings/services/transcription/pyproject.toml core/meetings/services/transcription/uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-install-project
+    uv sync --frozen --no-install-project \n    && uv pip install --python /opt/venv/bin/python "ctranslate2>=4.9.1"
 
 COPY core/meetings/services/transcription/src ./src
 RUN mkdir -p /app/models

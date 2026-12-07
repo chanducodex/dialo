@@ -1,0 +1,5 @@
+# local secrets and meeting data: never commit
+.vexa-api-key
+.last-meeting.json
+transcripts/
+recordings/

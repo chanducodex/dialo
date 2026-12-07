@@ -1,0 +1,7 @@
+# Local-only Dashboard settings (Atlas laptop). The dashboard port is bound to 127.0.0.1, so
+# direct login (email only, no SMTP / OAuth) is reachable from this machine alone.
+services:
+  dashboard:
+    environment:
+      - VEXA_ALLOW_DIRECT_LOGIN=true
+      - DEFAULT_BOT_NAME=Atlas Notetaker

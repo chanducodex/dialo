@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Dialo loading animation</title>
+  <style>
+    body { margin: 0; font: 14px/1.5 Inter, "Segoe UI", Arial, sans-serif; color: #231F20; background: #F7F6F3; }
+    main { max-width: 900px; margin: 48px auto; padding: 0 24px; }
+    h1 { font-weight: 600; letter-spacing: .02em; }
+    .row { display: flex; gap: 24px; flex-wrap: wrap; margin: 24px 0; }
+    .tile { background: #fff; border-radius: 14px; padding: 28px; display: grid; place-items: center; gap: 12px; min-width: 180px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+    .tile.dark { background: #231F20; color: #C9CACC; }
+    .label { font-size: 12px; color: #6D6E71; }
+    .dark .label { color: #9A9B9E; }
+    .inline { display: flex; align-items: center; gap: 10px; }
+    code { background: #EFEDE8; padding: 2px 6px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Dialo · loading animation</h1>
+  <p>The voice bars of the D pulse in a wave, then settle back into the D. Pure SVG + CSS: use it as
+     <code>&lt;img src="svg/dialo-loader.svg"&gt;</code>. It stays still for people who turn on "reduce motion".</p>
+  <div class="row">
+    <div class="tile"><img src="svg/dialo-loader.svg" width="120" height="120" alt="Loading"><span class="label">dialo-loader.svg · 120 px</span></div>
+    <div class="tile"><img src="svg/dialo-loader-badge.svg" width="120" height="120" alt="Loading"><span class="label">dialo-loader-badge.svg · 120 px</span></div>
+    <div class="tile dark"><img src="svg/dialo-loader-badge.svg" width="120" height="120" alt="Loading"><span class="label">badge on dark</span></div>
+  </div>
+  <div class="row">
+    <div class="tile"><span class="inline"><img src="svg/dialo-loader.svg" width="24" height="24" alt="">Joining the meeting…</span><span class="label">24 px, inline with text</span></div>
+    <div class="tile"><span class="inline"><img src="svg/dialo-loader.svg" width="40" height="40" alt="">Transcribing…</span><span class="label">40 px</span></div>
+  </div>
+</main>
+</body>
+</html>

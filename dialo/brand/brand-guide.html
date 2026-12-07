@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Dialo · logo usage guide</title>
+  <style>
+    :root { --maroon: #821719; --ink: #231F20; --grey: #8C8D90; --paper: #F7F6F3; }
+    body { margin: 0; font: 15px/1.55 Inter, "Segoe UI", Arial, sans-serif; color: var(--ink); background: var(--paper); }
+    main { max-width: 1000px; margin: 40px auto 80px; padding: 0 28px; }
+    h1 { font-size: 30px; margin: 0 0 4px; letter-spacing: .01em; }
+    h2 { font-size: 19px; margin: 40px 0 12px; }
+    p.lede { color: #55565A; margin: 0 0 24px; }
+    .hero { width: 100%; border-radius: 14px; display: block; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 16px; }
+    .card { background: #fff; border-radius: 12px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+    .card.dark { background: var(--ink); color: #C9CACC; }
+    .card img { display: block; margin: 0 auto 12px; max-width: 100%; height: 120px; object-fit: contain; }
+    .card .file { font: 12px/1.4 Consolas, monospace; color: #6D6E71; word-break: break-all; }
+    .card.dark .file { color: #9A9B9E; }
+    .swatches { display: flex; gap: 14px; flex-wrap: wrap; }
+    .sw { width: 210px; border-radius: 12px; overflow: hidden; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+    .sw div { height: 84px; }
+    .sw p { margin: 0; padding: 10px 14px; font-size: 13px; }
+    table { border-collapse: collapse; width: 100%; background: #fff; border-radius: 12px; overflow: hidden; }
+    td, th { text-align: left; padding: 10px 14px; border-bottom: 1px solid #EEE; vertical-align: top; }
+    th { background: #FAF9F6; font-weight: 600; }
+    .dont { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+    .dont div { background: #fff; border-radius: 12px; padding: 14px; font-size: 13px; border-left: 4px solid #C0392B; }
+    code { background: #EFEDE8; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Dialo · logo usage</h1>
+  <p class="lede">Dialo is Atlas Systems' meeting recorder and revenue-intelligence product. The mark is the Atlas
+     woven emblem retold as a conversation: <strong>voice bars whose outline forms a D</strong>, woven over and under one band,
+     inside the Atlas double ring.</p>
+
+  <img class="hero" src="3d/dialo-hero.png" alt="Dialo 3D hero render">
+
+  <h2>Logo files</h2>
+  <div class="grid">
+    <div class="card"><img src="svg/dialo-lockup-horizontal.svg" alt=""><div class="file">svg/dialo-lockup-horizontal.svg: default, headers and slides</div></div>
+    <div class="card"><img src="svg/dialo-lockup-stacked.svg" alt=""><div class="file">svg/dialo-lockup-stacked.svg: square spaces, title slides</div></div>
+    <div class="card"><img src="svg/dialo-mark.svg" alt=""><div class="file">svg/dialo-mark.svg: emblem alone, 48 px and up</div></div>
+    <div class="card"><img src="svg/dialo-icon-small.svg" alt=""><div class="file">svg/dialo-icon-small.svg: below 48 px (Teams avatar, tabs)</div></div>
+    <div class="card"><img src="svg/dialo-app-icon.svg" alt=""><div class="file">svg/dialo-app-icon.svg: app tile; PNGs in export/</div></div>
+    <div class="card"><img src="svg/dialo-wordmark.svg" alt=""><div class="file">svg/dialo-wordmark.svg: name only, where the emblem is already shown</div></div>
+    <div class="card dark"><img src="svg/dialo-lockup-horizontal-on-dark.svg" alt=""><div class="file">svg/*-on-dark.svg: dark backgrounds</div></div>
+    <div class="card"><img src="svg/dialo-mark-black.svg" alt=""><div class="file">svg/dialo-mark-black.svg / -white.svg: one-colour print, fax, emboss</div></div>
+    <div class="card"><img src="svg/dialo-loader.svg" alt=""><div class="file">svg/dialo-loader.svg + dialo-loader-badge.svg: loading animation (preview: loader-preview.html)</div></div>
+  </div>
+
+  <h2>Colours</h2>
+  <div class="swatches">
+    <div class="sw"><div style="background:#821719"></div><p><strong>Atlas Maroon</strong><br>#821719 · RGB 130 23 25<br>voice bars, DIALO</p></div>
+    <div class="sw"><div style="background:#231F20"></div><p><strong>Atlas Charcoal</strong><br>#231F20 · RGB 35 31 32<br>rings, band lines, descriptor</p></div>
+    <div class="sw"><div style="background:#8C8D90"></div><p><strong>Weave Grey</strong><br>#8C8D90 · RGB 140 141 144<br>joints only</p></div>
+    <div class="sw"><div style="background:#C8383C"></div><p><strong>Maroon on dark</strong><br>#C8383C<br>bars on dark backgrounds</p></div>
+  </div>
+  <p>Print (CMYK/Pantone) values are not set yet: match them to the Atlas Systems brand book, which defines the official maroon.</p>
+
+  <h2>Size and space</h2>
+  <table>
+    <tr><th>Rule</th><th>Value</th></tr>
+    <tr><td>Clear space around any lockup</td><td>The width of the D's stem (the thickest voice bar) on every side, roughly 9% of the emblem's diameter.</td></tr>
+    <tr><td>Emblem (full detail)</td><td>48 px / 12 mm wide or larger.</td></tr>
+    <tr><td>Below 48 px</td><td>Use <code>dialo-icon-small.svg</code> (bold bars on a maroon disc); the rings and band disappear at that size.</td></tr>
+    <tr><td>Horizontal lockup</td><td>160 px / 40 mm wide or larger; below that, the descriptor "BY ATLAS SYSTEMS" becomes unreadable, so use the emblem plus the wordmark only.</td></tr>
+    <tr><td>Bot name in meetings</td><td>"Dialo Notetaker" (or "Atlas Notetaker" for internal calls).</td></tr>
+  </table>
+
+  <h2>Please don't</h2>
+  <div class="dont">
+    <div>Recolour the bars to anything other than Atlas Maroon (or white in one-colour use).</div>
+    <div>Change the bar heights: their outline is the D.</div>
+    <div>Remove the band or the weave: it's the link to the Atlas emblem.</div>
+    <div>Stretch, rotate, outline or add shadows to the 2D logo.</div>
+    <div>Retype "DIALO" in another font: use the drawn wordmark files.</div>
+    <div>Put the full-colour lockup on busy photos or on mid-tone backgrounds.</div>
+  </div>
+
+  <h2>Notes</h2>
+  <p>All SVGs are flat, filled paths (no fonts, strokes, masks or clip paths) built by <code>build_kit.py</code>; re-run it after
+     changing the geometry. The letters are drawn from geometric shapes, so no font licence is involved. The 3D scene is
+     <code>3d/dialo-hero.blend</code> (Blender 5.2, Cycles). The name "Dialo" still needs a professional trademark search before external launch.</p>
+</main>
+</body>
+</html>
