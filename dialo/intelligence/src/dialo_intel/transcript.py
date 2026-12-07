@@ -1,4 +1,4 @@
-"""Build the meeting transcript Dialo analyses, from Vexa's Whisper segments or Teams captions."""
+"""Build the meeting transcript Dialo analyses, from the engine's Whisper segments or Teams captions."""
 from __future__ import annotations
 
 from dialo_intel.models import Line
@@ -6,8 +6,8 @@ from dialo_intel.models import Line
 UNKNOWN = "Unknown speaker"
 
 
-def lines_from_vexa_segments(segments: list[dict]) -> list[Line]:
-    """Confirmed Whisper segments from Vexa's transcript API, in time order."""
+def lines_from_engine_segments(segments: list[dict]) -> list[Line]:
+    """Confirmed Whisper segments from the engine's transcript API, in time order."""
     lines = []
     for segment in segments:
         text = (segment.get("text") or "").strip()

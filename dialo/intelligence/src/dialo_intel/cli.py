@@ -13,12 +13,12 @@ from dialo_intel.digest import build_digest
 from dialo_intel.llm import ClaudeCliBackend
 from dialo_intel.service import DialoService
 from dialo_intel.store import Store
-from dialo_intel.vexa_client import CaptionsSource, VexaClient
+from dialo_intel.engine_client import CaptionsSource, EngineClient
 
 
 def build_service(settings: Settings) -> DialoService:
-    vexa = VexaClient(settings.vexa_api_base, settings.vexa_api_key())
-    return DialoService(vexa=vexa, captions=CaptionsSource(settings.docker_bin),
+    engine = EngineClient(settings.engine_url, settings.engine_api_key())
+    return DialoService(engine=engine, captions=CaptionsSource(settings.docker_bin),
                         llm=ClaudeCliBackend(model=settings.claude_model),
                         store=Store(settings.data_dir / "dialo.db"),
                         model_name=f"claude-cli:{settings.claude_model}", hubspot_token=settings.hubspot_token,
@@ -27,8 +27,8 @@ def build_service(settings: Settings) -> DialoService:
 
 def _settings(args: argparse.Namespace) -> Settings:
     settings = Settings.from_env()
-    if getattr(args, "vexa_key_file", None):
-        settings = replace(settings, vexa_key_file=Path(args.vexa_key_file))
+    if getattr(args, "engine_key_file", None):
+        settings = replace(settings, engine_key_file=Path(args.engine_key_file))
     if getattr(args, "data_dir", None):
         settings = replace(settings, data_dir=Path(args.data_dir))
     if getattr(args, "port", None):
@@ -81,7 +81,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     parser = argparse.ArgumentParser(prog="dialo", description="Dialo Intelligence")
-    parser.add_argument("--vexa-key-file")
+    parser.add_argument("--engine-key-file")
     parser.add_argument("--data-dir")
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("analyze", help="analyse one meeting by its Dialo meeting id")

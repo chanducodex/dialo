@@ -1,17 +1,17 @@
 <#
 .SYNOPSIS
-  Drive the local Vexa meeting bot: send it into a Teams / Meet / Zoom call, follow the
+  Drive the Dialo notetaker: send it into a Teams / Meet / Zoom call, follow the
   transcript, stop it, and start or stop the local stack.
 
 .EXAMPLE
-  .\vexa.ps1 join "https://teams.microsoft.com/l/meetup-join/..."   # send the bot in
-  .\vexa.ps1 transcript -Watch                                        # live transcript of the last meeting
-  .\vexa.ps1 transcript -Save                                         # save it as Markdown in .\transcripts
-  .\vexa.ps1 stop                                                     # bot leaves the last meeting
-  .\vexa.ps1 status                                                   # bots running now
-  .\vexa.ps1 recordings                                               # stored audio recordings
-  .\vexa.ps1 up | down | open                                         # start / stop the stack, open the web UI
-  .\vexa.ps1 watcher                                                  # (re)start the leave-60s-after-everyone-left watcher
+  .\dialo.ps1 join "https://teams.microsoft.com/l/meetup-join/..."   # send the bot in
+  .\dialo.ps1 transcript -Watch                                        # live transcript of the last meeting
+  .\dialo.ps1 transcript -Save                                         # save it as Markdown in .\transcripts
+  .\dialo.ps1 stop                                                     # bot leaves the last meeting
+  .\dialo.ps1 status                                                   # bots running now
+  .\dialo.ps1 recordings                                               # stored audio recordings
+  .\dialo.ps1 up | down | open                                         # start / stop the stack, open the web UI
+  .\dialo.ps1 watcher                                                  # (re)start the leave-60s-after-everyone-left watcher
 #>
 [CmdletBinding()]
 param(
@@ -22,7 +22,7 @@ param(
     [Parameter(Position = 1)]
     [string]$MeetingUrl,
 
-    [string]$BotName = $(if ($env:VEXA_BOT_NAME) { $env:VEXA_BOT_NAME } else { 'Atlas Notetaker' }),
+    [string]$BotName = $(if ($env:DIALO_BOT_NAME) { $env:DIALO_BOT_NAME } else { 'Dialo Notetaker' }),
     [string]$Language = 'en',
     [string]$Platform,
     [string]$MeetingId,
@@ -33,9 +33,9 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Config = [pscustomobject]@{
-    ApiBase       = $(if ($env:VEXA_API_BASE) { $env:VEXA_API_BASE } else { 'http://localhost:18056' })
-    UiUrl         = $(if ($env:VEXA_UI_URL) { $env:VEXA_UI_URL } else { 'http://localhost:13000' })
-    KeyFile       = Join-Path $PSScriptRoot '.vexa-api-key'
+    ApiBase       = $(if ($env:DIALO_ENGINE_URL) { $env:DIALO_ENGINE_URL } else { 'http://localhost:18056' })
+    UiUrl         = $(if ($env:DIALO_UI_URL) { $env:DIALO_UI_URL } else { 'http://127.0.0.1:3220' })
+    KeyFile       = Join-Path $PSScriptRoot '.dialo-engine-key'
     StateFile     = Join-Path $PSScriptRoot '.last-meeting.json'
     TranscriptDir = Join-Path $PSScriptRoot 'transcripts'
     WslDistro     = 'Ubuntu'
@@ -51,11 +51,11 @@ function Get-ApiKey {
         throw "API key file not found: $($Config.KeyFile). Re-run 'make all' in WSL or mint one with 'make -C deploy/compose provision-token'."
     }
     $key = (Get-Content $Config.KeyFile -Raw).Trim()
-    if ($key -notmatch '^vxa_[A-Za-z0-9_-]+$') { throw "The API key in $($Config.KeyFile) does not look like a Vexa key." }
+    if ($key -notmatch '^vxa_[A-Za-z0-9_-]+$') { throw "The API key in $($Config.KeyFile) does not look like a Dialo engine key." }
     return $key
 }
 
-function Invoke-Vexa {
+function Invoke-Engine {
     param([string]$Method, [string]$Path, [object]$Body)
     $request = @{
         Method  = $Method
@@ -71,14 +71,14 @@ function Invoke-Vexa {
     } catch {
         $status = $_.Exception.Response.StatusCode.value__
         $detail = $_.ErrorDetails.Message
-        if (-not $status) { throw "Cannot reach Vexa at $($Config.ApiBase). Is the stack up? Try: .\vexa.ps1 up" }
-        throw "Vexa API $Method $Path failed ($status): $detail"
+        if (-not $status) { throw "Cannot reach the Dialo engine at $($Config.ApiBase). Is the stack up? Try: .\dialo.ps1 up" }
+        throw "Dialo engine $Method $Path failed ($status): $detail"
     }
 }
 
 function Assert-MeetingUrl {
     param([string]$Url)
-    if ([string]::IsNullOrWhiteSpace($Url)) { throw 'Give the meeting link: .\vexa.ps1 join "<Teams / Meet / Zoom link>"' }
+    if ([string]::IsNullOrWhiteSpace($Url)) { throw 'Give the meeting link: .\dialo.ps1 join "<Teams / Meet / Zoom link>"' }
     $uri = $null
     if (-not [Uri]::TryCreate($Url.Trim(), [UriKind]::Absolute, [ref]$uri) -or $uri.Scheme -ne 'https') {
         throw "Not an https link: $Url"
@@ -110,18 +110,18 @@ function Find-MeetingField {
 
 function Invoke-Join {
     $url = Assert-MeetingUrl $MeetingUrl
-    $response = Invoke-Vexa -Method Post -Path '/bots' -Body @{ meeting_url = $url; bot_name = $BotName; language = $Language }
+    $response = Invoke-Engine -Method Post -Path '/bots' -Body @{ meeting_url = $url; bot_name = $BotName; language = $Language }
     $meetingPlatform = Find-MeetingField $response 'platform'
     $nativeId = Find-MeetingField $response 'native_meeting_id'
     if (-not $meetingPlatform -or -not $nativeId) { throw "Bot requested, but the reply had no meeting id: $($response | ConvertTo-Json -Compress -Depth 4)" }
     Save-LastMeeting -MeetingPlatform $meetingPlatform -NativeId $nativeId -Url $url
     Write-Output "Bot '$BotName' is on its way to $meetingPlatform meeting $nativeId (status: $(Find-MeetingField $response 'status'))."
-    Write-Output 'Admit it from the meeting lobby, then follow along with: .\vexa.ps1 transcript -Watch'
+    Write-Output 'Admit it from the meeting lobby, then follow along with: .\dialo.ps1 transcript -Watch'
 }
 
 function Get-Segments {
     param([object]$Ref)
-    $result = Invoke-Vexa -Method Get -Path "/transcripts/$($Ref.platform)/$([Uri]::EscapeDataString($Ref.native_meeting_id))"
+    $result = Invoke-Engine -Method Get -Path "/transcripts/$($Ref.platform)/$([Uri]::EscapeDataString($Ref.native_meeting_id))"
     return @($result.segments | Where-Object { $_.text })
 }
 
@@ -165,18 +165,18 @@ function Save-Transcript {
 
 function Invoke-Stop {
     $ref = Get-MeetingRef
-    $response = Invoke-Vexa -Method Delete -Path "/bots/$($ref.platform)/$([Uri]::EscapeDataString($ref.native_meeting_id))"
+    $response = Invoke-Engine -Method Delete -Path "/bots/$($ref.platform)/$([Uri]::EscapeDataString($ref.native_meeting_id))"
     Write-Output "Bot leaving $($ref.platform) $($ref.native_meeting_id): $($response.status)"
 }
 
 function Invoke-Status {
-    $result = Invoke-Vexa -Method Get -Path '/bots/status'
+    $result = Invoke-Engine -Method Get -Path '/bots/status'
     if (-not $result.count) { Write-Output 'No bots running.'; return }
     $result.running_bots | Select-Object platform, native_meeting_id, status, bot_name, created_at | Format-Table -AutoSize
 }
 
 function Invoke-Recordings {
-    $result = Invoke-Vexa -Method Get -Path '/recordings'
+    $result = Invoke-Engine -Method Get -Path '/recordings'
     $items = if ($result.recordings) { $result.recordings } else { $result }
     if (-not $items) { Write-Output 'No recordings yet.'; return }
     $items | Select-Object id, meeting_id, status, created_at | Format-Table -AutoSize
@@ -199,7 +199,7 @@ function Start-AutoLeaveWatcher {
     # Removes a Teams bot ~60 s after everyone else has left (see auto_leave_watcher.py).
     $script = Get-WatcherPath
     # '[a]uto' so pgrep never matches this bash command line itself.
-    Invoke-Wsl "pgrep -f '[a]uto_leave_watcher.py' >/dev/null || (setsid nohup python3 '$script' >> ~/vexa-auto-leave.log 2>&1 < /dev/null &) ; sleep 2; pgrep -f '[a]uto_leave_watcher.py' >/dev/null && echo 'auto-leave watcher running (log: ~/vexa-auto-leave.log in WSL)'"
+    Invoke-Wsl "pgrep -f '[a]uto_leave_watcher.py' >/dev/null || (setsid nohup python3 '$script' >> ~/dialo-auto-leave.log 2>&1 < /dev/null &) ; sleep 2; pgrep -f '[a]uto_leave_watcher.py' >/dev/null && echo 'auto-leave watcher running (log: ~/dialo-auto-leave.log in WSL)'"
 }
 
 function Invoke-Up {
@@ -209,17 +209,17 @@ function Invoke-Up {
     if ($LASTEXITCODE -ne 0) {
         throw 'Ubuntu cannot reach Docker Desktop. In Docker Desktop: Settings > Resources > WSL integration > turn Ubuntu off and on > Apply & restart.'
     }
-    # dashboard.override.yml turns on the Dashboard (http://localhost:13001) with local direct login.
-    $stack = 'docker compose -p vexa-v012 -f docker-compose.yml -f dashboard.override.yml --profile dashboard'
-    Invoke-Wsl "cd $($Config.SttDir) && docker compose up -d && cd $($Config.StackDir) && $stack up -d"
+    $stack = 'docker compose -p vexa-v012 -f docker-compose.yml'
+    # the engine's own web screens (portal, Dashboard) stay off: Dialo is the only screen
+    Invoke-Wsl "cd $($Config.SttDir) && docker compose up -d && cd $($Config.StackDir) && $stack up -d --scale terminal=0"
     Start-AutoLeaveWatcher
-    Write-Output "Vexa is starting. Portal: $($Config.UiUrl)  Dashboard: http://localhost:13001  API: $($Config.ApiBase)"
+    Write-Output "Dialo is starting. Open: $($Config.UiUrl)"
 }
 
 function Invoke-Down {
-    $stack = 'docker compose -p vexa-v012 -f docker-compose.yml -f dashboard.override.yml --profile dashboard'
+    $stack = 'docker compose -p vexa-v012 -f docker-compose.yml'
     Invoke-Wsl "pkill -f '[a]uto_leave_watcher.py' || true; cd $($Config.StackDir) && $stack stop && cd $($Config.SttDir) && docker compose stop"
-    Write-Output 'Vexa stopped. Data, recordings and transcripts are kept.'
+    Write-Output 'Dialo stopped. Data, recordings and transcripts are kept.'
 }
 
 switch ($Command) {

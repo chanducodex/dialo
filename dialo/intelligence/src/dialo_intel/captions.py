@@ -1,6 +1,6 @@
 """Teams live captions recorded by the Dialo bot.
 
-The bot (VEXA_TEAMS_ENABLE_CAPTIONS=1) writes each settled caption to
+The bot (with Teams captions switched on) writes each settled caption to
 /tmp/captured-signal/*.captions.jsonl inside its container. Teams rewrites a caption a few times
 while it refines it ("1st" -> "first", punctuation, more words), so a record that follows the
 previous one from the same speaker within a few seconds, and starts the same way, is a newer

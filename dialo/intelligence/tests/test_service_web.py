@@ -8,7 +8,7 @@ from dialo_intel.config import Settings
 from dialo_intel.models import Analysis, Line, MeetingRef, StoredAnalysis
 from dialo_intel.service import DialoService, is_settled
 from dialo_intel.store import Store
-from dialo_intel.vexa_client import meeting_ref
+from dialo_intel.engine_client import meeting_ref
 from dialo_intel.web import clean_meeting_url, create_app
 from tests.test_analyze import SAMPLE, FakeLlm
 
@@ -17,7 +17,7 @@ ROW = {"id": 6, "platform": "teams", "native_meeting_id": "2908", "status": "com
 SAME_ORIGIN = {"origin": "http://127.0.0.1:3220"}
 
 
-class FakeVexa:
+class FakeEngine:
     def __init__(self, rows=None):
         self.sent, self.rows = [], rows or [ROW]
 
@@ -34,6 +34,15 @@ class FakeVexa:
         self.sent.append((url, name))
         return {"status": "requested"}
 
+    def stop_bot(self, platform, native_id):
+        self.stopped = (platform, native_id)
+
+    def recording_for(self, meeting_id):
+        return {"id": 11, "media_id": 22, "format": "webm"} if meeting_id == 6 else None
+
+    def media(self, recording_id, media_id, byte_range=None):
+        return 200, {"content-type": "audio/webm", "content-length": "4"}, iter([b"OGG!"])
+
 
 class FakeCaptions:
     def __init__(self):
@@ -45,11 +54,11 @@ class FakeCaptions:
 
 
 def make(tmp_path, rows=None, token=""):
-    vexa, captions = FakeVexa(rows), FakeCaptions()
-    service = DialoService(vexa, captions, FakeLlm(SAMPLE), Store(tmp_path / "d.db"), "fake", hubspot_token=token)
+    engine, captions = FakeEngine(rows), FakeCaptions()
+    service = DialoService(engine, captions, FakeLlm(SAMPLE), Store(tmp_path / "d.db"), "fake", hubspot_token=token)
     settings = Settings(data_dir=tmp_path, auto_analyze=False, port=3220, hubspot_token=token)
     client = TestClient(create_app(service, settings), base_url="http://127.0.0.1:3220")
-    return service, vexa, captions, client
+    return service, engine, captions, client
 
 
 @pytest.fixture
@@ -71,7 +80,7 @@ def test_store_round_trip_sync_log_and_unloadable_rows(tmp_path):
     assert [s.meeting.meeting_id for s in store.all()] == [7]       # old/bad rows don't break pages
 
 
-def test_vexa_times_are_utc():
+def test_engine_times_are_utc():
     assert meeting_ref(ROW).started_at == datetime(2026, 12, 7, 10, 25, 50, tzinfo=timezone.utc)
 
 
@@ -140,10 +149,10 @@ def test_dns_rebinding_hosts_are_refused(setup):
 
 
 def test_cross_site_posts_are_refused(setup):
-    _, vexa, _, client = setup
+    _, engine, _, client = setup
     response = client.post("/join", data={"meeting_url": "https://teams.microsoft.com/meet/1"},
                            headers={"origin": "https://evil.example"})
-    assert response.status_code == 403 and vexa.sent == []
+    assert response.status_code == 403 and engine.sent == []
 
 
 @pytest.mark.parametrize("url", [
@@ -160,13 +169,13 @@ def test_meeting_link_check_keeps_real_links():
 
 
 def test_join_validates_the_link_and_sends_the_bot(setup):
-    _, vexa, _, client = setup
+    _, engine, _, client = setup
     bad = client.post("/join", data={"meeting_url": "https://evil.example/x"}, headers=SAME_ORIGIN,
                       follow_redirects=False)
-    assert bad.status_code == 303 and "error=" in bad.headers["location"] and vexa.sent == []
+    assert bad.status_code == 303 and "error=" in bad.headers["location"] and engine.sent == []
     ok = client.post("/join", data={"meeting_url": "https://teams.microsoft.com/meet/123?p=x"}, headers=SAME_ORIGIN,
                      follow_redirects=False)
-    assert ok.status_code == 303 and vexa.sent[0][0] == "https://teams.microsoft.com/meet/123?p=x"
+    assert ok.status_code == 303 and engine.sent[0][0] == "https://teams.microsoft.com/meet/123?p=x"
 
 
 def test_analyse_button_runs_in_the_background(setup):
@@ -192,3 +201,32 @@ def test_live_send_is_blocked_without_a_token_and_deal_id_must_be_numeric(setup)
     good = client.post("/meetings/6/hubspot", data={"deal_id": "42", "action": "preview"}, headers=SAME_ORIGIN,
                        follow_redirects=False)
     assert "message=" in good.headers["location"] and service.store.last_sync(6)["deal_id"] == "42"
+
+
+def test_stop_button_stops_the_bot(setup):
+    _, engine, _, client = setup
+    response = client.post("/meetings/6/stop", headers=SAME_ORIGIN, follow_redirects=False)
+    assert response.status_code == 303 and engine.stopped == ("teams", "2908")
+
+
+def test_recording_plays_through_dialo(setup):
+    *_, client = setup
+    response = client.get("/meetings/6/recording")
+    assert response.status_code == 200 and response.content == b"OGG!"
+    assert response.headers["content-type"] == "audio/webm"
+    assert client.get("/meetings/6").text.count('src="/meetings/6/recording"') == 1
+
+
+def test_a_live_meeting_page_refreshes_and_offers_stop(tmp_path):
+    live = dict(ROW, status="active", end_time=None)
+    *_, client = make(tmp_path, rows=[live])
+    page = client.get("/meetings/6").text
+    assert 'http-equiv="refresh"' in page and "/meetings/6/stop" in page
+
+
+def test_no_page_shows_the_engine_name(setup):
+    service, _, _, client = setup
+    service.analyze(6)
+    pages = [client.get(path).text.lower() for path in ("/", "/meetings/6", "/digest")]
+    pages.append(client.post("/join", data={"meeting_url": "x"}, headers=SAME_ORIGIN).text.lower())
+    assert all("engine" not in page.replace("/brand/", "") for page in pages)

@@ -9,16 +9,16 @@ from dialo_intel import cli
 from dialo_intel.captions import parse_jsonl
 from dialo_intel.config import Settings
 from dialo_intel.hubspot import build_sync_plan, property_setup_plan, send_plan
-from dialo_intel.vexa_client import CaptionsSource, VexaClient, VexaError, meeting_ref
+from dialo_intel.engine_client import CaptionsSource, EngineClient, EngineError, meeting_ref
 from tests.test_hubspot import stored
 
 
-def vexa_with(handler) -> VexaClient:
-    client = httpx.Client(base_url="http://vexa", transport=httpx.MockTransport(handler))
-    return VexaClient("http://vexa", "key", client=client)
+def engine_with(handler) -> EngineClient:
+    client = httpx.Client(base_url="http://engine", transport=httpx.MockTransport(handler))
+    return EngineClient("http://engine", "key", client=client)
 
 
-def test_vexa_client_reads_meetings_segments_and_sends_bots():
+def test_engine_client_reads_meetings_segments_and_sends_bots():
     seen = []
 
     def handler(request: httpx.Request):
@@ -32,20 +32,20 @@ def test_vexa_client_reads_meetings_segments_and_sends_bots():
             return httpx.Response(201, json={"status": "requested"})
         return httpx.Response(200, json={"id": 1})
 
-    vexa = vexa_with(handler)
-    rows = vexa.meetings()
+    engine = engine_with(handler)
+    rows = engine.meetings()
     assert meeting_ref(rows[0]).started_at.year == 2026
-    assert vexa.segments(1) == [{"text": "hi"}]
-    assert vexa.send_bot("https://teams.microsoft.com/meet/1", "Dialo")["status"] == "requested"
+    assert engine.segments(1) == [{"text": "hi"}]
+    assert engine.send_bot("https://teams.microsoft.com/meet/1", "Dialo")["status"] == "requested"
     assert ("POST", "/bots") in seen
 
 
-def test_vexa_errors_are_readable():
-    vexa = vexa_with(lambda request: httpx.Response(503, text="down"))
-    with pytest.raises(VexaError, match="503"):
-        vexa.meeting(1)
-    with pytest.raises(VexaError, match="could not be sent"):
-        vexa.send_bot("https://teams.microsoft.com/meet/1", "Dialo")
+def test_engine_errors_are_readable():
+    engine = engine_with(lambda request: httpx.Response(503, text="down"))
+    with pytest.raises(EngineError, match="503"):
+        engine.meeting(1)
+    with pytest.raises(EngineError, match="could not be sent"):
+        engine.send_bot("https://teams.microsoft.com/meet/1", "Dialo")
 
 
 def test_captions_are_copied_out_of_the_bot_container(tmp_path):
@@ -54,7 +54,7 @@ def test_captions_are_copied_out_of_the_bot_container(tmp_path):
     def runner(args, **kwargs):
         calls.append(args)
         if args[1] == "ps":
-            return subprocess.CompletedProcess(args, 0, "vexa-mtg-6-abc\n", "")
+            return subprocess.CompletedProcess(args, 0, "engine-mtg-6-abc\n", "")
         target = Path(args[-1])
         (target / "x.captions.jsonl").write_text(
             json.dumps({"type": "caption", "name": "Sam", "text": "Hello there", "t": 5}) + "\nnot json\n",
@@ -63,7 +63,7 @@ def test_captions_are_copied_out_of_the_bot_container(tmp_path):
 
     lines = CaptionsSource(runner=runner).lines(6)
     assert [(line.speaker, line.text) for line in lines] == [("Sam", "Hello there")]
-    assert calls[1][:2] == ["docker", "cp"] and calls[1][2] == "vexa-mtg-6-abc:/tmp/captured-signal/."
+    assert calls[1][:2] == ["docker", "cp"] and calls[1][2] == "engine-mtg-6-abc:/tmp/captured-signal/."
 
 
 def test_no_container_means_no_captions():
@@ -123,14 +123,14 @@ def test_property_setup_includes_custom_fields():
 
 
 def test_settings_read_the_key_from_env_or_file(tmp_path, monkeypatch):
-    monkeypatch.setenv("VEXA_API_KEY", "vxa_env")
-    assert Settings().vexa_api_key() == "vxa_env"
-    monkeypatch.delenv("VEXA_API_KEY")
+    monkeypatch.setenv("DIALO_ENGINE_KEY", "vxa_env")
+    assert Settings().engine_api_key() == "vxa_env"
+    monkeypatch.delenv("DIALO_ENGINE_KEY")
     key = tmp_path / "k"
     key.write_text("vxa_file\n")
-    assert Settings(vexa_key_file=key).vexa_api_key() == "vxa_file"
+    assert Settings(engine_key_file=key).engine_api_key() == "vxa_file"
     with pytest.raises(RuntimeError):
-        Settings(vexa_key_file=tmp_path / "missing").vexa_api_key()
+        Settings(engine_key_file=tmp_path / "missing").engine_api_key()
 
 
 def test_cli_digest_runs_on_an_empty_store(tmp_path, capsys):
@@ -139,6 +139,6 @@ def test_cli_digest_runs_on_an_empty_store(tmp_path, capsys):
 
 
 def test_cli_reports_errors_without_a_traceback(tmp_path, capsys, monkeypatch):
-    monkeypatch.delenv("VEXA_API_KEY", raising=False)
-    code = cli.main(["--vexa-key-file", str(tmp_path / "missing"), "--data-dir", str(tmp_path), "analyze", "1"])
-    assert code == 1 and "No Vexa API key" in capsys.readouterr().err
+    monkeypatch.delenv("DIALO_ENGINE_KEY", raising=False)
+    code = cli.main(["--engine-key-file", str(tmp_path / "missing"), "--data-dir", str(tmp_path), "analyze", "1"])
+    assert code == 1 and "No Dialo engine key" in capsys.readouterr().err

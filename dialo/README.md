@@ -11,8 +11,8 @@ rest of the tree is Vexa as released, apart from one fix to the transcription Do
 | `brand/` | Logo kit: "Voice D" emblem (voice bars that form a D, woven like the Atlas emblem), lockups, wordmark drawn as geometric outlines (no font licence), dark and one-colour versions, small-size icon, app and web icons, loading animation, 3D hero render (`3d/dialo-hero.blend`, Blender 5.2), usage guide (`brand-guide.html`). `build_kit.py` regenerates every SVG. |
 | `deploy/bot-fakecam.Dockerfile` | Teams fix: gives the bot's Chromium a fake camera. Without it, Teams' combined mic+camera check fails, the bot joins with audio off and records silence. It also turns on Teams live captions in the bot (`VEXA_TEAMS_ENABLE_CAPTIONS=1`). Build: `docker build -f deploy/bot-fakecam.Dockerfile -t vexaai/vexa-bot:v0.12.29-fakecam .`, then set `BROWSER_IMAGE` to that tag. |
 | `deploy/dashboard.override.yml` | Turns on the optional Dashboard (port 13001) with email-only sign-in for single-machine use, and sets the default bot name. Use it with `docker compose -f docker-compose.yml -f dashboard.override.yml --profile dashboard up -d`. **Replace direct login with Microsoft sign-in before exposing the Dashboard on a network.** |
-| `tools/vexa.ps1` | Windows helper: `join <meeting link>`, `transcript [-Watch] [-Save]`, `stop`, `status`, `recordings`, `up`, `down`, `open`, `watcher`. |
-| `tools/auto_leave_watcher.py` | Removes a Teams bot 60 s after every other participant has left (Vexa's own rule is silence-based). |
+| `tools/dialo.ps1` | Windows helper: `join <meeting link>`, `transcript [-Watch] [-Save]`, `stop`, `status`, `recordings`, `up`, `down`, `open`, `watcher`. |
+| `tools/auto_leave_watcher.py` | Removes a Teams bot 60 s after every other participant has left (the engine's own rule is silence-based). |
 | `tools/teams_captions.py` | Streams the Teams live captions the bot records, one final line per sentence, to `transcripts/*_captions.md`. |
 
 ## Dialo Intelligence (`intelligence/`): Phase 1 of Proshort parity
@@ -36,9 +36,9 @@ open action items.
 ```
 cd dialo/intelligence
 uv sync
-uv run dialo --vexa-key-file <path to your Vexa API key> serve      # http://127.0.0.1:3220
+uv run dialo --engine-key-file <path to the engine key> serve      # http://127.0.0.1:3220
 uv run dialo analyze <meeting id>                                   # one meeting, in the terminal
-uv run pytest --cov=dialo_intel                                     # 62 tests, 89% coverage
+uv run pytest --cov=dialo_intel                                     # 66 tests
 ```
 
 - **Model:** the Claude Code CLI signed in on this machine (`claude -p` with a JSON schema, no tools, an empty working
@@ -48,7 +48,13 @@ uv run pytest --cov=dialo_intel                                     # 62 tests, 
   `X-Frame-Options`/CSP block framing. Meeting links are checked against Teams, Meet and Zoom. Transcripts are treated as
   untrusted input, so what they can push into HubSpot is capped and escaped.
 
-## Changed in the Vexa tree
+## One screen, one name
+
+Dialo is the only screen people use. It covers sending the notetaker, a live transcript while the call runs, stopping the bot,
+recording playback, AI notes, scores, HubSpot and the digest. The engine's own portal and Dashboard stay switched off
+(`dialo.ps1 up` starts the engine with `--scale terminal=0`), so users never see the engine's name.
+
+## Changed in the engine tree
 
 - `core/meetings/services/transcription/Dockerfile` now uses CUDA 12.8 and CTranslate2 >= 4.9.1, so the GPU transcription
   unit runs on Blackwell GPUs (RTX 50xx). On CUDA 12.3 with CTranslate2 4.8 it fails with

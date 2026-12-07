@@ -14,6 +14,16 @@
   </form>
 </div>
 
+{% if live %}
+<div class="card" style="border-color:var(--maroon)">
+  <meta http-equiv="refresh" content="10">
+  <div class="row" style="justify-content:space-between">
+    <div><img class="loader" src="/brand/dialo-loader.svg" alt=""> <strong>Live</strong> · the notetaker is {{ status.replace('_', ' ') }}. This page updates every 10 seconds.</div>
+    <form method="post" action="/meetings/{{ ref.meeting_id }}/stop"><button class="btn ghost">Stop the notetaker</button></form>
+  </div>
+</div>
+{% endif %}
+{% if recording %}<div class="card"><h2>Recording</h2><audio controls preload="none" style="width:100%" src="/meetings/{{ ref.meeting_id }}/recording"></audio></div>{% endif %}
 {% if failure %}<div class="banner err">The last analysis failed: {{ failure }}</div>{% endif %}
 {% if not stored %}
   <div class="card">
@@ -94,5 +104,5 @@
 <p class="muted small">Analysed {{ stored.analyzed_at|local }} by {{ stored.model }} from the {{ stored.transcript_source }} transcript.</p>
 {% endif %}
 
-<div class="card"><details><summary>Transcript ({{ source }}, {{ lines|length }} lines)</summary><pre>{{ transcript_text or "No transcript." }}</pre>{% if transcript_cut %}<p class="muted small">Showing the first lines only; the analysis used the whole call.</p>{% endif %}</details></div>
+<div class="card"><details{{ " open" if live else "" }}><summary>Transcript ({{ source }}, {{ lines|length }} lines)</summary><pre>{{ transcript_text or "No transcript." }}</pre>{% if transcript_cut %}<p class="muted small">Showing the first lines only; the analysis used the whole call.</p>{% endif %}</details></div>
 {% endblock %}

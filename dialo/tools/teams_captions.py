@@ -1,6 +1,6 @@
-"""Stream Teams live-caption lines out of the running Vexa bot.
+"""Stream Teams live-caption lines out of the running Dialo notetaker.
 
-The bot (image vexaai/vexa-bot:v0.12.29-fakecam, VEXA_TEAMS_ENABLE_CAPTIONS=1) turns captions on
+The bot (the fake-camera bot image with Teams captions switched on) turns captions on
 in its own Teams session and records each settled caption inside the container:
 /tmp/captured-signal/*.captions.jsonl, records of type "caption". Teams rewrites a caption a few
 times while it refines it ("1st" -> "first", punctuation), so this script keeps only the last

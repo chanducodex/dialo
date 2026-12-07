@@ -1,7 +1,7 @@
 [project]
 name = "dialo-intelligence"
 version = "0.1.0"
-description = "Dialo Intelligence: AI meeting notes, deal scoring, HubSpot sync and digests on top of the Dialo (Vexa) meeting bot."
+description = "Dialo Intelligence: AI meeting notes, deal scoring, HubSpot sync and digests on top of the Dialo meeting engine."
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",

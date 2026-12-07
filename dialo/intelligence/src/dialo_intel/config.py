@@ -12,8 +12,8 @@ def _env(name: str, default: str = "") -> str:
 
 @dataclass(frozen=True)
 class Settings:
-    vexa_api_base: str = "http://localhost:18056"
-    vexa_key_file: Path = Path.home() / ".dialo" / "vexa-api-key"
+    engine_url: str = "http://localhost:18056"
+    engine_key_file: Path = Path.home() / ".dialo" / "engine-api-key"
     data_dir: Path = Path.home() / ".dialo" / "data"
     claude_model: str = "sonnet"
     docker_bin: str = "docker"
@@ -29,8 +29,8 @@ class Settings:
     def from_env(cls) -> "Settings":
         base = cls()
         return cls(
-            vexa_api_base=_env("DIALO_VEXA_API_BASE", base.vexa_api_base),
-            vexa_key_file=Path(_env("DIALO_VEXA_KEY_FILE", str(base.vexa_key_file))),
+            engine_url=_env("DIALO_ENGINE_URL", base.engine_url),
+            engine_key_file=Path(_env("DIALO_ENGINE_KEY_FILE", str(base.engine_key_file))),
             data_dir=Path(_env("DIALO_DATA_DIR", str(base.data_dir))),
             claude_model=_env("DIALO_CLAUDE_MODEL", base.claude_model),
             docker_bin=_env("DIALO_DOCKER_BIN", base.docker_bin),
@@ -41,11 +41,11 @@ class Settings:
             auto_analyze_lookback_h=int(_env("DIALO_AUTO_ANALYZE_LOOKBACK_H", str(base.auto_analyze_lookback_h))),
         )
 
-    def vexa_api_key(self) -> str:
-        key = _env("VEXA_API_KEY")
+    def engine_api_key(self) -> str:
+        key = _env("DIALO_ENGINE_KEY")
         if key:
             return key
         try:
-            return self.vexa_key_file.read_text(encoding="utf-8").strip()
+            return self.engine_key_file.read_text(encoding="utf-8").strip()
         except OSError as error:
-            raise RuntimeError(f"No Vexa API key: set VEXA_API_KEY or create {self.vexa_key_file}") from error
+            raise RuntimeError(f"No Dialo engine key: set DIALO_ENGINE_KEY or create {self.engine_key_file}") from error

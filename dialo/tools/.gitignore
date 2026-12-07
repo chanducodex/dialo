@@ -1,5 +1,5 @@
 # local secrets and meeting data: never commit
-.vexa-api-key
+.dialo-engine-key
 .last-meeting.json
 transcripts/
 recordings/

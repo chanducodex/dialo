@@ -1,9 +1,9 @@
-"""Remove a Vexa Teams bot about a minute after every other participant has left.
+"""Remove the Dialo Teams notetaker about a minute after every other participant has left.
 
-Vexa's own auto-leave is silence-based (BOT_ALONE_SILENCE_WINDOW_MS). This watcher adds a
+The engine's own auto-leave is silence-based (BOT_ALONE_SILENCE_WINDOW_MS). This watcher adds a
 headcount rule for Teams: the bot logs how many participant tiles it sees every few seconds
 ("Scanned N participants"). Once only the bot's own tile is left for ALONE_SECONDS, the watcher
-asks the Vexa API to stop that bot.
+asks the Dialo engine to stop that bot.
 
 Runs inside WSL (needs the docker CLI). Standard library only.
     python3 auto_leave_watcher.py            # run until stopped
@@ -19,10 +19,10 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-API_BASE = os.environ.get("VEXA_API_BASE", "http://localhost:18056")
-KEY_FILE = Path(os.environ.get("VEXA_KEY_FILE", Path(__file__).with_name(".vexa-api-key")))
-ALONE_SECONDS = int(os.environ.get("VEXA_ALONE_SECONDS", "60"))
-POLL_SECONDS = int(os.environ.get("VEXA_WATCH_POLL_SECONDS", "5"))
+API_BASE = os.environ.get("DIALO_ENGINE_URL", "http://localhost:18056")
+KEY_FILE = Path(os.environ.get("DIALO_ENGINE_KEY_FILE", Path(__file__).with_name(".dialo-engine-key")))
+ALONE_SECONDS = int(os.environ.get("DIALO_ALONE_SECONDS", "60"))
+POLL_SECONDS = int(os.environ.get("DIALO_WATCH_POLL_SECONDS", "5"))
 BOT_NAME_PREFIX = "vexa-mtg-"
 
 SCANNED_RE = re.compile(r"Scanned (\d+) participants")

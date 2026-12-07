@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable, Protocol
 
 # Secrets the analysis never needs: kept out of the CLI's environment.
-SECRET_ENV = ("HUBSPOT_TOKEN", "VEXA_API_KEY", "ANTHROPIC_API_KEY_ATLAS")
+SECRET_ENV = ("HUBSPOT_TOKEN", "DIALO_ENGINE_KEY", "ANTHROPIC_API_KEY_ATLAS")
 
 
 class LlmError(RuntimeError):

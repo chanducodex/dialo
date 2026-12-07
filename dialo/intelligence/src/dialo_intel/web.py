@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlparse, urlunparse
 
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -19,13 +19,14 @@ from dialo_intel.digest import build_digest
 from dialo_intel.hubspot import valid_deal_id
 from dialo_intel.service import DialoService, is_settled
 from dialo_intel.transcript import render_for_prompt
-from dialo_intel.vexa_client import VexaError, meeting_ref
+from dialo_intel.engine_client import EngineError, meeting_ref
 
 log = logging.getLogger("dialo.web")
 HERE = Path(__file__).parent
 BRAND_SVG = HERE.parents[2] / "brand" / "svg"          # dialo/brand/svg in the repo
 ALLOWED_MEETING_HOSTS = ("teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft", "meet.google.com", "zoom.us")
 MAX_TRANSCRIPT_LINES_ON_PAGE = 1500
+LIVE_STATES = {"requested", "joining", "awaiting_admission", "active", "stopping"}
 SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "Content-Security-Policy": "frame-ancestors 'none'; default-src 'self'; img-src 'self' data:; "
@@ -107,8 +108,8 @@ def create_app(service: DialoService, settings: Settings) -> FastAPI:
     def index(request: Request):
         rows, problem = [], ""
         try:
-            rows = service.vexa.meetings(limit=50)
-        except VexaError as error:
+            rows = service.engine.meetings(limit=50)
+        except EngineError as error:
             problem = str(error)
         analyses = {str(a.meeting.meeting_id): a for a in service.store.all()}
         meetings = [{"row": r, "ref": meeting_ref(r), "analysis": analyses.get(str(r.get("id"))),
@@ -123,24 +124,51 @@ def create_app(service: DialoService, settings: Settings) -> FastAPI:
         if url is None:
             return _go("/", error="That is not a Teams, Google Meet or Zoom meeting link.")
         try:
-            service.vexa.send_bot(url, settings.bot_name)
-        except VexaError as error:
+            service.engine.send_bot(url, settings.bot_name)
+        except EngineError as error:
             return _go("/", error=str(error))
         return _go("/", message=f"{settings.bot_name} is on its way. Admit it from the lobby.")
 
     @app.get("/meetings/{meeting_id}", response_class=HTMLResponse)
     def meeting(request: Request, meeting_id: int):
         try:
-            row = service.vexa.meeting(meeting_id)
+            row = service.engine.meeting(meeting_id)
             ref = meeting_ref(row)
             source, lines = service.transcript(meeting_id, settled=is_settled(row))
-        except VexaError as error:
+        except EngineError as error:
             return page(request, "error.html", problem=str(error))
         shown = lines[:MAX_TRANSCRIPT_LINES_ON_PAGE]
+        try:
+            recording = service.engine.recording_for(meeting_id)
+        except EngineError:
+            recording = None
+        status = (row.get("status") or "").lower()
         return page(request, "meeting.html", ref=ref, stored=service.store.get(meeting_id), source=source,
+                    status=status, live=status in LIVE_STATES, recording=recording,
                     lines=lines, transcript_text=render_for_prompt(shown), transcript_cut=len(lines) > len(shown),
                     busy=service.is_busy(meeting_id), failure=service.last_error.get(meeting_id, ""),
                     sync=service.store.last_sync(meeting_id), hubspot_live=bool(settings.hubspot_token))
+
+    @app.get("/meetings/{meeting_id}/recording")
+    def recording(request: Request, meeting_id: int):
+        try:
+            found = service.engine.recording_for(meeting_id)
+            if not found:
+                return Response("No recording for this meeting.", status_code=404)
+            status, headers, body = service.engine.media(found["id"], found["media_id"], request.headers.get("range"))
+        except EngineError as error:
+            return Response(str(error), status_code=502)
+        return StreamingResponse(body, status_code=status, headers=headers,
+                                 media_type=headers.get("content-type", "audio/webm"))
+
+    @app.post("/meetings/{meeting_id}/stop")
+    def stop(meeting_id: int):
+        try:
+            ref = meeting_ref(service.engine.meeting(meeting_id))
+            service.engine.stop_bot(ref.platform, ref.native_id)
+        except EngineError as error:
+            return _go(f"/meetings/{meeting_id}", error=str(error))
+        return _go(f"/meetings/{meeting_id}", message=f"{settings.bot_name} is leaving the meeting.")
 
     @app.post("/meetings/{meeting_id}/analyze")
     def analyze(meeting_id: int):

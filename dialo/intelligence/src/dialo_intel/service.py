@@ -12,8 +12,8 @@ from dialo_intel.hubspot import build_sync_plan, plan_as_dict, property_setup_pl
 from dialo_intel.llm import JsonModel
 from dialo_intel.models import Line, StoredAnalysis
 from dialo_intel.store import Store
-from dialo_intel.transcript import choose_transcript, lines_from_vexa_segments
-from dialo_intel.vexa_client import CaptionsSource, VexaClient, meeting_ref
+from dialo_intel.transcript import choose_transcript, lines_from_engine_segments
+from dialo_intel.engine_client import CaptionsSource, EngineClient, meeting_ref
 
 log = logging.getLogger("dialo")
 DONE_STATES = {"completed", "failed", "ended"}
@@ -36,9 +36,9 @@ def is_settled(row: dict, now: datetime | None = None) -> bool:
 
 
 class DialoService:
-    def __init__(self, vexa: VexaClient, captions: CaptionsSource, llm: JsonModel, store: Store,
+    def __init__(self, engine: EngineClient, captions: CaptionsSource, llm: JsonModel, store: Store,
                  model_name: str, hubspot_token: str = "", lookback_h: int = 24) -> None:
-        self.vexa, self.captions, self.llm, self.store = vexa, captions, llm, store
+        self.engine, self.captions, self.llm, self.store = engine, captions, llm, store
         self.model_name, self.hubspot_token, self.lookback_h = model_name, hubspot_token, lookback_h
         self._busy: set[int] = set()
         self._tries: dict[int, tuple[int, float]] = {}            # meeting id -> (attempts, last attempt)
@@ -54,7 +54,7 @@ class DialoService:
             if settled and meeting_id in self._transcripts:
                 self._transcripts.move_to_end(meeting_id)
                 return self._transcripts[meeting_id]
-        whisper = lines_from_vexa_segments(self.vexa.segments(meeting_id))
+        whisper = lines_from_engine_segments(self.engine.segments(meeting_id))
         result = choose_transcript(whisper, self.captions.lines(meeting_id))
         if settled and result[1]:
             with self._lock:
@@ -70,7 +70,7 @@ class DialoService:
                 raise RuntimeError("This meeting is already being analysed.")
             self._busy.add(meeting_id)
         try:
-            row = self.vexa.meeting(meeting_id)
+            row = self.engine.meeting(meeting_id)
             source, lines = self.transcript(meeting_id, settled=is_settled(row))
             stored = analyze_meeting(meeting_ref(row), lines, source, self.llm, model_name=self.model_name)
             self.store.save(stored)
@@ -110,7 +110,7 @@ class DialoService:
     def analyze_pending(self, now: datetime | None = None) -> list[int]:
         """Analyse recently finished meetings that have no analysis yet (the background loop)."""
         now, done, known = now or datetime.now(timezone.utc), [], self.store.keys()
-        for row in self.vexa.meetings(limit=50):
+        for row in self.engine.meetings(limit=50):
             if not self._due_for_auto(row, known, now):
                 continue
             mid = int(row["id"])

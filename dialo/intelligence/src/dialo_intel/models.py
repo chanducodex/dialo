@@ -24,7 +24,7 @@ class MeetingRef(Strict):
     platform: str
     native_id: str
     title: str | None = None
-    meeting_id: int | None = None          # Vexa's numeric meeting id, when known
+    meeting_id: int | None = None          # the engine's numeric meeting id, when known
     started_at: datetime | None = None
     ended_at: datetime | None = None
 
