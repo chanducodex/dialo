@@ -39,7 +39,7 @@ uv sync
 uv run dialo --engine-key-file <operator engine key> --engine-admin-key-file <engine admin key> serve
 #   then open http://dialo.localhost:3220 (or http://127.0.0.1:3220)
 uv run dialo analyze <meeting id>                                   # one meeting, in the terminal
-uv run pytest --cov=dialo_intel                                     # 147 tests
+uv run pytest --cov=dialo_intel                                     # 169 tests
 ```
 
 - **Model:** the Claude Code CLI signed in on this machine (`claude -p` with a JSON schema, no tools, an empty working
@@ -105,10 +105,49 @@ works too. The link is a secret: the engine stores it, and Dialo never shows it 
 - Microsoft 365 (not connected yet)
 - sign-in
 
-## One screen, one name
+## One app, one name
 
-Every screen has the same side menu (Meetings, Calendar, Weekly digest, Connections, and Users for admins) and the
-same header with your profile and Sign out.
+Dialo replaces the engine's own portal and Dashboard, which stay switched off.
+
+Every screen has the same frame:
+- **Side menu:** Meetings, Ask AI, Calendar, Weekly digest and Connections. Admins also get Users and Live notetakers.
+- **Header:** a Send notetaker button, a light/dark switch (it starts from your system setting), and your profile
+  menu with Profile and Sign out.
+
+**Meetings** has:
+- search, platform and status filters
+- when each meeting happened ("4 h ago"), how long it lasted, and a status dot
+- rows you can click
+- "Recorded by …" on colleagues' meetings that you were in
+
+**A meeting** has:
+- the recording on top
+- three tabs:
+  - **AI notes:** summary, scores, BANT/MEDDICC, risks, signals, the follow-up email and HubSpot.
+  - **Transcript:** grouped by speaker in colours, with search, a speaker filter, and a play button on every line
+    that jumps the recording there.
+  - **Ask AI:** questions about this meeting. Claude answers from the transcript, and quotes that aren't word for
+    word in the transcript are dropped.
+- a side panel with:
+  - platform, time, length, status and stop reason
+  - speaker and word counts
+  - who was invited and who spoke
+  - the notetaker's timeline
+- downloads: the transcript as TXT, SRT, VTT or JSON, and the audio
+- rename and delete, for the owner or an admin (delete needs you to type "delete")
+
+**Ask AI** answers questions across every meeting report you may see, and links each point to its meeting.
+- One question runs per person at a time.
+- At most two run at once, each with a 2-minute limit.
+- The question goes to Claude on stdin, never on the command line.
+
+**Live notetakers** (admins) shows every notetaker in a meeting right now, with a Stop button.
+
+**Profile** holds your name and your webhook. The webhook must be an https link to a public host. Admins also get
+personal API keys there, which expire after a year and are shown once.
+
+On Windows, keep the engine address as `http://127.0.0.1:18056`. A new connection to `localhost` tries IPv6 first
+and stalls for about 21 seconds.
 
 Dialo is the only screen people use. It covers sending the notetaker, a live transcript while the call runs, stopping the bot,
 recording playback, AI notes, scores, HubSpot and the digest. The engine's own portal and Dashboard stay switched off

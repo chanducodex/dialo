@@ -143,6 +143,35 @@ class EngineClient:
     def calendar_status(self) -> dict:
         return self._send("GET", "/user/calendar/sync")
 
+    # ---- meeting housekeeping ------------------------------------------------------------------
+    @staticmethod
+    def _native_path(platform: str, native_id: str) -> str:
+        return f"/meetings/{quote(platform, safe='')}/{quote(native_id, safe='')}"
+
+    def rename(self, meeting_id: int, title: str) -> dict:
+        """Set this meeting's title (an annotation: allowed in any state, never touches the bot). By id,
+        because every occurrence of a recurring meeting shares one link."""
+        return self._send("POST", f"/meetings/{int(meeting_id)}/annotate", {"title": title})
+
+    def delete_meeting(self, meeting_id: int) -> dict:
+        """Delete this meeting with its transcript and recording. Permanent; refused while it's live."""
+        return self._send("DELETE", f"/meetings/{int(meeting_id)}")
+
+    def running_bots(self) -> list[dict]:
+        payload = self._get("/bots/status")
+        return list(payload.get("running_bots") or []) if isinstance(payload, dict) else []
+
+    # ---- webhooks (the person's own) -----------------------------------------------------------
+    def webhook(self) -> dict:
+        return dict(self._get("/user/webhook"))
+
+    def set_webhook(self, url: str, secret: str | None = None) -> dict:
+        return self._send("PUT", "/user/webhook", {"webhook_url": url, **({"webhook_secret": secret} if secret else {})})
+
+    def webhook_deliveries(self, limit: int = 20) -> list[dict]:
+        payload = self._get(f"/user/webhook/deliveries?limit={int(limit)}")
+        return list(payload.get("deliveries") or []) if isinstance(payload, dict) else []
+
     def recording_for(self, meeting_id: int) -> dict | None:
         """The meeting's audio recording: {id, media_id, format}, or None."""
         payload = self._get("/recordings")

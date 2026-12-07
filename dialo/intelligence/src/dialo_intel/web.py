@@ -25,13 +25,16 @@ from dialo_intel.web_calendar import calendar_router
 from dialo_intel.web_common import (HERE, LOCAL_HOSTS, SECURITY_HEADERS, SESSION_COOKIE, Pages, go, make_templates,
                                     same_origin)
 from dialo_intel.web_connections import connections_router
-from dialo_intel.web_meetings import clean_meeting_url, meetings_router
+from dialo_intel.web_live import live_router
+from dialo_intel.web_profile import profile_router
+from dialo_intel.web_meeting_tools import meeting_tools_router
+from dialo_intel.web_meetings import MeetingAccess, clean_meeting_url, meetings_router
 
 __all__ = ["create_app", "clean_meeting_url"]
 log = logging.getLogger("dialo.web")
 BRAND_SVG = HERE.parents[2] / "brand" / "svg"          # dialo/brand/svg in the repo
 STATIC = HERE / "static"
-PUBLIC_PATHS = {"/login", "/healthz"}
+PUBLIC_PATHS = {"/login", "/healthz", "/favicon.ico"}
 STATIC_PREFIXES = ("/brand/", "/static/")
 
 
@@ -112,9 +115,17 @@ def create_app(service: DialoService, accounts: Accounts, settings: Settings) ->
     def healthz():
         return {"ok": True}
 
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        return RedirectResponse("/brand/dialo-icon-small.svg", status_code=301)
+
     app.include_router(auth_router(accounts, settings, page))
     app.include_router(users_router(accounts, page))
     app.include_router(calendar_router(accounts, settings, page))
     app.include_router(connections_router(accounts, settings, page))
-    app.include_router(meetings_router(service, accounts, settings, page))
+    app.include_router(profile_router(accounts, page))
+    app.include_router(live_router(accounts, page))
+    access = MeetingAccess(service, accounts)
+    app.include_router(meeting_tools_router(service, accounts, page, access))
+    app.include_router(meetings_router(service, accounts, settings, page, access))
     return app

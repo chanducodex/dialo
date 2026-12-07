@@ -30,7 +30,7 @@ def _read_secret(env_name: str, path: Path, what: str) -> str:
 
 @dataclass(frozen=True)
 class Settings:
-    engine_url: str = "http://localhost:18056"
+    engine_url: str = "http://127.0.0.1:18056"     # not "localhost": Windows tries IPv6 first and stalls ~21 s per connection
     engine_key_file: Path = Path.home() / ".dialo" / "engine-api-key"
     engine_admin_url: str = "http://127.0.0.1:18057"
     engine_admin_key_file: Path = Path.home() / ".dialo" / "engine-admin-key"

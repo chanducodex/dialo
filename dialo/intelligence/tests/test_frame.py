@@ -10,7 +10,8 @@ from dialo_intel.web_common import SESSION_COOKIE, go
 from tests.fakes import ORIGIN, ROW, World
 
 ADMIN, SAM = "admin@example.test", "sam@example.test"
-SCREENS = ("/", "/meetings/6", "/calendar", "/digest", "/connections", "/admin/users", "/no-such-page")
+SCREENS = ("/", "/meetings/6", "/ask", "/calendar", "/digest", "/connections", "/profile", "/admin/users",
+           "/admin/live", "/no-such-page")
 
 
 @pytest.fixture
@@ -27,8 +28,10 @@ def test_every_screen_has_the_same_menu_and_profile(world):
     admin = world.client(ADMIN)
     for path in SCREENS:
         html = admin.get(path).text
-        assert menu_of(html) == ["Meetings", "Calendar", "Weekly digest", "Connections", "Users"], path
-        assert 'class="profile"' in html and "admin@example.test" in html and "Sign out" in html, path
+        assert menu_of(html) == ["Meetings", "Ask AI", "Calendar", "Weekly digest", "Connections", "Users",
+                                 "Live notetakers"], path
+        assert 'class="drop profile"' in html and "admin@example.test" in html and "Sign out" in html, path
+        assert "data-theme-toggle" in html and "/static/theme.js" in html, path
     assert 'aria-current="page"' in admin.get("/calendar").text
     current = re.search(r'class="on" aria-current="page">.*?<span>([^<]+)</span>', admin.get("/meetings/6").text, re.S)
     assert current.group(1) == "Meetings"                         # a meeting page belongs to Meetings
@@ -38,13 +41,13 @@ def test_members_get_the_same_frame_without_admin_items(world):
     world.client(ADMIN)
     sam = world.client(SAM)
     for path in ("/", "/calendar", "/digest", "/connections"):
-        assert menu_of(sam.get(path).text) == ["Meetings", "Calendar", "Weekly digest", "Connections"], path
+        assert menu_of(sam.get(path).text) == ["Meetings", "Ask AI", "Calendar", "Weekly digest", "Connections"], path
     assert "/admin/users" not in sam.get("/").text
 
 
 def test_the_sign_in_page_has_no_menu(world):
     html = world.client().get("/login").text
-    assert menu_of(html) == [] and 'class="profile"' not in html
+    assert menu_of(html) == [] and 'class="drop profile"' not in html
 
 
 def test_connections_show_what_is_connected(world):
@@ -127,3 +130,13 @@ def test_one_dead_key_does_not_stop_everyone_elses_analysis(world):
 def test_only_the_listed_analyses_are_loaded(world):
     world.service.analyze(world.operator_engine, 6)
     assert set(world.service.store.get_many([6, 7])) == {"6"} and world.service.store.get_many([]) == {}
+
+
+def test_the_browser_icon_needs_no_sign_in(world):
+    response = world.client().get("/favicon.ico", follow_redirects=False)
+    assert response.status_code == 301 and response.headers["location"] == "/brand/dialo-icon-small.svg"
+
+
+def test_the_engine_is_reached_by_ip_not_localhost():
+    from dialo_intel.config import Settings
+    assert Settings().engine_url.startswith("http://127.0.0.1:")     # "localhost" stalls ~21 s on Windows

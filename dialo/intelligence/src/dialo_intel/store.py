@@ -28,6 +28,14 @@ CREATE TABLE IF NOT EXISTS meetings (
     payload TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS meetings_by_link ON meetings (platform, native_id);
+CREATE TABLE IF NOT EXISTS questions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    scope TEXT NOT NULL,
+    question TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    asked_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS hubspot_syncs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     meeting_key TEXT NOT NULL,
@@ -115,7 +123,7 @@ class Store:
     def remember_meetings(self, rows) -> None:
         keep = [(int(r["id"]), int(r["user_id"]), (r.get("platform") or "").lower(), str(r.get("native_meeting_id")),
                  json.dumps({k: r.get(k) for k in ("id", "user_id", "platform", "native_meeting_id", "status",
-                                                   "start_time", "end_time", "data")}))
+                                                   "start_time", "end_time", "data")}, ensure_ascii=False))
                 for r in rows if r.get("id") is not None and isinstance(r.get("user_id"), int)
                 and r.get("platform") and r.get("native_meeting_id")]
         if keep:
@@ -131,6 +139,38 @@ class Store:
         rows = self._rows("SELECT payload FROM meetings WHERE platform = ? AND native_id = ? AND owner_id <> ?",
                           ((platform or "").lower(), str(native_id), int(owner_id)))
         return [json.loads(r[0]) for r in rows]
+
+    def recorded_for_invitee(self, email: str, owner_id: int) -> list[dict]:
+        """Rows other accounts hold whose calendar invite lists this email."""
+        needle = (email or "").strip().lower()
+        if not needle:
+            return []
+        rows = self._rows("SELECT payload FROM meetings WHERE owner_id <> ? AND instr(lower(payload), ?) > 0",
+                          (int(owner_id), needle))
+        return [json.loads(r[0]) for r in rows]
+
+    def forget_meeting(self, meeting_id: int) -> None:
+        """Drop everything Dialo keeps about a meeting that was deleted."""
+        key = meeting_key(meeting_id)
+        with self._lock, self._db:
+            for sql in ("DELETE FROM analyses WHERE meeting_key = ?", "DELETE FROM hubspot_syncs WHERE meeting_key = ?",
+                        "DELETE FROM questions WHERE scope = 'meeting:' || ?"):
+                self._db.execute(sql, (key,))
+            self._db.execute("DELETE FROM meetings WHERE meeting_id = ?", (int(meeting_id),))
+            for row_id, answer in self._db.execute("SELECT id, answer FROM questions WHERE scope = 'all'").fetchall():
+                if int(meeting_id) in (json.loads(answer).get("cites") or []):
+                    self._db.execute("DELETE FROM questions WHERE id = ?", (row_id,))
+
+    # ---- Ask AI history ---------------------------------------------------------------------
+    def save_question(self, user_id: int, scope: str, question: str, answer: dict) -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT INTO questions (user_id, scope, question, answer, asked_at) VALUES (?, ?, ?, ?, ?)",
+                             (int(user_id), scope, question, json.dumps(answer), datetime.now(timezone.utc).isoformat()))
+
+    def questions(self, user_id: int, scope: str, limit: int = 10) -> list[dict]:
+        rows = self._rows("SELECT question, answer, asked_at FROM questions WHERE user_id = ? AND scope = ? "
+                          "ORDER BY id DESC LIMIT ?", (int(user_id), scope, int(limit)))
+        return [{"question": q, "answer": json.loads(a), "asked_at": at} for q, a, at in rows]
 
     def keys(self) -> set[str]:
         return {r[0] for r in self._rows("SELECT meeting_key FROM analyses")}

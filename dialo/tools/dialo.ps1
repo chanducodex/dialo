@@ -33,7 +33,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Config = [pscustomobject]@{
-    ApiBase       = $(if ($env:DIALO_ENGINE_URL) { $env:DIALO_ENGINE_URL } else { 'http://localhost:18056' })
+    ApiBase       = $(if ($env:DIALO_ENGINE_URL) { $env:DIALO_ENGINE_URL } else { 'http://127.0.0.1:18056' })
     UiUrl         = $(if ($env:DIALO_UI_URL) { $env:DIALO_UI_URL } else { 'http://127.0.0.1:3220' })
     KeyFile       = Join-Path $PSScriptRoot '.dialo-engine-key'
     StateFile     = Join-Path $PSScriptRoot '.last-meeting.json'

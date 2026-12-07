@@ -109,7 +109,7 @@ def test_live_send_resumes_after_a_failure_and_refuses_to_send_twice(tmp_path, m
 def test_pages_render_and_carry_security_headers(setup):
     service, engine, _, client = setup
     home = client.get("/")
-    assert "Send the notetaker" in home.text and home.headers["x-frame-options"] == "DENY"
+    assert "Send Dialo Notetaker" in home.text and home.headers["x-frame-options"] == "DENY"
     assert "frame-ancestors 'none'" in home.headers["content-security-policy"]
     assert home.headers["cache-control"] == "no-store"
     service.analyze(engine, 6)

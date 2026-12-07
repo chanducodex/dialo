@@ -166,7 +166,7 @@ def test_the_background_analysis_runs_for_every_person(tmp_path):
 def _sams_row(world, **changes):
     sam = world.accounts.users.by_email(SAM)
     row = {**ROW, "id": 40, "user_id": sam.engine_user_id, "status": "scheduled",
-           "data": {"scheduled_at": "2026-12-07T10:30:00Z", "title": "Acme discovery"}}
+           "data": {"scheduled_at": "2026-12-07T10:30:00Z", "title": "Acme discovery", "calendar_managed": True}}
     return {**row, **changes}
 
 
@@ -189,7 +189,7 @@ def test_another_occurrence_of_a_recurring_meeting_stays_private(world):
     world.client(ADMIN)
     world.service.store.remember_meetings(world.operator_engine.rows)
     sam = world.client(SAM)
-    world.engine_of(SAM).rows = [_sams_row(world, data={"scheduled_at": "2026-12-14T10:30:00Z"})]   # next week
+    world.engine_of(SAM).rows = [_sams_row(world, data={"scheduled_at": "2026-12-14T10:30:00Z", "calendar_managed": True})]
     assert "/meetings/6" not in sam.get("/").text
     assert sam.get("/meetings/6").status_code == 404
     world.engine_of(SAM).rows = [_sams_row(world, native_meeting_id="other")]                        # another call
@@ -201,3 +201,14 @@ def test_an_engine_outage_is_not_reported_as_a_missing_meeting(world):
     world.operator_engine.down = True
     page = admin.get("/meetings/6")
     assert page.status_code == 502 and "Cannot reach" in page.text
+
+
+def test_a_hand_made_meeting_row_is_no_proof_of_being_there(world):
+    world.client(ADMIN)
+    world.service.store.remember_meetings(world.operator_engine.rows)
+    sam = world.client(SAM)
+    planted = _sams_row(world, data={"scheduled_at": "2026-12-07T10:30:00Z"})     # same link and time, typed in
+    world.engine_of(SAM).rows = [planted]
+    assert sam.get("/meetings/6").status_code == 404
+    world.engine_of(SAM).rows = [_sams_row(world, status="completed", start_time="2026-12-07T10:26:00", data={})]
+    assert sam.get("/meetings/6").status_code == 200                                   # his own notetaker was there

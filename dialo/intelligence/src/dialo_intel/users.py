@@ -21,8 +21,8 @@ PERMISSIONS = {
     "admin": frozenset({"meetings.own", "calendar.own", "team.read", "users.manage", "hubspot.setup"}),
 }
 USER_FIELDS = ("id", "email", "name", "role", "active", "engine_user_id", "engine_key", "engine_key_id",
-               "created_at", "last_login_at")
-UPDATABLE = frozenset({"name", "role", "active", "engine_key", "engine_key_id", "last_login_at"})
+               "created_at", "last_login_at", "vouched")
+UPDATABLE = frozenset({"name", "role", "active", "engine_key", "engine_key_id", "last_login_at", "vouched"})
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -79,6 +79,7 @@ class User:
     engine_key_id: int | None
     created_at: str
     last_login_at: str | None
+    vouched: bool = False         # an admin added this address (or it's the first admin): its invites count
 
     @property
     def display_name(self) -> str:
@@ -96,7 +97,7 @@ def _user(row: tuple | None) -> User | None:
     if row is None:
         return None
     values = dict(zip(USER_FIELDS, row))
-    return User(**{**values, "active": bool(values["active"])})
+    return User(**{**values, "active": bool(values["active"]), "vouched": bool(values["vouched"])})
 
 
 class UserStore:
@@ -105,6 +106,9 @@ class UserStore:
         self._lock = threading.Lock()
         self._db = sqlite3.connect(path, check_same_thread=False, timeout=10)
         self._db.executescript(SCHEMA)
+        if "vouched" not in {row[1] for row in self._db.execute("PRAGMA table_info(users)")}:
+            with self._db:
+                self._db.execute("ALTER TABLE users ADD COLUMN vouched INTEGER NOT NULL DEFAULT 0")
 
     def _one(self, sql: str, params: tuple = ()) -> tuple | None:
         with self._lock:

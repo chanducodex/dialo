@@ -13,6 +13,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from dialo_intel import meeting_view as view
 from dialo_intel.config import Settings
 from dialo_intel.users import User
 
@@ -29,10 +30,12 @@ SECURITY_HEADERS = {
 # The side menu: (path, label, icon, permission needed). Every signed-in page shows the same one.
 MENU = (
     ("/", "Meetings", "meetings", None),
+    ("/ask", "Ask AI", "ask", None),
     ("/calendar", "Calendar", "calendar", "calendar.own"),
     ("/digest", "Weekly digest", "digest", None),
     ("/connections", "Connections", "connections", None),
     ("/admin/users", "Users", "users", "users.manage"),
+    ("/admin/live", "Live notetakers", "live", "users.manage"),
 )
 _BANNER_KEY = secrets.token_bytes(32)          # per process: old banner links simply stop showing
 
@@ -92,6 +95,8 @@ def make_templates() -> Jinja2Templates:
     # times are stored in UTC; show them in this machine's own time zone
     templates.env.filters["local"] = lambda dt, fmt="%d %b %Y, %H:%M": dt.astimezone().strftime(fmt) if dt else "—"
     templates.env.globals["initials"] = initials
+    templates.env.filters["ago"] = view.ago
+    templates.env.globals.update(duration=view.duration, status_label=view.status_label, status_tone=view.status_tone)
     return templates
 
 

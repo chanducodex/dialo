@@ -26,6 +26,8 @@ class FakeEngine:
     def __init__(self, rows=None, account=OPERATOR):
         self.sent, self.rows, self.stopped = [], list(rows if rows is not None else [ROW]), None
         self.account, self.key_works, self.down, self.closed = account, True, False, False
+        self.deleted = []
+        self.hook = {"webhook_url": None, "webhook_secret_set": False}
         self.calendar_config = {"ics_url_set": False, "ics_url_masked": None, "auto_join": True, "bot_name": "Vexa"}
         self.calendar_calls, self.sync_result = [], {"last_sync": "2026-12-07T10:00:00+00:00", "last_error": None}
 
@@ -87,6 +89,38 @@ class FakeEngine:
     def calendar_sync(self):
         return dict(self.sync_result)
 
+    def running_bots(self):
+        self._check()
+        return [{"meeting_id": r["id"], "platform": r["platform"], "native_meeting_id": r["native_meeting_id"]}
+                for r in self.rows if r.get("status") == "active"]
+
+    def rename(self, meeting_id, title):
+        self._check()
+        self.rows = [{**r, "data": {**(r.get("data") or {}), "title": title}} if r["id"] == meeting_id
+                     else r for r in self.rows]
+        return {"title": title}
+
+    def delete_meeting(self, meeting_id):
+        self._check()
+        if any(r["id"] == meeting_id and r.get("status") == "active" for r in self.rows):
+            raise EngineError("The Dialo meeting engine refused that (409).", 409)
+        self.deleted.append(meeting_id)
+        self.rows = [r for r in self.rows if r["id"] != meeting_id]
+        return {}
+
+    def webhook(self):
+        self._check()
+        return dict(self.hook)
+
+    def set_webhook(self, url, secret=None):
+        self._check()
+        self.hook = {**self.hook, "webhook_url": url or None, "webhook_secret_set": bool(secret) or self.hook["webhook_secret_set"]}
+        return dict(self.hook)
+
+    def webhook_deliveries(self, limit=20):
+        self._check()
+        return []
+
     def calendar_status(self):
         return dict(self.sync_result)
 
@@ -96,7 +130,7 @@ class FakeAdmin:
 
     def __init__(self):
         self.accounts = {OPERATOR: {"id": OPERATOR, "email": "operator@example.test", "max_concurrent_bots": 3}}
-        self.keys, self.revoked, self.fail, self.limits_set = {}, [], False, []
+        self.keys_, self.names, self.revoked, self.fail, self.limits_set = {}, {}, [], False, []
 
     def _check(self):
         if self.fail:
@@ -121,15 +155,20 @@ class FakeAdmin:
         self.accounts[user_id] = {**self.accounts[user_id], "max_concurrent_bots": limit}
         return self.accounts[user_id]
 
-    def issue_key(self, user_id, name="dialo"):
+    def issue_key(self, user_id, name="dialo", expires_in_s=None):
         self._check()
-        key_id = len(self.keys) + 100
-        self.keys[key_id] = user_id
+        key_id = len(self.keys_) + 100
+        self.keys_[key_id], self.names[key_id] = user_id, name
         return {"id": key_id, "token": f"key-{user_id}-{key_id}"}
 
     def revoke_key(self, key_id):
         self._check()
         self.revoked.append(key_id)
+
+    def keys(self, user_id):
+        self._check()
+        return [{"id": k, "name": self.names.get(k, "dialo-web"), "user_id": u, "created_at": "2026-12-07T10:00:00"}
+                for k, u in self.keys_.items() if u == user_id and k not in self.revoked]
 
 
 class FakeCaptions:

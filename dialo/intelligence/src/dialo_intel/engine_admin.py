@@ -57,14 +57,26 @@ class EngineAdmin:
         response = self._call("PATCH", f"/admin/users/{int(user_id)}", json={"max_concurrent_bots": int(limit)})
         return self._json(response, "change the bot limit")
 
-    def issue_key(self, user_id: int, name: str = "dialo") -> dict:
+    def issue_key(self, user_id: int, name: str = "dialo", expires_in_s: int | None = None) -> dict:
         """A new personal engine key: {id, token}. The token is shown once; Dialo keeps it."""
-        response = self._call("POST", f"/admin/users/{int(user_id)}/tokens",
-                              params={"scopes": DIALO_KEY_SCOPES, "name": name})
+        params = {"scopes": DIALO_KEY_SCOPES, "name": name,
+                  **({"expires_in": int(expires_in_s)} if expires_in_s else {})}
+        response = self._call("POST", f"/admin/users/{int(user_id)}/tokens", params=params)
         payload = self._json(response, "issue a key")
         if not isinstance(payload.get("id"), int) or not payload.get("token"):
             raise EngineAdminError("Dialo's account service returned a key without an id.")
         return {"id": payload["id"], "token": str(payload["token"])}
+
+    def keys(self, user_id: int) -> list[dict]:
+        """The account's keys: metadata only, never the secret values."""
+        response = self._call("GET", f"/admin/users/{int(user_id)}/tokens")
+        if response.status_code >= 400:
+            self._json(response, "list keys")
+        try:
+            rows = response.json()
+        except ValueError as error:
+            raise EngineAdminError("Dialo's account service gave an unreadable answer to list keys.") from error
+        return [dict(r) for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 
     def revoke_key(self, key_id: int) -> None:
         response = self._call("DELETE", f"/admin/tokens/{int(key_id)}")

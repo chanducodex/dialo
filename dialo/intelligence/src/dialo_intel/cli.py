@@ -20,6 +20,7 @@ from dialo_intel.store import Store
 from dialo_intel.users import UserStore
 
 log = logging.getLogger("dialo")
+ASK_TIMEOUT_S = 120
 
 
 def operator_engine(settings: Settings) -> EngineClient:
@@ -54,6 +55,7 @@ def build_accounts(settings: Settings) -> Accounts:
 def build_service(settings: Settings) -> DialoService:
     return DialoService(captions=CaptionsSource(settings.docker_bin, settings.bot_container_prefix),
                         llm=ClaudeCliBackend(model=settings.claude_model),
+                        ask_llm=ClaudeCliBackend(model=settings.claude_model, timeout_s=ASK_TIMEOUT_S),
                         store=Store(settings.data_dir / "dialo.db"),
                         model_name=f"claude-cli:{settings.claude_model}", hubspot_token=settings.hubspot_token,
                         lookback_h=settings.auto_analyze_lookback_h)

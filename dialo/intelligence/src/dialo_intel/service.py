@@ -41,8 +41,10 @@ class DialoService:
     engine decides which meetings they may read; the background pass runs once per person."""
 
     def __init__(self, captions: CaptionsSource, llm: JsonModel, store: Store,
-                 model_name: str, hubspot_token: str = "", lookback_h: int = 24) -> None:
+                 model_name: str, hubspot_token: str = "", lookback_h: int = 24,
+                 ask_llm: JsonModel | None = None) -> None:
         self.captions, self.llm, self.store = captions, llm, store
+        self.ask_llm = ask_llm or llm                  # Ask AI: a shorter timeout than full analysis
         self.model_name, self.hubspot_token, self.lookback_h = model_name, hubspot_token, lookback_h
         self._busy: set[int] = set()
         self._tries: dict[int, tuple[int, float]] = {}            # meeting id -> (attempts, last attempt)
@@ -97,6 +99,14 @@ class DialoService:
                 log.warning("analysis of meeting %s failed: %s", meeting_id, error)
 
         threading.Thread(target=run, daemon=True, name=f"dialo-analyze-{meeting_id}").start()
+
+    def forget(self, meeting_id: int) -> None:
+        """Drop everything Dialo holds about a deleted meeting, on disk and in memory."""
+        self.store.forget_meeting(meeting_id)
+        with self._lock:
+            self._transcripts.pop(meeting_id, None)
+            self._tries.pop(meeting_id, None)
+            self.last_error.pop(meeting_id, None)
 
     def is_busy(self, meeting_id: int) -> bool:
         with self._lock:

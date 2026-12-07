@@ -29,6 +29,7 @@ MAX_EMAIL_LENGTH = 254
 MAX_BOT_LIMIT = 20
 DEFAULT_BOT_LIMIT = 3
 SETUP_CODE_FILE = "first-admin-code.txt"
+API_KEY_PREFIX = "dialo-api:"           # keys people create on their Profile page
 EngineFactory = Callable[[str], EngineClient]
 
 
@@ -128,6 +129,7 @@ class Accounts:
         engine_user_id = operator if operator is not None else int(self.admin.create_user(email)["id"])
         first = self.users.add(email, None, "admin", engine_user_id, only_if_first=True)
         if first is not None:
+            first = self.users.update(first.id, vouched=1)
             self.setup_code_path.unlink(missing_ok=True)
             self.users.log(email, "became the first admin", email,
                            "took over the meetings recorded before sign-in" if operator is not None else "")
@@ -225,7 +227,7 @@ class Accounts:
             raise AccountError(f"{email} already has a Dialo account.")
         account = self.admin.create_user(email)
         try:
-            user = self._link(email, account.get("name"), role, int(account["id"]))
+            user = self.users.update(self._link(email, account.get("name"), role, int(account["id"])).id, vouched=1)
         except SignInError as error:
             raise AccountError(str(error)) from error
         self.users.log(actor.email, "added user", email, f"role {role}")
@@ -264,10 +266,21 @@ class Accounts:
             steps.insert(0, ("calendar disconnected", lambda: self.engine_for(target).set_calendar(ics_url="")))
         if target.engine_key_id is not None:
             steps.append(("key revoked", lambda: self.admin.revoke_key(target.engine_key_id)))
+        steps.append(("API keys revoked", lambda: self._revoke_api_keys(target)))
         outcome = [label if self._quietly(step, label) else f"{label}: FAILED" for label, step in steps]
         updated = self.users.update(target.id, engine_key="", engine_key_id=None)
         self.users.log(actor.email, "turned off", target.email, ", ".join(["signed out", *outcome]))
         return updated
+
+    def _revoke_api_keys(self, target: User) -> None:
+        """Keys the person made on their Profile page stop working too (every one is tried)."""
+        failed = []
+        for key in self.admin.keys(target.engine_user_id):
+            if str(key.get("name") or "").startswith(API_KEY_PREFIX):
+                if not self._quietly(lambda key_id=int(key["id"]): self.admin.revoke_key(key_id), "revoke an API key"):
+                    failed.append(key["id"])
+        if failed:
+            raise EngineAdminError(f"{len(failed)} API key(s) could not be revoked.")
 
     def set_bot_limit(self, actor: User, user_id: int, limit: int) -> None:
         target = self._target(actor, user_id)

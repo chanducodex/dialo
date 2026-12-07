@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Profile{% endblock %}
+{% block content %}
+<h1>Profile</h1>
+{% for p in problems %}<div class="banner err">{{ p }}</div>{% endfor %}
+<div class="grid">
+  <div class="card">
+    <h2>You</h2>
+    <div class="row" style="gap:14px; margin-bottom:12px"><span class="avatar lg">{{ initials(user) }}</span>
+      <div><strong>{{ user.display_name }}</strong><br><span class="muted small">{{ user.email }}</span> <span class="pill">{{ user.role_label }}</span></div></div>
+    <form method="post" action="/profile/name" class="row">
+      <input type="text" name="name" value="{{ user.name or '' }}" maxlength="80" placeholder="Your name as colleagues see it" style="flex:1">
+      <button class="btn ghost">Save</button>
+    </form>
+  </div>
+  <div class="card">
+    <h2>Webhook</h2>
+    <p class="muted small">Dialo can post meeting events (bot joined, meeting ended, transcript ready) to a link of yours.</p>
+    <form method="post" action="/profile/webhook">
+      <div class="row"><input type="url" name="url" value="{{ webhook.webhook_url or '' }}" placeholder="https://example.com/dialo-events" style="flex:1"></div>
+      <div class="row" style="margin-top:8px"><input type="text" name="secret" placeholder="{{ 'Signing secret is set: type to replace' if webhook.webhook_secret_set else 'Signing secret (optional)' }}" autocomplete="off" style="flex:1">
+        <button class="btn ghost">Save</button></div>
+    </form>
+    {% if deliveries %}<details style="margin-top:10px"><summary class="small">Recent deliveries ({{ deliveries|length }})</summary><pre>{{ deliveries|pretty }}</pre></details>{% endif %}
+  </div>
+</div>
+
+{% if user.can('users.manage') %}<div class="card">
+  <h2>API keys</h2>
+  <p class="muted small">For tools that read your meetings and send the notetaker with your account. A key sees only your meetings.
+    Keep keys secret; revoke any you no longer use.</p>
+  {% if new_key %}<div class="banner ok"><strong>Your new key:</strong> <code id="new-key">{{ new_key }}</code>
+    <button class="linkbtn" type="button" data-copy="new-key">Copy</button></div>{% endif %}
+  <form method="post" action="/profile/keys" class="row">
+    <input type="text" name="label" maxlength="40" placeholder="What is it for? e.g. Reporting script" style="flex:1">
+    <button class="btn">Create key</button>
+  </form>
+  {% if keys %}<table style="margin-top:12px"><tr><th>Name</th><th>Created</th><th>Last used</th><th></th></tr>
+    {% for k in keys %}<tr><td>{{ k.name[key_prefix|length:] }}</td><td class="small">{{ (k.created_at or '')[:16].replace('T', ' ') }}</td>
+      <td class="small">{{ (k.last_used_at or 'never')[:16].replace('T', ' ') }}</td>
+      <td><form method="post" action="/profile/keys/{{ k.id }}/revoke"><button class="linkbtn">Revoke</button></form></td></tr>{% endfor %}
+  </table>{% else %}<p class="muted small" style="margin-top:10px">No API keys.</p>{% endif %}
+</div>{% endif %}
+{% endblock %}

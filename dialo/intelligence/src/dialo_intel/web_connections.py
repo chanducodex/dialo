@@ -61,6 +61,22 @@ def _services(settings: Settings) -> list[Connection]:
     ]
 
 
+def _settings_view(settings: Settings) -> list[tuple[str, str]]:
+    """What an admin may see of Dialo's settings (never a secret)."""
+    domains = ", ".join("@" + d for d in settings.allowed_email_domains) or "any"
+    return [
+        ("Notetaker name", settings.bot_name),
+        ("Sign-up", "anyone with an allowed email" if settings.allow_registrations else "invite-only"),
+        ("Allowed email domains", domains),
+        ("Sign-in lasts", f"{settings.session_days} days"),
+        ("Automatic analysis", f"on, {settings.auto_analyze_lookback_h} h look-back" if settings.auto_analyze else "off"),
+        ("AI model", settings.claude_model),
+        ("HubSpot", "live" if settings.hubspot_token else "preview only"),
+        ("Meeting engine", settings.engine_url),
+        ("Data folder", str(settings.data_dir)),
+    ]
+
+
 def connections_router(accounts: Accounts, settings: Settings, page: Pages) -> APIRouter:
     router = APIRouter()
 
@@ -69,6 +85,7 @@ def connections_router(accounts: Accounts, settings: Settings, page: Pages) -> A
         user = current_user(request)
         items = _engine_and_calendar(accounts.engine_for(user), settings) + _services(settings)
         return page(request, "connections.html", connections=items, hubspot_live=bool(settings.hubspot_token),
-                    can_setup_hubspot=user.can("hubspot.setup"))
+                    can_setup_hubspot=user.can("hubspot.setup"),
+                    settings_view=_settings_view(settings) if user.can("users.manage") else [])
 
     return router

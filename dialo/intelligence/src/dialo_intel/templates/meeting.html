@@ -1,21 +1,28 @@
 {% extends "base.html" %}
 {% block title %}{{ ref.title or ref.native_id }}{% endblock %}
 {% block content %}
-<div class="row" style="justify-content:space-between; margin-bottom:14px">
+<div class="pagehead">
   <div>
+    <a class="back" href="/">&larr; Meetings</a>
     <h1>{{ ref.title or (ref.platform|capitalize ~ " meeting " ~ ref.native_id) }}</h1>
-    <div class="muted small">#{{ ref.meeting_id }} · {{ ref.platform }} ·
-      {{ ref.started_at|local }} ·
-      transcript: {{ source }} ({{ lines|length }} lines)</div>
+    <div class="muted small"><span class="dot {{ facts.tone }}"></span>{{ facts.status }} · {{ facts.platform }} · {{ ref.started_at|local }}{% if facts.duration %} · {{ facts.duration }}{% endif %}
+      {% if not can_act %} · <span class="pill">Recorded by {{ recorded_by or "a colleague" }} · read only</span>{% endif %}</div>
   </div>
-  {% if can_act %}<form method="post" action="/meetings/{{ ref.meeting_id }}/analyze">
-    <button class="btn {{ 'ghost' if stored else '' }}" {{ 'disabled' if busy or not lines }}>
-      {% if busy %}Analysing…{% elif stored %}Re-analyse{% else %}Analyse with Claude{% endif %}</button>
-  </form>{% else %}<span class="pill">Recorded by {{ recorded_by or "a colleague" }} · read only</span>{% endif %}
+  <div class="row">
+    <details class="drop"><summary class="btn ghost">Download &#9662;</summary>
+      <div class="panel" style="width:220px">
+        {% for f in formats %}<a href="/meetings/{{ ref.meeting_id }}/transcript.{{ f }}">Transcript ({{ f|upper }})</a>{% endfor %}
+        {% if recording %}<a href="/meetings/{{ ref.meeting_id }}/recording?download=true">Audio recording</a>{% endif %}
+      </div></details>
+    {% if can_act %}<form method="post" action="/meetings/{{ ref.meeting_id }}/analyze">
+      <button class="btn {{ 'ghost' if stored else '' }}" {{ 'disabled' if busy or not lines }}>
+        {% if busy %}Analysing…{% elif stored %}Re-analyse{% else %}Analyse with Claude{% endif %}</button>
+    </form>{% endif %}
+  </div>
 </div>
 
 {% if live %}
-<div class="card" style="border-color:var(--maroon)">
+<div class="card" style="border-color:var(--accent)">
   <meta http-equiv="refresh" content="10">
   <div class="row" style="justify-content:space-between">
     <div><img class="loader" src="/brand/dialo-loader.svg" alt=""> <strong>Live</strong> · the notetaker is {{ status.replace('_', ' ') }}. This page updates every 10 seconds.</div>
@@ -23,7 +30,17 @@
   </div>
 </div>
 {% endif %}
-{% if recording %}<div class="card"><h2>Recording</h2><audio controls preload="none" style="width:100%" src="/meetings/{{ ref.meeting_id }}/recording"></audio></div>{% endif %}
+
+<div class="split">
+  <div>
+    {% if recording %}<div class="card player"><audio id="player" controls preload="metadata" src="/meetings/{{ ref.meeting_id }}/recording"></audio></div>{% endif %}
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="notes" aria-selected="true">AI notes</button>
+      <button type="button" role="tab" data-tab="transcript" aria-selected="false">Transcript <span class="muted small">{{ lines|length }}</span></button>
+      <button type="button" role="tab" data-tab="ask" aria-selected="false">Ask AI</button>
+    </div>
+
+    <section data-panel="notes" role="tabpanel">
 {% if failure %}<div class="banner err">The last analysis failed: {{ failure }}</div>{% endif %}
 {% if not stored %}
   <div class="card">
@@ -103,6 +120,75 @@
 </div>{% endif %}
 <p class="muted small">Analysed {{ stored.analyzed_at|local }} by {{ stored.model }} from the {{ stored.transcript_source }} transcript.</p>
 {% endif %}
+    </section>
 
-<div class="card"><details{{ " open" if live else "" }}><summary>Transcript ({{ source }}, {{ lines|length }} lines)</summary><pre>{{ transcript_text or "No transcript." }}</pre>{% if transcript_cut %}<p class="muted small">Showing the first lines only; the analysis used the whole call.</p>{% endif %}</details></div>
+    <section data-panel="transcript" role="tabpanel">
+      <div class="card">
+        <div class="filters">
+          <input type="search" id="transcript-search" placeholder="Search the transcript" aria-label="Search the transcript">
+          <select id="transcript-speaker" aria-label="Speaker"><option value="">Everyone</option>
+            {% for s in blocks|map(attribute="speaker")|unique %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select>
+          <span class="muted small" id="transcript-count"></span>
+        </div>
+        {% for b in blocks %}
+        <div class="seg" data-speaker="{{ b.speaker }}" data-text="{{ (b.speaker ~ ' ' ~ b.texts|join(' '))|lower }}">
+          <div>{% if recording %}<button type="button" class="when" data-seek="{{ b.seek_s }}" title="Play from here">{{ b.label }}</button>{% else %}<span class="muted small">{{ b.label }}</span>{% endif %}</div>
+          <div><div class="who spk{{ b.colour }}">{{ b.speaker }}</div>{% for t in b.texts %}<p>{{ t }}</p>{% endfor %}</div>
+        </div>
+        {% else %}<p class="muted">No transcript yet: the meeting hasn't been recorded, or the bot heard nothing.</p>{% endfor %}
+        {% if transcript_cut %}<p class="muted small">Showing the first {{ blocks|length }} parts; downloads and the analysis use the whole call.</p>{% endif %}
+        <p class="muted small" style="margin-bottom:0">Source: {{ "Teams live captions" if source == "teams-captions" else "Dialo transcription" }}.</p>
+      </div>
+    </section>
+
+    <section data-panel="ask" role="tabpanel" id="ask">
+      <div class="card">
+        <h2>Ask about this meeting</h2>
+        <form method="post" action="/meetings/{{ ref.meeting_id }}/ask#ask" class="row">
+          <input type="text" name="question" maxlength="500" placeholder="e.g. What did they say about budget?" required style="flex:1; min-width:260px">
+          <button class="btn" {{ 'disabled' if not lines }}>Ask Claude</button>
+        </form>
+        <p class="muted small">Answers come only from this meeting's transcript, with the moments they come from. About 20 seconds.</p>
+  {% for q in questions %}<div style="border-top:1px solid var(--line); padding-top:10px; margin-top:10px">
+    <div class="small muted">{{ q.question }}</div>
+    <p style="margin:4px 0">{{ q.answer.answer }}</p>
+    {% for c in q.answer.citations %}<blockquote>{{ c.where }} "{{ c.quote }}"</blockquote>{% endfor %}
+  </div>{% endfor %}
+      </div>
+    </section>
+  </div>
+
+  <aside>
+    <div class="card"><h2>Meeting</h2>
+      <dl class="facts">
+        <dt>Platform</dt><dd>{{ facts.platform }}</dd>
+        <dt>When</dt><dd>{{ ref.started_at|local }}<br><span class="muted small">{{ ref.started_at|ago }}</span></dd>
+        {% if facts.duration %}<dt>Length</dt><dd>{{ facts.duration }}</dd>{% endif %}
+        <dt>Status</dt><dd><span class="dot {{ facts.tone }}"></span>{{ facts.status }}{% if facts.reason %}<br><span class="muted small">{{ facts.reason }}</span>{% endif %}</dd>
+        <dt>Speakers</dt><dd>{{ facts.speakers }}</dd>
+        <dt>Words</dt><dd>{{ "{:,}".format(facts.words) }}</dd>
+      </dl>
+    </div>
+    <div class="card"><h2>Who was there</h2>
+      {% if people.invited %}<div class="small muted">Invited (calendar)</div>
+        <ul class="small" style="margin:4px 0 10px; padding-left:18px">{% for p in people.invited %}<li>{{ p.name or p.email }}{% if p.name and p.email %} <span class="muted">{{ p.email }}</span>{% endif %}{% if p.response_status %} <span class="pill">{{ p.response_status }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+      {% if people.heard %}<div class="small muted">Heard speaking</div>
+        <ul class="small" style="margin:4px 0 0; padding-left:18px">{% for name in people.heard %}<li>{{ name }}</li>{% endfor %}</ul>{% endif %}
+      {% if not people.invited and not people.heard %}<p class="muted small" style="margin:0">Nobody recorded yet.</p>{% endif %}
+    </div>
+    <div class="card"><details><summary>Notetaker timeline <span class="muted small">{{ history|length }}</span></summary>
+      {% if history %}<ul class="small" style="margin:8px 0 0; padding-left:18px">{% for h in history %}<li>{{ h.at|local("%H:%M:%S") }} · {{ h.to }}</li>{% endfor %}</ul>
+      {% else %}<p class="muted small">No timeline.</p>{% endif %}</details></div>
+    {% if can_act %}<div class="card"><h2>Manage</h2>
+      <form method="post" action="/meetings/{{ ref.meeting_id }}/rename" class="row">
+        <input type="text" name="title" value="{{ ref.title or '' }}" maxlength="200" placeholder="Meeting name" required aria-label="Meeting name" style="flex:1">
+        <button class="btn ghost">Rename</button></form>
+      <details style="margin-top:12px"><summary style="color:var(--bad)">Delete this meeting</summary>
+        <form method="post" action="/meetings/{{ ref.meeting_id }}/delete" class="row" style="margin-top:8px">
+          <input type="text" name="confirm" placeholder='Type "delete"' autocomplete="off" required aria-label="Type delete to confirm" style="flex:1">
+          <button class="btn danger">Delete for good</button></form>
+        <p class="muted small" style="margin:6px 0 0">Removes the recording, transcript and Dialo's notes for everyone.</p></details>
+    </div>{% endif %}
+  </aside>
+</div>
 {% endblock %}

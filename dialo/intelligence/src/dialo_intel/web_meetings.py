@@ -15,9 +15,11 @@ from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from dialo_intel.accounts import Accounts
 from dialo_intel.config import Settings
 from dialo_intel.digest import build_digest
-from dialo_intel.engine_client import EngineClient, EngineError, meeting_ref
+from dialo_intel.engine_client import EngineClient, EngineError, meeting_ref, parse_time
 from dialo_intel.hubspot import valid_deal_id
-from dialo_intel.sharing import meeting_key, meeting_time, was_in
+from dialo_intel import meeting_view as view
+from dialo_intel.transcript_export import FORMATS
+from dialo_intel.sharing import invited, meeting_key, meeting_time, was_in
 from dialo_intel.service import DialoService, is_settled
 from dialo_intel.transcript import render_for_prompt
 from dialo_intel.web_calendar import UPCOMING_STATES
@@ -73,12 +75,15 @@ class MeetingAccess:
             raise
 
     def _may_read(self, user, own: EngineClient, row: dict) -> bool:
-        return user.can("team.read") or was_in(own.meetings(limit=200), row)
+        return (user.can("team.read") or (user.vouched and invited(row, user.email))
+                or was_in(own.meetings(limit=200), row))
 
-    def shared_with(self, own_rows: list[dict], engine_user_id: int) -> list[dict]:
+    def shared_with(self, own_rows: list[dict], user) -> list[dict]:
         """Colleagues' recordings of meetings this person was in (and didn't record themselves)."""
+        engine_user_id = user.engine_user_id
         mine = {r.get("id") for r in own_rows}
-        found: dict[int, dict] = {}
+        by_invite = self.service.store.recorded_for_invitee(user.email, engine_user_id) if user.vouched else []
+        found: dict[int, dict] = {r["id"]: r for r in by_invite if r["id"] not in mine and invited(r, user.email)}
         for row in own_rows:
             key = meeting_key(row)
             if key is None or meeting_time(row) is None:
@@ -103,28 +108,47 @@ def _problem(page: Pages, request: Request, error: EngineError):
                 problem=NOT_FOUND if error.refused else str(error))
 
 
-def meetings_router(service: DialoService, accounts: Accounts, settings: Settings, page: Pages) -> APIRouter:
+def _people(row: dict, lines) -> dict:
+    """Who was invited (this meeting's calendar invite) and who was heard (its transcript), never merged."""
+    invited = [{"name": a.get("name") or None, "email": a.get("email") or None,
+                "response_status": str(a.get("partstat") or "").lower() or None}
+               for a in (row.get("data") or {}).get("attendees") or [] if isinstance(a, dict)]
+    return {"invited": invited, "heard": sorted({line.speaker for line in lines if line.speaker})}
+
+
+def _history(row: dict) -> list[dict]:
+    steps = (row.get("data") or {}).get("status_transition") or []
+    return [{"to": (s.get("to") or "").replace("_", " "), "at": parse_time(s.get("timestamp"))}
+            for s in steps if isinstance(s, dict) and s.get("to")]
+
+
+def meetings_router(service: DialoService, accounts: Accounts, settings: Settings, page: Pages,
+                    access: MeetingAccess) -> APIRouter:
     router = APIRouter()
-    access = MeetingAccess(service, accounts)
 
     @router.get("/", response_class=HTMLResponse)
-    def index(request: Request):
+    def index(request: Request, q: str = "", platform: str = "", status: str = ""):
         rows, problem, user = [], "", current_user(request)
+        q, platform, status = q.strip()[:100], platform.strip().lower()[:20], status.strip().lower()[:30]
         try:
             rows = access.own(request).meetings(limit=50)
             service.store.remember_meetings(rows)
         except EngineError as error:
             problem = str(error)
-        shared = access.shared_with(rows, user.engine_user_id)
+        shared = [r for r in access.shared_with(rows, user) if (r.get("status") or "").lower() not in UPCOMING_STATES]
         past = sorted([r for r in rows if r.get("id") is not None
                        and (r.get("status") or "").lower() not in UPCOMING_STATES] + shared,
                       key=lambda r: str(meeting_time(r) or ""), reverse=True)
         analyses = service.store.get_many(r["id"] for r in past)
+        shown = [r for r in past if view.matches(r, q, platform, status)]
         meetings = [{"row": r, "ref": meeting_ref(r), "analysis": analyses.get(str(r["id"])),
-                     "busy": service.is_busy(int(r["id"])), "by": _recorded_by(accounts, r, user)} for r in past]
+                     "busy": service.is_busy(int(r["id"])), "by": _recorded_by(accounts, r, user)} for r in shown]
         upcoming = sum(1 for r in rows if (r.get("status") or "").lower() in UPCOMING_STATES)
-        return page(request, "index.html", meetings=meetings, upcoming=upcoming, problem=problem,
-                    bot_name=settings.bot_name, hubspot_live=bool(settings.hubspot_token))
+        return page(request, "index.html", meetings=meetings, upcoming=upcoming, problem=problem, total=len(past),
+                    bot_name=settings.bot_name, hubspot_live=bool(settings.hubspot_token),
+                    q=q, platform=platform, status=status,
+                    platforms=sorted({(r.get("platform") or "").lower() for r in past if r.get("platform")}),
+                    statuses=sorted({(r.get("status") or "").lower() for r in past if r.get("status")}))
 
     @router.post("/join")
     def join(request: Request, meeting_url: str = Form(...)):
@@ -151,7 +175,10 @@ def meetings_router(service: DialoService, accounts: Accounts, settings: Setting
         user, status = current_user(request), (row.get("status") or "").lower()
         shown = lines[:MAX_TRANSCRIPT_LINES_ON_PAGE]
         mine = row.get("user_id") in (None, user.engine_user_id)
-        return page(request, "meeting.html", recorded_by=_recorded_by(accounts, row, user), ref=meeting_ref(row), stored=service.store.get(meeting_id), source=source,
+        return page(request, "meeting.html", recorded_by=_recorded_by(accounts, row, user),
+                    blocks=view.transcript_blocks(shown, source), facts=view.facts(row, lines),
+                    people=_people(row, lines), history=_history(row), formats=tuple(FORMATS),
+                    questions=service.store.questions(user.id, f"meeting:{meeting_id}", limit=5), ref=meeting_ref(row), stored=service.store.get(meeting_id), source=source,
                     status=status, live=status in LIVE_STATES, recording=recording,
                     can_act=mine or user.can("users.manage"), lines=lines,
                     transcript_text=render_for_prompt(shown), transcript_cut=len(lines) > len(shown),
@@ -159,7 +186,7 @@ def meetings_router(service: DialoService, accounts: Accounts, settings: Setting
                     sync=service.store.last_sync(meeting_id), hubspot_live=bool(settings.hubspot_token))
 
     @router.get("/meetings/{meeting_id}/recording")
-    def recording(request: Request, meeting_id: int):
+    def recording(request: Request, meeting_id: int, download: bool = False):
         try:
             engine, _row = access(request, meeting_id)
             found = engine.recording_for(meeting_id)
@@ -168,6 +195,9 @@ def meetings_router(service: DialoService, accounts: Accounts, settings: Setting
             status, headers, body = engine.media(found["id"], found["media_id"], request.headers.get("range"))
         except EngineError as error:
             return Response("The recording isn't available.", status_code=404 if error.refused else 502)
+        if download:
+            extension = "".join(ch for ch in found.get("format", "webm") if ch.isalnum())[:5] or "webm"
+            headers = {**headers, "Content-Disposition": f'attachment; filename="dialo-meeting-{meeting_id}.{extension}"'}
         return StreamingResponse(body, status_code=status, headers=headers,
                                  media_type=headers.get("content-type", "audio/webm"))
 

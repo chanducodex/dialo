@@ -17,4 +17,9 @@
   <form method="post" action="/hubspot/setup" class="row"><button class="btn ghost">Set up HubSpot fields</button>
     <span class="muted small">Run once per HubSpot account: creates the "Dialo Meeting AI" group and the dialo_ deal properties.</span></form></div>
 {% endif %}
+{% if settings_view %}
+<div class="card"><h2>Dialo settings</h2>
+  <dl class="kv">{% for k, v in settings_view %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+  <p class="muted small">Change these with the <code>DIALO_*</code> settings and restart Dialo.</p></div>
+{% endif %}
 {% endblock %}

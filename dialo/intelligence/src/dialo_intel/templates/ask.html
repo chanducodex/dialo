@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Ask AI{% endblock %}
+{% block content %}
+<h1>Ask AI</h1>
+<p class="muted">Ask across the {{ meeting_count }} analysed meeting{{ '' if meeting_count == 1 else 's' }} you can see.
+  {% if user.can('team.read') %}That's the whole team's.{% else %}That's yours, plus colleagues' recordings of meetings you were in.{% endif %}</p>
+<div class="card">
+  <form method="post" action="/ask" class="row">
+    <input type="text" name="question" maxlength="500" placeholder="e.g. Which prospects raised CAQH concerns this month?" required autofocus style="flex:1; min-width:320px">
+    <button class="btn">Ask Claude</button>
+  </form>
+  <p class="muted small">Claude answers from the meeting reports (summaries, decisions, action items, risks and signals) and says which meeting each point comes from. It takes about 30 seconds.</p>
+</div>
+{% for q in history %}
+<div class="card">
+  <div class="small muted">{{ q.question }} · {{ q.asked_at[:16].replace('T', ' ') }} UTC</div>
+  <p style="margin:6px 0">{{ q.answer.answer }}</p>
+  {% for c in q.answer.citations %}{% set id = (q.answer.meeting_ids or [])[loop.index0] if (q.answer.meeting_ids or [])|length > loop.index0 else none %}
+  <blockquote>{% if id %}<a href="/meetings/{{ id }}">{{ c.where }}</a>{% else %}{{ c.where }}{% endif %} "{{ c.quote }}"</blockquote>
+  {% endfor %}
+</div>
+{% endfor %}
+{% endblock %}

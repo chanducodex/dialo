@@ -39,6 +39,8 @@ def resolve_claude_executable() -> str:
     """
     override = os.environ.get("DIALO_CLAUDE_BIN", "").strip()
     if override:
+        if override.lower().endswith((".cmd", ".bat")):
+            raise LlmError("DIALO_CLAUDE_BIN must point at claude.exe, not a .cmd or .bat launcher.")
         return override
     found = shutil.which("claude") or "claude"
     if found.lower().endswith((".cmd", ".bat")):
