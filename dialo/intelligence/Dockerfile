@@ -41,7 +41,7 @@ RUN ./configure --prefix=/opt/dialo-ffmpeg \
       --enable-filter=trim --enable-filter=atrim --enable-filter=scale --enable-filter=format \
       --enable-filter=aformat --enable-filter=aresample --enable-filter=null --enable-filter=anull \
       --enable-filter=crop --enable-filter=transpose --enable-filter=hflip --enable-filter=vflip \
-      --enable-indev=lavfi --enable-filter=testsrc2 --enable-filter=sine \
+      --enable-indev=lavfi --enable-filter=testsrc2 --enable-filter=sine --enable-decoder=wrapped_avframe \
  && make -j"$(nproc)" \
  && make install \
  && rm -rf /opt/dialo-ffmpeg/include /opt/dialo-ffmpeg/lib /opt/dialo-ffmpeg/share/ffmpeg
