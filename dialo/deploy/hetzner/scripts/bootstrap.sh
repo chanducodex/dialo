@@ -76,9 +76,14 @@ if [ -f /root/.ssh/authorized_keys ] && [ ! -f "/home/$DIALO_USER/.ssh/authorize
   install -d -m 700 -o "$DIALO_USER" -g "$DIALO_USER" "/home/$DIALO_USER/.ssh"
   install -m 600 -o "$DIALO_USER" -g "$DIALO_USER" /root/.ssh/authorized_keys "/home/$DIALO_USER/.ssh/authorized_keys"
 fi
+# sshd keeps the first value it reads for each setting, and cloud images ship 50-cloud-init.conf with
+# PasswordAuthentication yes, so this file is named to be read before every other one.
 printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n' \
-  > /etc/ssh/sshd_config.d/60-dialo.conf
+  > /etc/ssh/sshd_config.d/00-dialo.conf
+sshd -t
 systemctl reload ssh || systemctl reload sshd || true
+[ "$(sshd -T | awk 'tolower($1) == "passwordauthentication" {print $2}')" = "no" ] \
+  || { echo "SSH still accepts passwords: check /etc/ssh/sshd_config.d" >&2; exit 1; }
 
 log "the Dialo repository in $DIALO_HOME/repo"
 install -d -m 750 -o "$DIALO_USER" -g "$DIALO_USER" "$DIALO_HOME" "$DIALO_HOME/backups" "$DIALO_HOME/state"
