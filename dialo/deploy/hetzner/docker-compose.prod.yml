@@ -65,6 +65,7 @@ services:
     environment:
       DIALO_DOMAIN: ${DIALO_DOMAIN}
       ACME_EMAIL: ${ACME_EMAIL}
+      ACME_PROFILE: ${ACME_PROFILE:-classic}
     volumes:
       - ../../dialo/deploy/hetzner/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

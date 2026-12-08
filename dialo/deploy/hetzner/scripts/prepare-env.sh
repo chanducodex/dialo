@@ -62,6 +62,12 @@ default DIALO_BOT_NAME "Dialo Notetaker"
 default DEFAULT_BOT_NAME "Dialo Notetaker"
 default DIALO_SESSION_COOKIE "dialo_session"
 default DOCKER_GID "$(getent group docker | cut -d: -f3)" "0"
+# An IP address as the web address takes Let's Encrypt's shortlived profile (6-day certificates Caddy renews).
+if [[ "$(env_get DIALO_DOMAIN)" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  default ACME_PROFILE "shortlived" "classic"
+else
+  default ACME_PROFILE "classic"
+fi
 
 # What only you can fill in. Names only, never values.
 missing=""

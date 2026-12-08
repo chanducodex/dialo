@@ -71,6 +71,11 @@ Check it from PowerShell. It should print the server's address, which can take a
 Resolve-DnsName dialo.example.com
 ```
 
+No domain you can use? Skip this step and use the server's IPv4 address as the web address in step 4.
+People then open `https://<server-ip>` and see a normal padlock: Let's Encrypt issues certificates for IP
+addresses. Free names such as sslip.io or DuckDNS are often blocked by company web filters; the bare IP
+usually is not.
+
 ## 3. Prepare the server
 
 From PowerShell, connect to the server and run the setup script, which takes about 3 minutes:
@@ -104,7 +109,7 @@ Enter to save and Ctrl+X to exit.
 
 | Setting | What to put |
 |---|---|
-| `DIALO_DOMAIN` | your web address, without https://, e.g. `dialo.example.com` |
+| `DIALO_DOMAIN` | your web address, without https://, e.g. `dialo.example.com`, or the server's IPv4 address |
 | `ACME_EMAIL` | an email address for certificate notices |
 | `TRANSCRIPTION_SERVICE_TOKEN` | the Groq API key |
 | `ANTHROPIC_API_KEY` | the Anthropic API key |

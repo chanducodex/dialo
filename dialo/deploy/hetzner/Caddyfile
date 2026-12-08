@@ -1,10 +1,18 @@
 # The only public entrance: HTTPS for DIALO_DOMAIN (certificates from Let's Encrypt, renewed
 # automatically), forwarded to Dialo on the private network. The engine is never reachable from here.
+# DIALO_DOMAIN may also be the server's IPv4 address. Browsers send no server name for an IP, so default_sni
+# picks the certificate, and Let's Encrypt issues IP certificates only with its shortlived profile (ACME_PROFILE).
 {
 	email {$ACME_EMAIL}
+	default_sni {$DIALO_DOMAIN}
 }
 
 {$DIALO_DOMAIN} {
+	tls {
+		issuer acme {
+			profile {$ACME_PROFILE:classic}
+		}
+	}
 	encode zstd gzip
 	request_body {
 		max_size 25MB
