@@ -1,0 +1,201 @@
+{% extends "base.html" %}
+{% from "_loader.html" import loader %}
+{#- Dialo AI, Chat: your chats on the left, the conversation in the middle with the composer pinned under it, and the
+    Context panel (what Dialo answers from, attached files, the meetings quoted so far) on the right. Every action is a
+    plain form or link, so it all works without script; chat.js and chat-panels.js add the rest. -#}
+{% block title %}{{ chat.title ~ " · " if chat }}Dialo AI{% endblock %}
+{% block content_class %} chat-page{% endblock %}
+{% macro chat_menu(c) -%}
+<details class="drop actions-menu chat-menu">
+  <summary class="iconbtn" aria-label="More actions for {{ c.title }}" title="Rename or delete">{{ icon("more") }}</summary>
+  <div class="panel">
+    <div class="menu-label">Rename</div>
+    <form method="post" action="/chat/{{ c.id }}/rename" class="row menu-form">
+      <input type="text" name="title" value="{{ c.title }}" maxlength="80" aria-label="Chat name" required>
+      <button class="btn ghost small">Save</button></form>
+    <hr>
+    <form method="post" action="/chat/{{ c.id }}/delete"><button class="item danger-item" data-confirm="“{{ c.title }}” and everything said in it will be deleted. This can't be undone." data-confirm-title="Delete this chat?" data-confirm-action="Delete chat">Delete chat</button></form>
+  </div>
+</details>
+{%- endmacro %}
+{% macro context_fields() -%}
+{% if chat %}<input type="hidden" name="chat_id" value="{{ chat.id }}">{% else %}
+{% for k, v in context.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}{% endif %}
+{%- endmacro %}
+{% block content %}
+{% set groups = chat_groups if chat_groups is defined else [("Recent", chats)] %}
+{% set finding = find if find is defined else "" %}
+{% set here = pinned if pinned is defined else {"kind": "", "label": context_label, "detail": "", "href": "", "open": ""} %}
+{% set files_max = max_files if max_files is defined else 5 %}
+<div class="chat-app" data-chat-app>
+  <aside class="chat-rail" id="chat-rail" aria-label="Your chats">
+    <div class="rail-head">
+      <a class="btn chat-new" href="/chat">{{ icon("plus") }}<span>New chat</span></a>
+      <a class="iconbtn rail-close" href="#" data-panel-close="rail" aria-label="Close your chats" title="Close">{{ icon("close") }}</a>
+    </div>
+    <form class="rail-search" method="get" action="{{ request.url.path }}" role="search">
+      {{ icon("search") }}<input type="search" name="find" value="{{ finding }}" placeholder="Search chats" aria-label="Search your chats" autocomplete="off" maxlength="80" data-chat-find>
+    </form>
+    <nav class="rail-list" aria-label="Recent chats" data-rail-list>
+      {% for label, items in groups %}
+      <h2 class="rail-group">{{ label }}</h2>
+      <ul>
+        {% for c in items %}{% set on = chat and chat.id == c.id %}
+        <li class="chat-item{{ ' on' if on }}" data-chat-item data-title="{{ c.title|lower }}">
+          <a href="/chat/{{ c.id }}" title="{{ c.title }}"{{ ' aria-current="page"'|safe if on }}>{{ c.title }}</a>
+          {{ chat_menu(c) }}
+        </li>{% endfor %}
+      </ul>
+      {% else %}
+      <p class="rail-empty muted small">{{ "No chats match “" ~ finding ~ "”." if finding else "Your chats appear here." }}</p>
+      {% endfor %}
+    </nav>
+  </aside>
+
+  <section class="chat-main" aria-labelledby="chat-title">
+    <header class="chat-top">
+      <a class="iconbtn panel-toggle rail-toggle" href="#chat-rail" data-panel-toggle="rail" aria-controls="chat-rail" aria-label="Your chats" title="Your chats">{{ icon("rail") }}</a>
+      <div class="chat-heading">
+        <h1 id="chat-title">{{ chat.title if chat else "New chat" }}</h1>
+        <span class="pill ctx-pill" title="What Dialo answers from">{{ context_label }}</span>
+      </div>
+      {% include "_ai_switch.html" %}
+      <a class="iconbtn panel-toggle context-toggle" href="#chat-context" data-panel-toggle="context" aria-controls="chat-context" aria-label="Context: what Dialo answers from" title="Context">{{ icon("panel") }}</a>
+      {% if chat %}{{ chat_menu(chat) }}{% endif %}
+    </header>
+
+    <div class="chat-scroll" data-chat-scroll>
+      <div class="chat-column">
+        {% if not messages %}
+        <div class="chat-empty" data-chat-empty>
+          {{ brand.badge(cls="chat-hero-badge", gid="dialo-chat-hero") if brand is defined }}
+          <h2 class="chat-hello">What would you like to know?</h2>
+          <p class="muted">Dialo answers from {{ here.label[:1]|lower ~ here.label[1:] if here.kind == "" else here.label }}, remembers this conversation, and checks every quote word for word.</p>
+          <form method="post" action="/chat/send" class="chat-suggestions" data-chat-suggestions>
+            {{ context_fields() }}
+            {% for text in suggestions %}<button class="chip suggestion" type="submit" name="question" value="{{ text }}">{{ text }}</button>{% endfor %}
+          </form>
+        </div>
+        {% else %}<h2 class="sr-only">Conversation</h2>{% endif %}
+        <div class="chat-thread" data-chat-thread>
+          {% for m in messages %}
+          {% if m.role == "user" %}
+          <article class="msg user"{{ ' id="latest"'|safe if loop.last }}>
+            <h3 class="sr-only">You said</h3>
+            <div class="bubble" id="msg-{{ m.id }}">{{ m.content }}</div>
+          </article>
+          {% else %}
+          <article class="msg assistant"{{ ' id="latest"'|safe if loop.last }}>
+            <img class="msg-avatar" src="/brand/dialo-icon-small.svg?v={{ asset_v }}" alt="" width="28" height="28">
+            <div class="msg-body">
+              <h3 class="msg-who">Dialo</h3>
+              <div class="reply" id="msg-{{ m.id }}">{{ m.html or m.content }}</div>
+              {% if m.sources %}
+              <ul class="quotes" aria-label="Quotes from the meetings">
+                {% for s in m.sources %}<li>{% if s.href %}<a class="quote-chip" href="{{ s.href }}" title="“{{ s.quote }}” · {{ s.label }}">{% else %}<span class="quote-chip" title="“{{ s.quote }}” · {{ s.label }}">{% endif %}
+                  <span class="q">“{{ s.quote }}”</span><span class="src">{{ icon("quote") }}{{ s.label }}</span>{{ '</a>'|safe if s.href else '</span>'|safe }}</li>
+                {% endfor %}
+              </ul>{% endif %}
+              <div class="msg-actions"><button type="button" class="msg-copy" data-chat-copy="msg-{{ m.id }}" hidden>{{ icon("copy") }}<span>Copy</span></button></div>
+            </div>
+          </article>
+          {% endif %}
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <div class="chat-dock">
+      <button type="button" class="jump-latest" data-jump-latest hidden>{{ icon("down") }}<span>Latest</span></button>
+      <p class="chat-error" data-chat-error role="alert" hidden></p>
+      <form method="post" action="/chat/send" class="chat-composer chat-form" data-chat-form>
+        {{ context_fields() }}
+        <div class="composer-box">
+          <button type="button" class="composer-btn" data-attach-pick aria-label="Attach a text file" title="Attach a text file (.txt, .md or .csv)" hidden>{{ icon("plus") }}</button>
+          <textarea name="question" rows="1" maxlength="2000" placeholder="Ask Dialo, or type / for a skill" aria-label="Your question" required data-ai-assist="chat" data-ai-actions="improve grammar"{% if skills_for is defined %} data-skills='{{ skills_for(user)|tojson }}'{% endif %}{% if context.meeting %} data-skill-meeting="this meeting"{% endif %}{% if context.account %} data-skill-account="{{ context.account }}"{% endif %}></textarea>
+          <button type="button" class="composer-btn dictate" data-dictate aria-pressed="false" aria-label="Dictate" title="Dictate (up to two minutes)" hidden>{{ icon("mic") }}</button>
+          <button class="composer-send" type="submit" aria-label="Send" title="Send">{{ icon("send") }}</button>
+        </div>
+        <div class="composer-hint">
+          <span class="dictate-status" data-dictate-status aria-live="polite"></span>
+          <span>Answers come from {{ context_label|lower }}{% if attachments %} and your attached file{{ '' if attachments|length == 1 else 's' }}{% endif %}.</span>
+          <span class="keys">Enter to send · Shift+Enter for a new line</span>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <aside class="chat-context" id="chat-context" aria-labelledby="ctx-title">
+    <div class="ctx-head">
+      <h2 id="ctx-title">Context</h2>
+      <a class="iconbtn ctx-close" href="#" data-panel-close="context" aria-label="Close the context" title="Close">{{ icon("close") }}</a>
+    </div>
+    <section class="ctx-section" aria-labelledby="ctx-from">
+      <h3 id="ctx-from">Answering from</h3>
+      <div class="ctx-pin">
+        <span class="ctx-icon" aria-hidden="true">{{ icon({"meeting": "meetings", "account": "accounts", "file": "file"}.get(here.kind, "chat")) }}</span>
+        <div>
+          <strong>{{ here.label }}</strong>
+          {% if here.detail %}<div class="muted small">{{ here.detail }}</div>{% endif %}
+          {% if here.href %}<a class="small" href="{{ here.href }}">{{ here.open }}</a>{% endif %}
+        </div>
+      </div>
+      {% if here.kind %}<div class="ctx-actions">
+        {% if chat %}<form method="post" action="/chat/{{ chat.id }}/context"><input type="hidden" name="pin" value="all"><button class="btn ghost small">{{ icon("pin") }}Unpin</button></form>
+        {% else %}<a class="btn ghost small" href="/chat">{{ icon("pin") }}Unpin</a>{% endif %}
+      </div>{% endif %}
+      {% if pin_choices is defined and (pin_choices.accounts or pin_choices.meetings) %}
+      <details class="ctx-change">
+        <summary>Change what Dialo answers from</summary>
+        <form method="{{ 'post' if chat else 'get' }}" action="{{ '/chat/' ~ chat.id ~ '/context' if chat else '/chat' }}" class="ctx-change-form">
+          <select name="pin" aria-label="Answer from">
+            <option value="all"{{ ' selected' if pin == 'all' }}>All the meetings you can see</option>
+            {% if pin_choices.accounts %}<optgroup label="One account">{% for d in pin_choices.accounts %}<option value="account:{{ d }}"{{ ' selected' if pin == 'account:' ~ d }}>{{ d }}</option>{% endfor %}</optgroup>{% endif %}
+            {% if pin_choices.meetings %}<optgroup label="One meeting">{% for m in pin_choices.meetings %}<option value="meeting:{{ m.id }}"{{ ' selected' if pin == 'meeting:' ~ m.id }}>{{ m.title }}{{ ' · ' ~ m.when if m.when }}</option>{% endfor %}</optgroup>{% endif %}
+          </select>
+          <button class="btn ghost small">Use this</button>
+        </form>
+      </details>{% endif %}
+    </section>
+
+    <section class="ctx-section" id="files" aria-labelledby="ctx-files">
+      <h3 id="ctx-files">Attached files <span class="ctx-count">{{ attachments|length }} of {{ files_max }}</span></h3>
+      {% if attachments %}<ul class="ctx-files">
+        {% for a in attachments %}<li>{{ icon("file") }}<span class="name" title="{{ a.name }}">{{ a.name }}</span><span class="muted small">{{ (a.size / 1000)|round(1) }} KB</span>
+          <form method="post" action="/chat/{{ chat.id }}/detach/{{ a.id }}"><button class="iconbtn ctx-remove" aria-label="Remove {{ a.name }}" title="Remove">{{ icon("close") }}</button></form></li>{% endfor %}
+      </ul>{% else %}<p class="muted small">Add a text file and Dialo reads it with every question in this chat.</p>{% endif %}
+      {% if attachments|length < files_max %}
+      <form method="post" action="/chat/attach" enctype="multipart/form-data" class="ctx-attach" id="chat-attach">
+        {{ context_fields() }}
+        <input type="file" name="upload" id="chat-upload" accept=".txt,.md,.csv" required aria-label="A text file to attach">
+        <button class="btn ghost small" type="submit">Attach</button>
+        <p class="muted small">.txt, .md or .csv, up to {{ max_kb }} KB. Dialo only reads it.</p>
+      </form>{% endif %}
+    </section>
+
+    <section class="ctx-section" aria-labelledby="ctx-sources">
+      <h3 id="ctx-sources">Sources in this conversation</h3>
+      {% if cited %}<ul class="ctx-sources">
+        {% for c in cited %}<li><a href="{{ c.href }}">{{ c.label }}</a><span class="muted small">{{ c.quotes }} quote{{ '' if c.quotes == 1 else 's' }}</span></li>{% endfor %}
+      </ul>{% else %}<p class="muted small">The meetings Dialo quotes appear here, linked.</p>{% endif %}
+    </section>
+  </aside>
+  <div class="chat-backdrop" data-panel-backdrop hidden></div>
+</div>
+
+{#- Copied by chat.js while Claude answers: your question, then Dialo thinking (text is set with textContent) -#}
+<template id="chat-pending">
+  <article class="msg user pending"><h3 class="sr-only">You said</h3><div class="bubble" data-pending-text></div></article>
+  <article class="msg assistant thinking">
+    <img class="msg-avatar" src="/brand/dialo-icon-small.svg?v={{ asset_v }}" alt="" width="28" height="28">
+    <div class="msg-body">
+      <h3 class="msg-who">Dialo</h3>
+      <div class="thinking-row">{{ loader("sm", "Dialo is thinking…", text=True) }}<span class="thinking-time" data-thinking-time></span></div>
+      <p class="muted small thinking-note" data-thinking-note hidden>Still reading the meetings: answers can take up to a minute. You can leave this page; the answer is kept in this chat.</p>
+    </div>
+  </article>
+</template>
+<script src="/static/dictate.js?v={{ asset_v }}" defer></script>
+<script src="/static/chat.js?v={{ asset_v }}" defer></script>
+<script src="/static/chat-panels.js?v={{ asset_v }}" defer></script>
+{% endblock %}

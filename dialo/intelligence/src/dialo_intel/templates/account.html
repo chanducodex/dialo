@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% from "_answer.html" import answer %}
+{% from "_account.html" import follow_up %}
+{% block title %}{{ a.name }}{% endblock %}
+{% block content %}
+{% set latest = a.latest.stored.analysis %}
+<div class="pagehead">
+  <div>
+    <a class="back" href="/accounts">&larr; Accounts</a>
+    <h1>{{ a.name }}</h1>
+    <div class="muted small">{{ a.domain }} · {{ a.meetings|length }} meeting{{ '' if a.meetings|length == 1 else 's' }} · last met {{ a.last_met|ago }} · owner {{ a.owners|join(", ") }}
+      {% for d in a.deal_ids %} · HubSpot deal {{ d }}{% endfor %}</div>
+    <div class="small" style="margin-top:4px">{{ follow_up(a) }}</div>
+  </div>
+  <div class="row page-actions">
+    {% if prep %}<a class="btn" href="/accounts/prep/{{ prep.row_id }}" title="{{ prep.title }}">Prep brief for {{ prep.when|local("%a %d %b, %H:%M") if prep.when else prep.title }}</a>
+    {% else %}<form method="post" action="/accounts/{{ a.domain }}/brief" data-brief>
+      <button class="btn" type="submit">Brief me</button>
+    </form>{% endif %}
+  </div>
+</div>
+{% if not prep %}<div class="card acct-brief" id="brief" aria-live="polite" aria-busy="false"></div>{% endif %}
+
+<section class="card acct-ask" id="ask">
+  <form method="post" action="/accounts/{{ a.domain }}/ask" class="row acct-askrow" data-ask>
+    <input type="text" name="question" aria-label="Ask about this account" maxlength="500" placeholder="Ask about {{ a.name }}: what objections have they raised on pricing?" required>
+    <button class="btn" type="submit">Ask Claude</button>
+  </form>
+  {% if suggestions %}<div class="acct-chips" aria-label="Suggested questions">
+    {% for s in suggestions %}<form method="post" action="/accounts/{{ a.domain }}/ask" data-ask><button class="chip" type="submit" name="question" value="{{ s.question }}" title="{{ s.question }}">{{ s.label }}</button></form>{% endfor %}
+  </div>{% endif %}
+  <p class="muted small acct-askhelp">Claude answers from this account's {{ a.meetings|length }} meeting report{{ '' if a.meetings|length == 1 else 's' }} and links each point to its meeting. Quotes that aren't word for word in the reports are dropped.</p>
+  {% if history %}
+  <div class="acct-answer">
+    <div class="small muted">{{ history[0].question }} · {{ history[0].asked_at[:16].replace('T', ' ') }} UTC</div>
+    {{ answer(history[0].answer.answer, history[0].answer.citations, history[0].answer.meeting_ids or []) }}
+  </div>
+  {% if history|length > 1 %}<details class="acct-earlier">
+    <summary class="small">Earlier questions ({{ history|length - 1 }})</summary>
+    {% for q in history[1:] %}
+    <div class="acct-answer">
+      <div class="small muted">{{ q.question }} · {{ q.asked_at[:16].replace('T', ' ') }} UTC</div>
+      {{ answer(q.answer.answer, q.answer.citations, q.answer.meeting_ids or []) }}
+    </div>
+    {% endfor %}
+  </details>{% endif %}
+  {% endif %}
+</section>
+
+<div class="card acct-health {{ a.health.tone }}">
+  <div class="row" style="justify-content:space-between; align-items:flex-start">
+    <div>
+      <div class="muted small">Is this deal on track?</div>
+      <div class="acct-health-label"><span class="pill {{ a.health.tone }}">{{ a.health.label }}</span></div>
+      <ul class="small acct-reasons">{% for r in a.health.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+    </div>
+    <div class="acct-kpis">
+      <div><div class="muted small">Lead score</div><div class="score">{{ a.trend[-1].lead }}</div>
+        {% if a.lead_change %}<span class="acct-trend {{ 'up' if a.lead_change > 0 else 'down' }}">{{ '▲' if a.lead_change > 0 else '▼' }} {{ a.lead_change|abs }}</span>{% endif %}</div>
+      <div><div class="muted small">Sentiment</div><div class="score" style="font-size:22px">{{ latest.sentiment.overall }}</div><div class="muted small">{{ latest.sentiment.score }}/100</div></div>
+      <div><div class="muted small">MEDDICC</div><div class="score">{{ a.coverage }}<span class="muted" style="font-size:18px">/7</span></div></div>
+    </div>
+  </div>
+  {% if chart %}
+  <div class="acct-trendbox">
+    <svg viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ chart.series|map(attribute='words')|join('. ') }}">
+      {% for s in chart.series %}
+      <polyline class="{{ s.key }}" points="{{ s.path }}"></polyline>
+      {% for p in s.points %}<circle class="pt {{ s.key }}" cx="{{ '%.1f'|format(p.x) }}" cy="{{ '%.1f'|format(p.y) }}" r="3.5"><title>{{ p.when|local("%d %b") }} · {{ s.name }} {{ p.value }}</title></circle>{% endfor %}
+      <text class="val {{ s.key }}" x="{{ '%.1f'|format(s.points[-1].x + 9) }}" y="{{ '%.1f'|format(s.label_y) }}">{{ s.latest }}</text>
+      {% endfor %}
+    </svg>
+    <ul class="small acct-trendwords">{% for s in chart.series %}<li><span class="acct-key {{ s.key }}"></span>{{ s.words }}</li>{% endfor %}</ul>
+    <div class="small muted">{{ chart.since|local("%d %b") }} → {{ chart.until|local("%d %b") }} · {{ chart.series[0].points|length }} meetings</div>
+  </div>
+  {% endif %}
+</div>
+
+<div class="split acct">
+  <div>
+    <div class="card">
+      <h2>MEDDICC <span class="muted small">{{ a.coverage }} of 7 known</span></h2>
+      <div class="acct-meddicc">
+        {% for l in a.letters %}
+        <div class="letter {{ 'known' if l.known else 'gap' }}">
+          <div class="badge" title="{{ l.label }}">{{ l.letter }}</div>
+          <div>
+            <div class="label">{{ l.label }}</div>
+            {% if l.known %}<div>{{ l.text }}</div>
+              <div class="muted small">From {% if l.meeting_id %}<a href="/meetings/{{ l.meeting_id }}">{{ l.title }}</a>{% else %}{{ l.title }}{% endif %}{% if l.when %} · {{ l.when|local("%d %b") }}{% endif %}</div>
+            {% else %}<div class="muted small">Not known yet. Ask: <em>"{{ l.question }}"</em></div>{% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="card"><h2>Prospect response <span class="muted small">the customer's people only, not ours</span></h2>
+      {% if a.prospect.total %}
+      <div class="acct-moodbar" role="img" aria-label="{{ a.prospect.positive }}% positive, {{ a.prospect.neutral }}% neutral, {{ a.prospect.negative }}% negative">
+        {% if a.prospect.positive %}<span class="pos" style="width:{{ a.prospect.positive }}%"></span>{% endif %}
+        {% if a.prospect.neutral %}<span class="neu" style="width:{{ a.prospect.neutral }}%"></span>{% endif %}
+        {% if a.prospect.negative %}<span class="neg" style="width:{{ a.prospect.negative }}%"></span>{% endif %}
+      </div>
+      <div class="small muted">{{ a.prospect.positive }}% positive · {{ a.prospect.neutral }}% neutral · {{ a.prospect.negative }}% negative, over {{ a.prospect.total }} response{{ '' if a.prospect.total == 1 else 's' }}
+        {% if a.prospect.dropped %} · <span class="acct-trend down">▼ dropped since the previous meeting</span>{% endif %}</div>
+      <div class="acct-moods">{% for m in a.prospect.by_meeting %}
+        <a class="pill {{ {'positive': 'good', 'negative': 'bad'}.get(m.label, '') }}" {% if m.meeting_id %}href="/meetings/{{ m.meeting_id }}"{% endif %} title="{{ m.title }}">{{ m.when|local("%d %b") }} · {{ m.label }}</a>{% if not loop.last %} <span class="muted">→</span> {% endif %}
+      {% endfor %}</div>
+      {% else %}<p class="muted small" style="margin:0">Dialo hasn't heard anyone from {{ a.name }} speak yet.</p>{% endif %}
+    </div>
+
+    <div class="grid">
+      <div class="card"><h2>Risks</h2>
+        {% for r in a.risks %}<div class="acct-point"><span class="pill bad">{{ r.label }}</span>
+          <blockquote>"{{ r.quote }}" {% if r.meeting_id %}<a class="small" href="/meetings/{{ r.meeting_id }}">{{ r.title }}</a>{% endif %}</blockquote></div>
+        {% else %}<p class="muted">No risks raised in the recent meetings.</p>{% endfor %}</div>
+      <div class="card"><h2>Buying signals</h2>
+        {% for s in a.signals %}<div class="acct-point"><span class="pill good">{{ s.label }}</span>
+          <blockquote>"{{ s.quote }}" {% if s.meeting_id %}<a class="small" href="/meetings/{{ s.meeting_id }}">{{ s.title }}</a>{% endif %}</blockquote></div>
+        {% else %}<p class="muted">No buying signals yet.</p>{% endfor %}</div>
+    </div>
+
+    <div class="card" id="actions"><h2>Next steps and action items
+      {% if action_rows %}<span class="muted small" id="actions-count">{{ action_rows|rejectattr('done')|list|length }} open · {{ action_rows|selectattr('done')|list|length }} done</span>{% endif %}</h2>
+      {% if a.next_steps %}<ul>{% for s in a.next_steps %}<li>{{ s }}</li>{% endfor %}</ul>{% endif %}
+      {% if action_rows %}<table class="acct-actions"><tr><th>Done</th><th>Task</th><th>Owner</th><th>Due</th><th>Meeting</th></tr>
+        {% for r in action_rows %}{% set m = r.meeting %}<tr class="{{ 'is-done' if r.done }}{{ ' is-overdue' if r.overdue }}">
+          <td><form method="post" action="/accounts/{{ a.domain }}/actions/{{ r.key }}/done" data-done>
+            <input type="checkbox" name="done" value="1" aria-label="Done: {{ r.item.task }}"{{ ' checked' if r.done }}>
+            <noscript><button class="btn small" type="submit">Save</button></noscript></form></td>
+          <td class="acct-task">{{ r.item.task }}</td><td>{{ r.item.owner }}</td>
+          <td>{{ r.item.due or "—" }}{% if r.overdue %} <span class="pill bad">Overdue</span>{% endif %}
+            {% if r.due_on and r.item.due.strip()[:10] != r.due_on.isoformat() %}<div class="muted small">{{ r.due_on.strftime("%d %b %Y") }}</div>{% endif %}</td>
+          <td class="small">{% if m.meeting_id %}<a href="/meetings/{{ m.meeting_id }}">{{ m.title }}</a>{% else %}{{ m.title }}{% endif %}</td></tr>{% endfor %}
+      </table><p class="small" id="actions-error" role="alert" hidden></p>
+      {% elif not a.next_steps %}<p class="muted">Nothing agreed yet.</p>{% endif %}
+    </div>
+  </div>
+
+  <aside>
+    <div class="card"><h2>People</h2>
+      {% for p in a.stakeholders %}<div class="acct-person">
+        <div><strong>{{ p.name }}</strong>{% if p.role %} <span class="pill hot">{{ p.role }}</span>{% endif %}</div>
+        <div class="muted small">{{ p.email }}</div>
+        <div class="muted small">{{ p.meetings }} meeting{{ '' if p.meetings == 1 else 's' }} · last {{ p.last_met|ago }}{% if p.sentiment %} · {{ p.sentiment }}{% endif %}</div>
+      </div>{% else %}<p class="muted small">Nobody from {{ a.name }} was on the invites.</p>{% endfor %}
+    </div>
+    <div class="card"><h2>Timeline</h2>
+      <ol class="acct-timeline">
+        {% for m in a.meetings %}{% set an = m.stored.analysis %}<li>
+          <div class="small muted">{{ m.when|local("%d %b %Y") }} · {{ an.meeting_type }}</div>
+          <div>{% if m.meeting_id %}<a href="/meetings/{{ m.meeting_id }}">{{ m.title }}</a>{% else %}{{ m.title }}{% endif %}</div>
+          <div class="small"><span class="pill {{ 'hot' if an.lead_score.score >= 70 else ('warn' if an.lead_score.score >= 40 else 'bad') }}">{{ an.lead_score.score }}</span> {{ an.sentiment.overall }}{% if m.deal_id %} · deal {{ m.deal_id }}{% endif %}</div>
+          <div class="small muted">{{ an.summary|truncate(160) }}</div>
+        </li>{% endfor %}
+      </ol>
+    </div>
+  </aside>
+</div>
+<script src="/static/account.js?v={{ asset_v }}" defer></script>
+{% endblock %}

@@ -14,18 +14,19 @@ import re
 import secrets
 import sqlite3
 import threading
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
+from dialo_intel.account_auth import AccountAuth
+from dialo_intel.account_basics import (AccountError, PermissionDenied, SignInError,  # noqa: F401 (re-exported)
+                                        normalise_email)
 from dialo_intel.config import Settings
 from dialo_intel.engine_admin import EngineAdmin, EngineAdminError
 from dialo_intel.engine_client import EngineClient, EngineError
+from dialo_intel.passwords import PasswordStore
 from dialo_intel.users import ROLES, User, UserStore
 
 log = logging.getLogger("dialo.accounts")
-EMAIL_RE = re.compile(r"^[^\s@<>\"']+@[^\s@<>\"']+\.[^\s@<>\"']+$")
-MAX_EMAIL_LENGTH = 254
 MAX_BOT_LIMIT = 20
 DEFAULT_BOT_LIMIT = 3
 SETUP_CODE_FILE = "first-admin-code.txt"
@@ -33,33 +34,24 @@ API_KEY_PREFIX = "dialo-api:"           # keys people create on their Profile pa
 EngineFactory = Callable[[str], EngineClient]
 
 
-class SignInError(RuntimeError):
-    """A reason the person can read on the sign-in page."""
-
-
-class AccountError(RuntimeError):
-    """A user-management request that can't be done (shown to the admin)."""
-
-
-class PermissionDenied(RuntimeError):
-    pass
-
-
-def normalise_email(raw: str) -> str | None:
-    email = (raw or "").strip().lower()
-    return email if len(email) <= MAX_EMAIL_LENGTH and EMAIL_RE.fullmatch(email) else None
-
-
 def _clean_code(raw: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", (raw or "").upper())
 
 
-class Accounts:
+def _disconnect_calendars(engine) -> None:
+    """Every calendar of a person who is turned off (the engine allows ten), not just the first one."""
+    for found in engine.calendars():
+        engine.remove_calendar(found["id"])
+
+
+class Accounts(AccountAuth):
     def __init__(self, users: UserStore, admin: EngineAdmin, settings: Settings,
-                 engine_factory: EngineFactory, operator_account: Callable[[], int | None]) -> None:
+                 engine_factory: EngineFactory, operator_account: Callable[[], int | None],
+                 passwords: PasswordStore | None = None) -> None:
         """`operator_account` returns the operator's engine account id, None when no operator key
         is configured, and raises when the engine can't be asked."""
         self.users, self.admin, self.settings = users, admin, settings
+        self.passwords = passwords or PasswordStore(settings.data_dir / "dialo.db")
         self._engine_factory, self._operator_account = engine_factory, operator_account
         self._engines: dict[int, tuple[str, EngineClient]] = {}
         self._lock = threading.Lock()
@@ -95,13 +87,7 @@ class Accounts:
         if email is None:
             raise SignInError("Enter a valid work email.")
         user = self.users.by_email(email) or self._register(email, setup_code)
-        if not user.active:
-            raise SignInError("Your Dialo account is turned off. Ask a Dialo admin to turn it back on.")
-        user = self._ensure_key(user)
-        user = self.users.update(user.id, last_login_at=datetime.now(timezone.utc).isoformat())
-        token = self.users.create_session(user.id, timedelta(days=self.settings.session_days))
-        self.users.log(email, "signed in", email)
-        return user, token
+        return self._start_session(user, "signed in")
 
     def _check_registration(self, email: str) -> None:
         domains = self.settings.allowed_email_domains
@@ -262,8 +248,8 @@ class Accounts:
             raise AccountError("Dialo needs at least one admin.")
         self.users.delete_sessions_for(target.id)       # off and signed out before anything else
         steps = [("bot limit 0", lambda: self.admin.set_bot_limit(target.engine_user_id, 0))]
-        if target.engine_key:                           # their calendar would keep sending the bot
-            steps.insert(0, ("calendar disconnected", lambda: self.engine_for(target).set_calendar(ics_url="")))
+        if target.engine_key:                           # their calendars would keep sending the bot
+            steps.insert(0, ("calendars disconnected", lambda: _disconnect_calendars(self.engine_for(target))))
         if target.engine_key_id is not None:
             steps.append(("key revoked", lambda: self.admin.revoke_key(target.engine_key_id)))
         steps.append(("API keys revoked", lambda: self._revoke_api_keys(target)))

@@ -1,0 +1,93 @@
+/* analytics: the leadership dashboard, rep views and the meetings behind the numbers */
+.analytics .filters { margin-bottom:14px; }
+.analytics .scroll { overflow-x:auto; }
+.analytics .better { color:var(--ok); }
+.analytics .worse { color:var(--bad); }
+
+/* KPI tiles: each one is a link to its meetings */
+.kpis { display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); margin-bottom:16px; }
+.kpi { display:flex; flex-direction:column; gap:4px; background:var(--card); border:1px solid var(--line); border-radius:12px;
+       padding:14px 16px; color:var(--ink); text-decoration:none; transition:border-color .15s, transform .15s; }
+.kpi:hover { border-color:var(--accent); transform:translateY(-1px); }
+.kpi .label { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--grey); font-weight:600; }
+.kpi .value { font-size:28px; font-weight:700; line-height:1.1; }
+.kpi .delta { font-size:12px; color:var(--grey); }
+.kpi .delta.better { color:var(--ok); } .kpi .delta.worse { color:var(--bad); }
+
+/* leaderboard */
+.leaderboard th a { color:var(--grey); text-decoration:none; white-space:nowrap; }
+.leaderboard th a.on { color:var(--accent); }
+.leaderboard th a.on::after { content:" ▾"; }
+.leaderboard td { white-space:nowrap; }
+.leaderboard .rep { font-weight:600; }
+.trend { font-size:12px; font-weight:600; margin-left:4px; }
+.meter { display:inline-block; width:64px; height:8px; border-radius:4px; background:var(--pill); vertical-align:middle; overflow:hidden; }
+.meter span { display:block; height:100%; background:var(--accent); }
+.mood { display:inline-flex; width:90px; height:8px; border-radius:4px; overflow:hidden; background:var(--pill); vertical-align:middle; }
+.mood .pos { background:var(--ok); } .mood .neu { background:#B8B3AA; } .mood .neg { background:var(--bad); }
+
+/* skills heat map: darker = covered more often */
+.heat th { white-space:nowrap; font-size:11px; }
+.heat td.cell { text-align:center; font-size:12px; font-weight:600; border-radius:6px; }
+.heat0 { background:var(--bad-soft); color:var(--bad); }
+.heat1 { background:var(--warn-soft); color:var(--warn); }
+.heat2 { background:var(--pill); color:var(--ink); }
+.heat3 { background:var(--ok-soft); color:var(--ok); }
+.heat4 { background:var(--ok); color:#fff; }
+
+/* charts (server-drawn SVG) */
+svg.bars, svg.line { display:block; width:100%; height:auto; }
+svg.bars rect { fill:var(--accent); opacity:.85; }
+svg.bars rect:hover { opacity:1; }
+svg.bars text { font-size:11px; fill:var(--grey); text-anchor:middle; }
+svg.bars text.num { fill:var(--ink); font-weight:600; }
+svg.line path { fill:none; stroke:var(--accent); stroke-width:2.5; }
+svg.line circle { fill:var(--card); stroke:var(--accent); stroke-width:2.5; }
+svg.line line.grid-line { stroke:var(--line); stroke-width:1; }
+svg.line line.team { stroke:var(--grey); stroke-width:1.5; stroke-dasharray:6 5; }
+
+/* rep skills against the team */
+.skill { display:grid; grid-template-columns:130px 1fr 48px; gap:12px; align-items:center; margin:6px 0; }
+.skill .name { font-size:13px; font-weight:600; }
+.skill .track { position:relative; height:10px; border-radius:5px; background:var(--pill); }
+.skill .fill { position:absolute; inset:0 auto 0 0; border-radius:5px; background:var(--accent); }
+.skill .mark { position:absolute; top:-4px; bottom:-4px; width:2px; background:var(--ink); opacity:.6; }
+.listline { margin:0 0 8px; }
+
+/* ceo-: the CEO's summary strip and the calls, follow-ups and prospects tables */
+.ceo-strip { display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); margin-bottom:16px; }
+.ceo-tile { display:flex; flex-direction:column; gap:3px; background:var(--card); border:1px solid var(--line);
+            border-top:3px solid var(--accent); border-radius:12px; padding:14px 16px; color:var(--ink);
+            text-decoration:none; transition:border-color .15s, transform .15s; min-width:0; }
+.ceo-tile:hover { border-color:var(--accent); transform:translateY(-1px); }
+.ceo-label { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--grey); font-weight:600; }
+.ceo-value { font-size:30px; font-weight:700; line-height:1.1; }
+.ceo-note { font-size:12px; color:var(--grey); min-height:1.2em; }
+.ceo-delta { font-size:12px; color:var(--grey); }
+.ceo-better { color:var(--ok); } .ceo-worse { color:var(--bad); }
+.ceo-section { margin:22px 0 10px; font-size:18px; }
+.ceo-table td, .ceo-table th { white-space:nowrap; }
+.ceo-table .ceo-rep { font-weight:600; }
+.ceo-sort { color:var(--grey); text-decoration:none; }
+.ceo-sort.ceo-on { color:var(--accent); }
+.ceo-sort.ceo-on::after { content:" ▾"; }
+.ceo-meter { display:inline-block; width:60px; height:8px; border-radius:4px; background:var(--pill); vertical-align:middle; overflow:hidden; }
+.ceo-meter span { display:block; height:100%; background:var(--ok); }
+.ceo-mix { display:inline-flex; width:90px; height:8px; border-radius:4px; overflow:hidden; background:var(--pill); vertical-align:middle; }
+.ceo-pos { background:var(--ok); } .ceo-neu { background:#B8B3AA; } .ceo-neg { background:var(--bad); }
+.ceo-mood { display:inline-block; min-width:34px; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:700; text-align:center; }
+.ceo-mood-positive { background:var(--ok-soft); color:var(--ok); }
+.ceo-mood-neutral { background:var(--pill); color:var(--ink); }
+.ceo-mood-negative { background:var(--bad-soft); color:var(--bad); }
+/* wide tables scroll inside their card instead of stretching the page (grid items default to min-width:auto) */
+.analytics { min-width:0; }
+.analytics .grid > *, .analytics .card { min-width:0; }
+/* width 0 + min-width 100%: the scroller fills its card but adds nothing to the page's minimum width */
+.analytics .scroll { width:0; min-width:100%; max-width:100%; }
+@media (max-width: 600px) {
+  .ceo-strip { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
+  .ceo-tile { padding:10px 12px; }
+  .ceo-value { font-size:22px; }
+  .analytics .grid { grid-template-columns:minmax(0, 1fr); }
+  .analytics .kpis { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
+}

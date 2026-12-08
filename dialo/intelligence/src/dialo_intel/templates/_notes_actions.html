@@ -1,0 +1,8 @@
+{# AI notes: what to do next, each with its action in plain words (included in meeting.html).
+   `rec_actions` carries each action's label and, where something real exists, a link. #}
+{% from "_notes_fold.html" import fold with context %}
+{% if a.recommended_actions %}{% call fold("recommended", "Recommended actions", a.recommended_actions|length) %}
+  <ul class="plain-list rec-actions">{% if rec_actions is defined %}{% for r in rec_actions %}<li>{{ r.text }}
+    {% if r.href %}<a class="chip" href="{{ r.href }}">{{ r.label }}</a>{% else %}<span class="chip">{{ r.label }}</span>{% endif %}</li>{% endfor %}
+  {% else %}{% for r in a.recommended_actions %}<li>{{ r.action }}<span class="chip">{{ r.type.replace('_', ' ')|lower|capitalize }}</span></li>{% endfor %}{% endif %}</ul>
+{% endcall %}{% endif %}

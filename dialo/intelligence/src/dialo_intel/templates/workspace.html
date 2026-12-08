@@ -1,0 +1,296 @@
+{% extends "base.html" %}
+{% from "_answer.html" import answer as show_answer %}
+{% block title %}Workspace{% endblock %}
+{% macro ws_icon(kind) -%}
+<svg class="wt-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+{%- if kind == "folder" -%}<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+{%- elif kind == "chev" -%}<path d="M9 6l6 6-6 6"/>
+{%- elif kind == "note" -%}<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>
+{%- elif kind == "data" -%}<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v5a2 2 0 0 0 2 2 2 2 0 0 0-2 2v5a2 2 0 0 1-2 2h-1"/>
+{%- elif kind == "image" -%}<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5L5 21"/>
+{%- elif kind == "search" -%}<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>
+{%- elif kind == "copy" -%}<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>
+{%- elif kind == "check" -%}<path d="M20 6 9 17l-5-5"/>
+{%- elif kind == "plus" -%}<path d="M12 5v14M5 12h14"/>
+{%- elif kind == "file-plus" -%}<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v6M9 14h6"/>
+{%- elif kind == "folder-plus" -%}<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10v6M9 13h6"/>
+{%- elif kind == "fold" -%}<path d="m7 20 5-5 5 5M7 4l5 5 5-5"/>
+{%- elif kind == "download" -%}<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>
+{%- elif kind == "link" -%}<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>
+{%- elif kind == "pencil" -%}<path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>
+{%- elif kind == "trash" -%}<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+{%- elif kind == "x" -%}<path d="M18 6 6 18M6 6l12 12"/>
+{%- else -%}<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>
+{%- endif -%}</svg>
+{%- endmacro %}
+{% macro new_href(kind, folder) -%}
+{{ here }}{{ '&' if '?' in here else '?' }}new={{ kind }}&in={{ folder|urlencode }}
+{%- endmacro %}
+{% macro tree_nodes(nodes) -%}
+{%- for n in nodes %}
+{%- if n.folder %}
+<li class="wt-folder" data-find="{{ (n.label ~ ' ' ~ n.path)|lower }}"><details data-path="{{ n.path }}"{{ ' open' if n.path in open_folders }}>
+  <summary title="{{ n.path }}/">{{ ws_icon("chev") }}{{ ws_icon("folder") }}<span class="wt-name">{{ n.label }}</span><span class="wt-count" aria-label="{{ n.count }} files">{{ n.count }}</span><a class="wt-add" href="{{ new_href('file', n.path) }}" data-ws-new="file" data-folder="{{ n.path }}" aria-label="New file in {{ n.label }}" title="New file in {{ n.label }}">{{ ws_icon("plus") }}</a></summary>
+  <ul>{{ tree_nodes(n.children) }}</ul></details></li>
+{%- else %}
+<li class="wt-file" data-find="{{ (n.label ~ ' ' ~ n.path)|lower }}" data-path="{{ n.path }}"><a href="{{ workspace_url((open_list.split(',') if open_list else []) + [n.path], n.path, slug) }}" title="{{ n.path }}"{% if n.path == current %} class="on" aria-current="page"{% endif %}>{{ ws_icon(n.kind) }}<span class="wt-name">{{ n.label }}</span></a></li>
+{%- endif %}
+{%- endfor %}
+{%- endmacro %}
+{% block content %}
+<div class="row between ws-head">
+  <div>
+    <h1 style="margin:0">Workspace</h1>
+    <p class="muted small" style="margin:4px 0 0">Your notes on people, companies and meetings, kept in git. The meeting agent updates them; you can read, ask and sync them to GitHub.</p>
+  </div>
+  <div class="row ws-head-tools">
+  {% if mounts|length > 1 or system %}
+  <nav class="ws-switch small" aria-label="Workspaces">
+    {% for m in mounts %}{% set s = none if m.primary else m.slug %}
+    <a href="{{ workspace_url([], none, s) if s else '/workspace?personal=1' }}" class="{{ 'on' if (s or none) == (slug or none) }}"{{ ' aria-current="page"'|safe if (s or none) == (slug or none) }}>{{ m.name or (m.slug if not m.primary else "Personal") }}</a>
+    {% endfor %}
+    {% if system %}<a href="{{ workspace_url([], none, system_slug) }}" class="{{ 'on' if slug == system_slug }}" title="Your private system workspace: chats, settings and routines">System</a>{% endif %}
+  </nav>{% endif %}
+    <details class="drop actions-menu">
+      <summary class="btn ghost" aria-label="Workspace actions" title="Workspace actions">{{ icon("more") }}</summary>
+      <div class="panel">
+        <a href="/workspace/manage">{{ icon("settings") }}Manage workspaces</a>
+        <a href="/workspace/about{{ '?ws=' ~ slug if slug and slug != system_slug else '' }}">{{ icon("info") }}About this workspace</a>
+        <a href="/workspace/join">{{ icon("user-plus") }}Join with an invite code</a>
+        {% if not empty %}<hr><a href="{{ '/workspace' if system else '/workspace?system=1' }}">{{ icon("eye") }}{{ 'Hide' if system else 'Show' }} the system workspace</a>{% endif %}
+      </div>
+    </details>
+  </div>
+</div>
+
+{% if problem %}<div class="banner err">{{ problem }}</div>{% endif %}
+
+{% if empty %}
+{% set others = mounts|rejectattr("primary")|list %}
+<div class="card ws-empty">
+  <div class="ws-empty-icon">{{ ws_icon("folder") }}</div>
+  <h2>{{ "Your personal workspace isn't set up yet" if others else "You don't have a workspace yet" }}</h2>
+  <p class="muted">It starts with a README and folders for people, companies and meetings, and the meeting agent fills it in as you meet.</p>
+  <form method="post" action="/workspace/init"><button class="btn">Create my workspace</button></form>
+  {% if others %}<p class="small ws-empty-or">Or open {% for m in others %}<a href="{{ workspace_url([], none, m.slug) }}">{{ m.name or m.slug }}</a>{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
+</div>
+{% elif git %}
+<div class="ws">
+  <aside class="card ws-tree" aria-label="Files">
+    <form method="get" action="/workspace" class="ws-find" role="search">
+      {% if system %}<input type="hidden" name="system" value="1">{% endif %}
+      {% if slug %}<input type="hidden" name="slug" value="{{ slug }}">{% endif %}
+      <input type="hidden" name="within" value="{{ within or '' }}" data-ws-within{{ ' disabled' if not within }}>
+      <div class="ws-scope" data-ws-scope{{ ' hidden' if not within }}><span>in <strong data-ws-scope-name>{{ within_label }}</strong></span>
+        <a href="{{ workspace_url([], none, slug) }}{{ '&' if slug else '?' }}q={{ query|urlencode }}" data-ws-scope-clear aria-label="Search everywhere">{{ ws_icon("x") }}</a></div>
+      <label class="ws-search">{{ ws_icon("search") }}
+        <input type="search" name="q" value="{{ query }}" placeholder="Search files" maxlength="100" autocomplete="off"
+               aria-label="Search file names and the words in your notes, in every workspace" aria-describedby="ws-find-hint" data-ws-filter>
+        <kbd class="ws-kbd" aria-hidden="true" title="Press / to search">/</kbd></label>
+      <p class="ws-find-hint muted" id="ws-find-hint" data-ws-hint hidden></p>
+    </form>
+    {% if query %}
+    <div class="ws-label ws-found"><span>{{ found|length }} result{{ '' if found|length == 1 else 's' }}{% if within %} in {{ within_label }}{% endif %}</span>
+      <a href="{{ workspace_url([], none, slug) }}" class="ws-clear">Clear</a></div>
+    {% if not search.complete %}<p class="muted small ws-partial">Looked inside {{ search.scanned }} of {{ search.total }} notes. Add a word to narrow it down.</p>{% endif %}
+    <ul class="ws-results">
+      {% for hit in found %}<li><a href="{{ workspace_url([hit.path], hit.path, hit.slug or none) }}" title="{{ hit.path }}">
+        <span class="ws-hit-title">{{ ws_icon("note" if hit.where == "content" else "file") }}<span>{{ hit.title }}</span></span>
+        {% if hit.snippet %}<span class="ws-snippet">{{ hit.snippet }}</span>{% endif %}
+        <span class="ws-hit">{{ hit.label }} · {{ hit.path }}</span></a></li>
+      {% else %}<li class="ws-none muted small">Nothing matches “{{ query }}” in file names or inside your notes.</li>{% endfor %}
+    </ul>
+    {% else %}
+    {% set here_folder = current.rsplit('/', 1)[0] if current and '/' in current else '' %}
+    <div class="ws-files-head"><span class="ws-label">Files <span class="muted">{{ files|length }}</span></span>
+      <span class="ws-tools" role="toolbar" aria-label="Files">
+        <a class="ws-tool" href="{{ new_href('file', here_folder) }}" data-ws-new="file" data-folder="{{ here_folder }}" title="New file" aria-label="New file">{{ ws_icon("file-plus") }}</a>
+        <a class="ws-tool" href="{{ new_href('folder', here_folder) }}" data-ws-new="folder" data-folder="{{ here_folder }}" title="New folder" aria-label="New folder">{{ ws_icon("folder-plus") }}</a>
+        <button type="button" class="ws-tool" data-ws-fold-all title="Fold every folder" aria-label="Fold every folder" hidden>{{ ws_icon("fold") }}</button>
+      </span></div>
+    <ul class="wt" data-ws-tree data-ws-slug="{{ slug or '' }}">{{ tree_nodes(nodes) }}</ul>
+    <p class="ws-tip muted" data-ws-tip hidden>Tip: right-click a folder to add a file or folder in it.</p>
+    <div class="ws-menu" role="menu" aria-label="File actions" data-ws-menu hidden>
+      <button type="button" role="menuitem" tabindex="-1" data-act="new-file" data-for="folder file root">{{ ws_icon("file-plus") }}<span>New file…</span></button>
+      <button type="button" role="menuitem" tabindex="-1" data-act="new-folder" data-for="folder file root">{{ ws_icon("folder-plus") }}<span>New folder…</span></button>
+      <div class="ws-menu-sep" role="separator" data-for="folder root"></div>
+      <button type="button" role="menuitem" tabindex="-1" data-act="find" data-for="folder root">{{ ws_icon("search") }}<span>Find in folder…</span><kbd>Shift+Alt+F</kbd></button>
+      <div class="ws-menu-sep" role="separator" data-for="folder file"></div>
+      <button type="button" role="menuitem" tabindex="-1" data-act="download" data-for="folder file">{{ ws_icon("download") }}<span>Download</span></button>
+      <div class="ws-menu-sep" role="separator" data-for="folder file"></div>
+      <button type="button" role="menuitem" tabindex="-1" data-act="copy" data-for="folder file">{{ ws_icon("copy") }}<span>Copy path</span><kbd>Shift+Alt+C</kbd></button>
+      <button type="button" role="menuitem" tabindex="-1" data-act="copy-link" data-for="file">{{ ws_icon("link") }}<span>Copy link</span></button>
+      <div class="ws-menu-sep" role="separator" data-for="folder file"></div>
+      <button type="button" role="menuitem" tabindex="-1" data-act="rename" data-for="folder file">{{ ws_icon("pencil") }}<span>Rename…</span><kbd>F2</kbd></button>
+      <button type="button" role="menuitem" tabindex="-1" data-act="delete" data-for="folder file" class="danger">{{ ws_icon("trash") }}<span>Delete</span><kbd>Del</kbd></button>
+    </div>
+    {% endif %}
+    <div class="ws-label" style="margin-top:12px">Add a file</div>
+    <form method="post" action="/workspace/upload" enctype="multipart/form-data" class="ws-upload">
+      <input type="file" name="file" required accept=".md,.markdown,.txt,.csv,.json,.png,.jpg,.jpeg,.gif,.webp" aria-label="File to upload">
+      <button class="btn ghost small">Upload</button>
+    </form>
+    <p class="muted small" style="margin-bottom:0">Text, markdown, CSV, JSON or images, up to 2 MB. They go in uploads/ in your personal workspace.</p>
+  </aside>
+
+  <section class="ws-main">
+    <div class="wtabs" role="tablist">
+      {% for t in tabs %}<span class="wtab {{ 'on' if t.active }}" role="tab" aria-selected="{{ 'true' if t.active else 'false' }}">
+        <a href="{{ t.url }}" title="{{ t.path }}">{{ label(t.path) }}</a><a class="x" href="{{ t.close_url }}" aria-label="Close {{ t.name }}">×</a></span>{% endfor %}
+      {% if commit %}<span class="wtab on" role="tab" aria-selected="true"><a href="{{ workspace_url([], none, slug) }}{{ '&' if slug else '?' }}commit={{ commit }}">Commit {{ commit[:7] }}</a>
+        <a class="x" href="{{ here }}" aria-label="Close the commit">×</a></span>{% endif %}
+    </div>
+
+    {% if commit and diff %}
+    <div class="card">
+      <div class="muted small">Commit {{ commit }}{% if diff.path %} · {{ diff.path }}{% endif %}{% if diff.truncated %} · shortened{% endif %}</div>
+      <pre class="diff">{% for kind, text in diff_rows %}<span class="d-{{ kind }}">{{ text or " " }}</span>{% endfor %}</pre>
+    </div>
+    {% elif current %}
+    <article class="card doc">
+      <div class="crumbs-row">
+        <nav class="crumbs small" aria-label="Where this file is" title="{{ current }}">
+          {%- for part in crumbs %}<span class="{{ 'here' if loop.last }}">{{ part }}</span>{% if not loop.last %}<span class="sep" aria-hidden="true">›</span>{% endif %}{% endfor -%}
+        </nav>
+        <button type="button" class="ws-copy" data-ws-copy="{{ current }}" aria-label="Copy the file path" title="Copy the file path">{{ ws_icon("copy") }}{{ ws_icon("check") }}<span class="ws-copied" role="status"></span></button>
+      </div>
+      {% if missing %}<p class="muted">That file isn't in your workspace any more.</p>
+      {% else %}
+        {% if meta %}<dl class="kv fm">{% for k, v in meta %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% endif %}
+        <div class="md">{{ body }}</div>
+      {% endif %}
+      {% if changes %}
+      <details class="ws-changes" {{ 'open' if changes.uncommitted }}>
+        <summary class="small">Changes{% if changes.uncommitted %} · <span class="pill warn">edited, not committed yet</span>{% endif %}
+          <span class="muted">{{ changes.commits|length }} recent commit{{ '' if changes.commits|length == 1 else 's' }}</span></summary>
+        <ul class="small plain">
+          {% for c in changes.commits %}<li><a href="{{ workspace_url([], none, slug) }}{{ '&' if slug else '?' }}commit={{ c.sha }}&path={{ current|urlencode }}">{{ c.msg }}</a>
+            <span class="muted">{{ c.sha[:7] }} · {{ c.when }}{% if c.author %} · {{ c.author }}{% endif %}</span></li>
+          {% else %}<li class="muted">No recent commits changed this file.</li>{% endfor %}
+        </ul>
+        {% if changes.uncommitted %}<p class="muted small">The meeting agent commits its edits when its turn ends; the diff appears here then.</p>{% endif %}
+      </details>
+      {% endif %}
+    </article>
+
+    <section class="card" id="ask">
+      <h2>Ask about this file</h2>
+      <form method="post" action="/workspace/ask" class="row">
+        <input type="hidden" name="path" value="{{ current }}"><input type="hidden" name="slug" value="{{ slug or '' }}">
+        <input type="hidden" name="open" value="{{ open_list }}">
+        <input type="text" name="question" maxlength="500" placeholder="What does this say about…?" value="{{ asked }}" required style="flex:1" aria-label="Question">
+        <button class="btn" type="submit">Ask</button>
+      </form>
+      {% if answer %}<div class="answer">{{ show_answer(answer.answer, answer.citations) }}</div>{% endif %}
+      {% for q in history if not answer %}<div class="answer"><strong class="small">{{ q.question }}</strong>{{ show_answer(q.answer.answer) }}</div>{% endfor %}
+    </section>
+    {% else %}
+    <div class="card"><p class="muted">Pick a file on the left.</p></div>
+    {% endif %}
+  </section>
+
+  <aside class="ws-side">
+    <section class="card">
+      <h2>Git</h2>
+      <p class="small"><strong>{{ git.branch or "no branch" }}</strong>{% if remote and remote.has_home %} · {{ remote.ahead }} ahead, {{ remote.behind }} behind{% endif %}</p>
+      {% if git.changes %}<div class="ws-label">Changes</div><ul class="small plain">
+        {% for c in git.changes[:30] %}<li><span class="pill">{{ c.kind }}</span> {{ c.path }}</li>{% endfor %}</ul>{% endif %}
+      <div class="ws-label">Recent commits</div>
+      <ul class="small plain commits">
+        {% for c in git.commits[:12] %}<li><a href="{{ workspace_url([], none, slug) }}{{ '&' if slug else '?' }}commit={{ c.sha }}">{{ c.msg }}</a><br>
+          <span class="muted">{{ c.sha[:7] }} · {{ c.when }}{% if c.author %} · {{ c.author }}{% endif %}</span></li>
+        {% else %}<li class="muted">No commits yet.</li>{% endfor %}
+      </ul>
+    </section>
+
+    {% set linked = remote and remote.has_home %}
+    <h2 class="sr-only">GitHub</h2>
+    <details class="card fold ws-github" id="github"{{ ' open' if linked }}>
+      <summary><span class="fold-title">GitHub</span><span class="muted small">{{ 'linked' if linked else 'not linked' }}</span></summary>
+      <div class="fold-body">
+      {% if linked %}
+        <p class="small">Linked to <a href="{{ remote.url }}" rel="noopener noreferrer" target="_blank">{{ remote.url }}</a></p>
+        <div class="row">
+          <form method="post" action="/workspace/push"><input type="hidden" name="slug" value="{{ slug or '' }}"><button class="btn ghost small">Push</button></form>
+          <form method="post" action="/workspace/pull"><input type="hidden" name="slug" value="{{ slug or '' }}"><button class="btn ghost small">Pull</button></form>
+        </div>
+        <p class="muted small">Push and pull are fast-forward only: Dialo never force-pushes or merges.</p>
+      {% else %}
+        <p class="muted small">Not on GitHub yet. Publish it to a new repository.</p>
+        <form method="post" action="/workspace/publish">
+          <input type="hidden" name="slug" value="{{ slug or '' }}">
+          <input type="text" name="repo_name" placeholder="repository-name" maxlength="100" required aria-label="Repository name">
+          <select name="visibility" aria-label="Visibility"><option value="private" selected>Private</option><option value="public">Public</option></select>
+          <button class="btn small">Publish</button>
+        </form>
+      {% endif %}
+      <details class="ws-token small"><summary>Access token · {{ 'saved' if token and token.set else 'none saved' }}</summary>
+        <p class="small">{% if token and token.set %}A GitHub token is saved.{% else %}No token saved.{% endif %}</p>
+        <form method="post" action="/workspace/token" class="row">
+          <input type="password" name="token" autocomplete="off" placeholder="Paste a personal access token" aria-label="GitHub token" style="flex:1">
+          <button class="btn ghost small">Save</button>
+        </form>
+        {% if token and token.set %}<form method="post" action="/workspace/token"><input type="hidden" name="clear" value="1"><button class="linkbtn small">Remove the saved token</button></form>{% endif %}
+        <p class="muted small" style="margin-bottom:0">The meeting engine keeps the token; Dialo never shows it again.</p>
+      </details>
+      </div>
+    </details>
+  </aside>
+</div>
+{% set d = draft or {} %}
+<dialog class="ws-dialog" id="ws-new" aria-labelledby="ws-new-title" data-ws-dialog{{ ' open' if draft }}>
+  <form method="post" action="/workspace/files/new" class="ws-new-form" data-ws-new-form>
+    <input type="hidden" name="slug" value="{{ slug or '' }}">
+    <input type="hidden" name="open" value="{{ open_list }}">
+    <input type="hidden" name="kind" value="{{ 'folder' if d.kind == 'folder' else 'file' }}" data-ws-kind>
+    <div class="ws-dialog-head">
+      <h2 id="ws-new-title" data-ws-title>{{ 'New folder' if d.kind == 'folder' else 'New file' }}</h2>
+      <a class="ws-x" href="{{ here }}" data-ws-close aria-label="Close">&times;</a>
+    </div>
+    {% if d.error %}<p class="ws-dialog-error" role="alert">{{ d.error }}</p>{% endif %}
+    <label class="ws-field"><span>Where</span>
+      <select name="folder" data-ws-folder>
+        <option value=""{{ ' selected' if not d.folder }}>Top level</option>
+        {% for path, name in folders %}<option value="{{ path }}"{{ ' selected' if path == d.folder }}>{{ name }}</option>{% endfor %}
+      </select></label>
+    <label class="ws-field"><span data-ws-name-label>{{ 'Folder name' if d.kind == 'folder' else 'Name' }}</span>
+      <input type="text" name="name" value="{{ d.name or '' }}" required maxlength="140" autocomplete="off" spellcheck="false"
+             placeholder="{{ 'e.g. Prospects' if d.kind == 'folder' else 'e.g. Jane Doe' }}" data-ws-name aria-describedby="ws-new-saved">
+      <small class="muted" id="ws-new-saved" data-ws-saved>{{ 'Made with an Overview note inside.' if d.kind == 'folder' else 'A markdown note (.md) unless the name ends in .txt, .csv or .json.' }}</small></label>
+    <label class="ws-field" data-ws-content{{ ' hidden' if d.kind == 'folder' }}><span>Text <span class="muted">(optional)</span></span>
+      <textarea name="content" rows="7" placeholder="Leave it empty and the note starts with its title, plus a person's, company's or meeting's details in those folders.">{{ d.content or '' }}</textarea></label>
+    <div class="ws-dialog-foot">
+      <a class="btn ghost" href="{{ here }}" data-ws-close>Cancel</a>
+      <button class="btn" type="submit" data-ws-submit>Create</button>
+    </div>
+  </form>
+</dialog>
+<dialog class="ws-dialog" aria-labelledby="ws-rename-title" data-ws-rename>
+  <form method="post" action="/workspace/files/move" data-ws-rename-form>
+    <input type="hidden" name="slug" value="{{ slug or '' }}"><input type="hidden" name="open" value="{{ open_list }}">
+    <input type="hidden" name="source" data-ws-source><input type="hidden" name="kind" data-ws-rkind>
+    <div class="ws-dialog-head"><h2 id="ws-rename-title">Rename</h2>
+      <button type="button" class="ws-x" data-ws-close aria-label="Close">&times;</button></div>
+    <label class="ws-field"><span>Where</span>
+      <select name="folder" data-ws-rfolder><option value="">Top level</option>
+        {% for path, name in folders %}<option value="{{ path }}">{{ name }}</option>{% endfor %}</select></label>
+    <label class="ws-field"><span>Name</span>
+      <input type="text" name="name" required maxlength="140" autocomplete="off" spellcheck="false" data-ws-rname aria-describedby="ws-rename-saved">
+      <small class="muted" id="ws-rename-saved" data-ws-rsaved></small></label>
+    <div class="ws-dialog-foot"><button type="button" class="btn ghost" data-ws-close>Cancel</button>
+      <button class="btn" type="submit" data-ws-submit>Rename</button></div>
+  </form>
+</dialog>
+<dialog class="ws-dialog ws-confirm" role="alertdialog" aria-labelledby="ws-delete-title" aria-describedby="ws-delete-what" data-ws-delete>
+  <form method="post" action="/workspace/files/delete">
+    <input type="hidden" name="slug" value="{{ slug or '' }}"><input type="hidden" name="open" value="{{ open_list }}">
+    <input type="hidden" name="path" data-ws-dpath><input type="hidden" name="kind" data-ws-dkind>
+    <h2 id="ws-delete-title" data-ws-dtitle>Delete?</h2>
+    <p class="muted" id="ws-delete-what" data-ws-dwhat></p>
+    <div class="ws-dialog-foot"><button type="button" class="btn ghost" data-ws-close autofocus>Cancel</button>
+      <button class="btn danger" type="submit" data-ws-submit>Delete</button></div>
+  </form>
+</dialog>
+{% endif %}
+<script src="/static/workspace.js?v={{ asset_v }}" defer></script>
+{% endblock %}

@@ -1,0 +1,11 @@
+{# "This week: what changed". Needs: story (web_week_story.Card), or week_scope and week_short to look it up; standalone
+   is set when this is the answer to the page's script (the card alone, swapped in place by week-story.js). #}
+{% if story is not defined %}{% set story = week_story_card(request, week_scope, week_short) if week_story_card is defined and request is defined else none %}{% endif %}
+{% if story %}{% if not standalone %}<link rel="stylesheet" href="/static/week-story.css?v={{ asset_v }}">
+<script src="/static/week-story.js?v={{ asset_v }}" defer></script>{% endif %}
+<section class="card week-story" id="week-story" data-week-story{% if story.pending %} data-pending data-src="{{ story.src }}"{% endif %}>
+  <div class="row between"><h2>This week: what changed</h2>{% if story.source == "ai" %}<span class="muted small">Written by Dialo from this week's numbers</span>{% endif %}</div>
+  <ul class="week-story-list">{% for sentence in story.shown %}<li class="week-story-sentence">{{ sentence }}</li>{% endfor %}</ul>
+  {% if story.pending %}<p class="muted small" data-week-story-status hidden>Dialo is writing a fuller summary…</p>{% endif %}
+  {% if story.short %}<p class="small" style="margin:8px 0 0"><a href="{{ story.digest }}">Read the full digest</a></p>{% endif %}
+</section>{% endif %}

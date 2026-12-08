@@ -9,18 +9,22 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
-from dialo_intel.accounts import Accounts
+from dialo_intel.accounts import AccountError, Accounts
 from dialo_intel.config import Settings
 from dialo_intel.digest import build_digest
 from dialo_intel.engine_admin import EngineAdmin
 from dialo_intel.engine_client import CaptionsSource, EngineClient, EngineError
-from dialo_intel.llm import ClaudeCliBackend
+from dialo_intel.fields_store import FieldStore
+from dialo_intel.followup_store import FollowUpStore
+from dialo_intel.llm_api import build_backends
+from dialo_intel.settings_store import SettingsStore
 from dialo_intel.service import DialoService
 from dialo_intel.store import Store
 from dialo_intel.users import UserStore
 
 log = logging.getLogger("dialo")
 ASK_TIMEOUT_S = 120
+ANALYSIS_TIMEOUT_S = 600
 
 
 def operator_engine(settings: Settings) -> EngineClient:
@@ -52,13 +56,27 @@ def build_accounts(settings: Settings) -> Accounts:
                     operator_account=operator_lookup(settings))
 
 
+class NoCaptions:
+    """Captions need `docker cp` on the engine's host; a server deployment turns them off."""
+
+    def lines(self, meeting_id: int) -> list:
+        return []
+
+
 def build_service(settings: Settings) -> DialoService:
-    return DialoService(captions=CaptionsSource(settings.docker_bin, settings.bot_container_prefix),
-                        llm=ClaudeCliBackend(model=settings.claude_model),
-                        ask_llm=ClaudeCliBackend(model=settings.claude_model, timeout_s=ASK_TIMEOUT_S),
-                        store=Store(settings.data_dir / "dialo.db"),
-                        model_name=f"claude-cli:{settings.claude_model}", hubspot_token=settings.hubspot_token,
-                        lookback_h=settings.auto_analyze_lookback_h)
+    # The Claude API when a key is set (DIALO_LLM=api|cli to force), else the Claude CLI; the AI models page
+    # picks the model either way, read on every call
+    llm, ask_llm, label = build_backends(SettingsStore(settings.data_dir / "dialo.db"), cli_model=settings.claude_model,
+                                         analysis_timeout_s=ANALYSIS_TIMEOUT_S, ask_timeout_s=ASK_TIMEOUT_S)
+    captions = (CaptionsSource(settings.docker_bin, settings.bot_container_prefix) if settings.captions
+                else NoCaptions())
+    service = DialoService(captions=captions, llm=llm, ask_llm=ask_llm,
+                           store=Store(settings.data_dir / "dialo.db"),
+                           model_name=label, hubspot_token=settings.hubspot_token,
+                           lookback_h=settings.auto_analyze_lookback_h,
+                           fields=FieldStore(settings.data_dir / "dialo.db"),   # the admins' custom AI fields
+                           follow_up_styles=FollowUpStore(settings.data_dir / "dialo.db"))
+    return service
 
 
 def _settings(args: argparse.Namespace) -> Settings:
@@ -91,6 +109,19 @@ def cmd_analyze(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_password_link(args: argparse.Namespace) -> int:
+    """Recovery: a one-time set-password link for an account (whoever can run this can read Dialo's data)."""
+    settings = _settings(args)
+    try:
+        token = build_accounts(settings).recovery_link(args.email)
+    except AccountError as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(f"{settings.public_url}/set-password?token={token}")
+    print("It works once, for 24 hours. Earlier links for this account stop working.")
+    return 0
+
+
 def cmd_digest(args: argparse.Namespace) -> int:
     settings = _settings(args)
     digest = build_digest(Store(settings.data_dir / "dialo.db").all())
@@ -107,6 +138,29 @@ def cmd_hubspot_setup(args: argparse.Namespace) -> int:
     for r in results:
         print(f"{'ok ' if r.get('ok') else 'ERR'} {r['kind']} {r.get('status', '')}")
     return 0 if all(r.get("ok") for r in results) else 1
+
+
+def cmd_planner_handback(args: argparse.Namespace) -> int:
+    """Give recording back to the engine's own auto-join, after DIALO_PLAN_RECORDINGS was switched off."""
+    from dialo_intel.plan_store import PlanStore
+    from dialo_intel.scheduler import RecordingPlanner
+
+    settings = replace(_settings(args), plan_recordings=False)
+    planner = RecordingPlanner(build_accounts(settings), PlanStore(settings.data_dir / "dialo.db"), settings)
+    count = planner.hand_back(force=True)
+    done = planner.plans.state("handed_back") == "done"
+    print(f"Handed {count} person(s) back to the engine's own auto-join"
+          f"{'' if done else '; some could not be reached, run it again'}.")
+    return 0 if done else 1
+
+
+def serve_options(settings: Settings) -> dict:
+    """uvicorn's settings. X-Forwarded-* counts only behind the proxy and only from its own address
+    (DIALO_FORWARDED_ALLOW_IPS), so no other client can spoof its address; open live streams get 5 seconds
+    to close on shutdown instead of holding a deploy up."""
+    return {"host": settings.host, "port": settings.port, "log_level": "info", "proxy_headers": settings.behind_proxy,
+            "forwarded_allow_ips": settings.forwarded_allow_ips if settings.behind_proxy else None,
+            "timeout_graceful_shutdown": 5}
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
@@ -127,8 +181,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         accounts.setup_code()
         log.warning("First sign-in: the setup code is in %s", accounts.setup_code_path)
     app = create_app(service, accounts, settings)
-    # Dialo listens on this machine only: never trust X-Forwarded-For from a local client
-    uvicorn.run(app, host=settings.host, port=settings.port, log_level="info", proxy_headers=False)
+    uvicorn.run(app, **serve_options(settings))
     return 0
 
 
@@ -146,6 +199,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("digest", help="print the weekly digest").set_defaults(func=cmd_digest)
     sub.add_parser("hubspot-setup", help="create the Dialo deal properties in HubSpot (once)").set_defaults(
         func=cmd_hubspot_setup)
+    sub.add_parser("planner-handback", help="after turning the recording planner off: let the engine's own "
+                   "auto-join record again").set_defaults(func=cmd_planner_handback)
+    link = sub.add_parser("password-link", help="print a one-time set-password link for an account (recovery)")
+    link.add_argument("email")
+    link.set_defaults(func=cmd_password_link)
     s = sub.add_parser("serve", help="run the Dialo web app")
     s.add_argument("--port", type=int)
     s.set_defaults(func=cmd_serve)

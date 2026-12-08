@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Notifications{% endblock %}
+{% block content %}
+<div class="row between">
+  <h1>Notifications</h1>
+  {% if items %}<form method="post" action="/notifications/read-all"><button class="btn ghost small">Mark all as read</button></form>{% endif %}
+</div>
+<div class="card">
+  {% if items %}<ul class="notifications">
+    {% for n in items %}<li class="{{ 'unread' if not n.read }}">
+      <form method="post" action="/notifications/{{ n.id }}/open">
+        <button class="notification" type="submit">
+          <span class="kind kind-{{ n.kind }}" aria-hidden="true"></span>
+          <span class="text">{{ n.text }}</span>
+          <span class="muted small">{{ n.created_at[:16].replace('T', ' ') }} UTC{% if not n.read %} · new{% endif %}</span>
+        </button>
+      </form>
+    </li>{% endfor %}
+  </ul>
+  {% else %}<div class="empty-state"><div class="empty-icon">{{ icon("bell") }}</div><p class="empty-title">You're all caught up</p>
+    <p>Nothing yet. You'll see mentions, comments and replies on your meetings, meetings shared with you, and finished reports here.</p>
+    <a class="btn ghost small" href="/">Go to meetings</a></div>{% endif %}
+</div>
+<div class="card">
+  <h2>By email</h2>
+  <form method="post" action="/notifications/preferences" class="row">
+    <label><input type="checkbox" name="mentions_email" {{ 'checked' if mentions_email }}> Email me when someone mentions me</label>
+    <button class="btn ghost small">Save</button>
+  </form>
+  {% if not mail_on %}<p class="muted small">Dialo's email isn't set up yet, so nothing is emailed for now.</p>{% endif %}
+</div>
+{% endblock %}

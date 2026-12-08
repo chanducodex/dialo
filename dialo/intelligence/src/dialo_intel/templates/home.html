@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% from "_plan.html" import decision, switch %}
+{% block title %}Home{% endblock %}
+{% block content %}
+<section class="hello">
+  <div class="eyebrow">{{ local_now.strftime("%a · %d %b · %H:%M")|upper }} · {{ gmt }}</div>
+  <h1>{{ greeting }}, {{ first_name }},<br><em>your day is ready</em></h1>
+  <p class="status small">
+    {% if calendar %}<span class="live-dot{{ ' warn' if calendar.tone != 'ok' else '' }}"></span>{{ calendar.text }}{% if calendar.href %}
+    <a href="{{ calendar.href }}">{{ calendar.link_text }}</a>{% endif %}
+    · {% endif %}{% if left %}{{ left }} call{{ '' if left == 1 else 's' }} left today{% else %}no calls left today{% endif %}
+    · {{ attention|length }} meeting{{ '' if attention|length == 1 else 's' }} need{{ 's' if attention|length == 1 else '' }} attention
+    · {{ week.open_actions }} action item{{ '' if week.open_actions == 1 else 's' }} this week
+  </p>
+</section>
+
+{% if problem %}<div class="banner err">{{ problem }}</div>{% endif %}
+
+<section class="card askbox">
+  <form method="post" action="/ask">
+    <div class="askhead"><strong>Ask Dialo anything</strong> <span class="muted small">across every meeting you can see, with quotes checked against the transcript</span></div>
+    <div class="askrow">
+      <input type="text" name="question" maxlength="500" placeholder="Ask about a deal, a call or a customer, or type / for a skill…" aria-label="Ask Dialo" required{% if skills_for is defined %} data-skills='{{ skills_for(user)|tojson }}'{% endif %}>
+      <button class="btn" type="submit">Ask</button>
+    </div>
+  </form>
+</section>
+
+<section class="card next-actions" aria-labelledby="next-actions-title">
+  <div class="row between"><h2 id="next-actions-title">Next best actions</h2></div>
+  {% if actions %}<ul class="actions">
+    {% for a in actions %}<li><a class="action" href="{{ a.href }}">
+      <span class="pill action-kind {{ a.kind }}">{{ a.label }}</span>
+      <span class="action-text"><strong>{{ a.text }}</strong> <span class="muted small">{{ a.detail }}</span></span>
+      <span class="action-go" aria-hidden="true">Open &rarr;</span></a></li>{% endfor %}
+  </ul>{% else %}<p class="caught-up"><strong>You're all caught up.</strong> <span class="muted small">No overdue promises, unsent follow-ups or stuck notes right now.</span></p>{% endif %}
+</section>
+
+<section class="card">
+  <div class="row between"><h2>Today</h2><a class="small" href="/calendar">Calendar and recording rule</a></div>
+  {% if today %}
+  <table class="upcoming">
+    {% for m in today %}<tr>
+      <td class="small nowrap"><strong>{{ m.at|local("%H:%M") }}</strong><br><span class="muted">{{ m.at|ago }}</span></td>
+      <td><strong>{{ m.ref.title or (m.ref.platform|platform_name ~ " meeting") }}</strong><br><span class="muted small">{{ m.ref.platform|platform_name or "No meeting link" }}</span></td>
+      <td>{{ decision(m, bot_name) }}</td>
+      <td class="nowrap">{{ switch(m, "/home") }}</td>
+    </tr>{% endfor %}
+  </table>
+  {% elif calendar_set %}
+  <div class="empty"><p><strong>No more calls today.</strong></p>
+    {% if later %}<p class="muted small">Next: {% for m in later %}{{ m.ref.title or "a meeting" }} {{ m.at|local("%a %H:%M") }}{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}</div>
+  {% else %}
+  <div class="empty">
+    <div class="empty-icon">{{ icon("calendar") }}</div>
+    <p><strong>Hello {{ first_name }}!</strong></p>
+    <p class="muted small">Connect your Outlook calendar to see your calls here. {{ bot_name }} then joins them by itself: one notetaker per meeting.</p>
+    <a class="btn ghost" href="/calendar">Connect your calendar</a>
+  </div>
+  {% endif %}
+</section>
+
+<div class="grid2">
+  <section class="card" id="promises">
+    <div class="row between"><h2>My open promises</h2><a class="small" href="/digest">See all</a></div>
+    {% if promises %}<ul class="list promises">
+      {% for p in promises %}<li><a href="/meetings/{{ p.meeting_id }}"><strong>{{ p.item.task }}</strong></a>
+        <span class="pill {{ 'bad' if p.state == 'overdue' else ('warn' if p.state == 'soon' else '') }}">{{ p.label }}</span><br>
+        <span class="muted small">{{ p.title }}</span></li>{% endfor %}
+    </ul>{% else %}<p class="muted small">No open promises from your recent calls.</p>{% endif %}
+  </section>
+  <section class="card">
+    <div class="row between"><h2>Needs attention</h2><a class="small" href="/accounts">All accounts</a></div>
+    {% if attention %}<ul class="list">
+      {% for item in attention %}<li><a href="/meetings/{{ item.stored.meeting.meeting_id }}"><strong>{{ item.stored.meeting.title or "Meeting" }}</strong></a>
+        <span class="pill {{ 'bad' if item.weight >= 4 else 'warn' }}">{{ item.stored.analysis.lead_score.score }}</span><br>
+        <span class="muted small">{{ item.reason }} · {{ item.stored.meeting.started_at|ago }}</span></li>{% endfor %}
+    </ul>{% else %}<p class="muted small">Nothing at risk in the last three weeks.</p>{% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <div class="row between"><h2>This week{% if team %} <span class="muted small">the team</span>{% endif %}</h2><a class="small" href="/analytics">Dashboard</a></div>
+  <div class="tiles">
+    <div class="tile"><div class="num">{{ week.meetings }}</div><div class="muted small">meetings</div></div>
+    <div class="tile"><div class="num">{{ week.average_score if week.average_score is not none else "—" }}</div><div class="muted small">avg lead score</div></div>
+    <div class="tile"><div class="num">{{ (week.positive_share ~ "%") if week.positive_share is not none else "—" }}</div><div class="muted small">positive</div></div>
+    <div class="tile"><div class="num">{{ week.open_actions }}</div><div class="muted small">action items</div></div>
+  </div>
+</section>
+
+<section class="card">
+  <div class="row between"><h2>Recent meetings</h2><a class="small" href="/">All meetings</a></div>
+  {% if recent %}<table>
+    {% for s in recent %}<tr data-href="/meetings/{{ s.meeting.meeting_id }}">
+      <td><a class="meeting-title" href="/meetings/{{ s.meeting.meeting_id }}">{{ s.meeting.title or "Meeting" }}</a><br><span class="muted small">{{ s.analysis.meeting_type }}</span></td>
+      <td class="small">{{ s.meeting.started_at|local("%d %b, %H:%M") }}<br><span class="muted">{{ s.meeting.started_at|ago }}</span></td>
+      <td><span class="pill {{ 'hot' if s.analysis.lead_score.score >= 70 else ('warn' if s.analysis.lead_score.score >= 40 else '') }}">{{ s.analysis.lead_score.score }}</span></td>
+      <td class="small">{{ s.analysis.sentiment.overall }}</td>
+    </tr>{% endfor %}
+  </table>{% else %}<p class="muted small">No meeting reports yet. Send {{ bot_name }} to your next call, and the notes, scores and HubSpot update appear here.</p>{% endif %}
+</section>
+{% endblock %}

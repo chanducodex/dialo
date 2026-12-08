@@ -6,15 +6,19 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from dialo_intel.call_stats import speaker_colours
-from dialo_intel.engine_client import meeting_ref
+from dialo_intel.email_layout import action_label
+from dialo_intel.engine_client import meeting_ref, platform_name
 from dialo_intel.models import Line
+from dialo_intel.sharing import meeting_key, meeting_time
 
 GROUP_GAP_MS = 60_000             # a speaker's lines within a minute read as one block
 STATUS_LABELS = {"completed": "Done", "active": "Live", "failed": "Failed", "requested": "Starting",
-                 "joining": "Joining", "awaiting_admission": "In the lobby", "stopping": "Leaving",
+                 "joining": "Joining", "awaiting_admission": "In the lobby", "needs_help": "Needs help", "needs_human_help": "Needs help",
+                 "stopping": "Leaving",
                  "scheduled": "Scheduled", "idle": "Planned", "not_recorded": "Not recorded"}
 STATUS_TONES = {"completed": "good", "active": "hot", "failed": "bad", "awaiting_admission": "warn",
-                "joining": "warn", "requested": "warn", "stopping": "warn", "not_recorded": "bad"}
+                "joining": "warn", "requested": "warn", "stopping": "warn", "not_recorded": "bad",
+                "needs_help": "warn", "needs_human_help": "warn"}
 # Why a notetaker came back with nothing: the engine's completion reasons, in plain words
 NOTHING_RECORDED = {
     "awaiting_admission_timeout": "Nobody let the notetaker in from the lobby within 15 minutes",
@@ -54,6 +58,13 @@ def duration(start: datetime | None, end: datetime | None) -> str:
     return "under 1 min" if minutes < 1 else f"{minutes} min" if minutes < 60 else f"{minutes // 60} h {minutes % 60:02d} min"
 
 
+def minutes_since(when: datetime | None, now: datetime | None = None) -> float | None:
+    """Minutes since a moment (None when it isn't known): how recently a meeting ended."""
+    if when is None:
+        return None
+    return ((now or datetime.now(timezone.utc)) - when).total_seconds() / 60
+
+
 def status_label(status: str) -> str:
     return STATUS_LABELS.get((status or "").lower(), (status or "unknown").replace("_", " "))
 
@@ -62,10 +73,32 @@ def status_tone(status: str) -> str:
     return STATUS_TONES.get((status or "").lower(), "")
 
 
+PLATFORM_REFUSED = {
+    "google_meet": "Google Meet wouldn't let the notetaker ask to join. In Meet's Host controls, set Meeting access "
+                   "to Open, then send it again",
+}
+
+
+def _platform_refused(row: dict, data: dict) -> str | None:
+    """The platform turned the notetaker away before anyone in the meeting saw a request (the engine attributes the
+    refusal to the platform): say so, rather than blaming a person who never got asked."""
+    evidence = data.get("join_evidence") or {}
+    by_platform = evidence.get("attribution") == "exogenous_platform"
+    if not by_platform and not str(data.get("reason") or "").startswith("google_meet_join_refused"):
+        return None
+    platform = row.get("platform") or ""
+    return PLATFORM_REFUSED.get(platform, f"{platform_name(platform) or 'The meeting platform'} wouldn't let the "
+                                          "notetaker ask to join; check the meeting's guest access settings")
+
+
 def stop_reason(row: dict) -> str:
     """Why the notetaker left, in plain words ('' when the engine doesn't say)."""
     data = row.get("data") or {}
     reason = str(data.get("completion_reason") or "").lower()
+    if reason == "awaiting_admission_rejected":
+        refused = _platform_refused(row, data)
+        if refused:
+            return refused
     if reason:
         return STOP_REASONS.get(reason, reason.replace("_", " ").capitalize())
     if (row.get("status") or "").lower() == "failed":
@@ -87,6 +120,64 @@ def display_status(row: dict) -> str:
     return "not_recorded" if not_recorded(row) is not None else (row.get("status") or "").lower()
 
 
+def untitled_label(platform: str | None, when: datetime | None, tz=None) -> str:
+    """The name of a meeting that has no title: 'Untitled meeting · Google Meet · 07 Dec'. Never the engine's id."""
+    parts = ["Untitled meeting", platform_name(platform), when.astimezone(tz).strftime("%d %b") if when else ""]
+    return " · ".join(p for p in parts if p)
+
+
+def display_title(title: str | None, platform: str | None, when: datetime | None, ai_title: str = "", tz=None) -> str:
+    """What to call a meeting wherever a title is shown: the title a person gave it, else the short AI title written
+    at analysis time, else "Untitled meeting · Teams · 07 Dec". Never the engine's meeting id."""
+    return (title or "").strip() or (ai_title or "").strip() or untitled_label(platform, when, tz)
+
+
+def stored_title(stored, tz=None) -> str:
+    """display_title for a stored analysis (its meeting's title, the analysis's AI title, its start or analysis date)."""
+    ref = stored.meeting
+    return display_title(ref.title, ref.platform, ref.started_at or stored.analyzed_at, stored.analysis.ai_title, tz)
+
+
+def row_title(row: dict, ai_titles: dict | None = None, tz=None) -> str:
+    """display_title for an engine row. `ai_titles` is Store.ai_titles(...): AI titles by meeting key (the row's id as
+    text), for lists that haven't loaded the analyses."""
+    ref = meeting_ref(row)
+    return display_title(ref.title, ref.platform, ref.started_at or meeting_time(row),
+                         (ai_titles or {}).get(str(row.get("id")), ""), tz)
+
+
+def _same_failed_link(a: dict, b: dict) -> bool:
+    key_a, key_b = meeting_key(a), meeting_key(b)
+    return key_a is not None and key_a == key_b and a.get("user_id") == b.get("user_id")
+
+
+def fold_failed(entries: list[dict]) -> list[dict]:
+    """Meetings-list entries (newest first) where consecutive runs that recorded nothing for one meeting link
+    become a single entry: the newest, plus `tries` (how many runs, counting runs already folded together)
+    and `attempts` (every entry, newest first, each keeping its own link). A lone run passes through."""
+    out: list[dict] = []
+    streak: list[dict] = []
+
+    def close() -> None:
+        if len(streak) > 1:
+            out.append({**streak[0], "tries": sum(e.get("runs", 1) for e in streak), "attempts": tuple(streak)})
+        else:
+            out.extend(streak)
+        streak.clear()
+
+    for entry in entries:
+        if entry.get("status") != "not_recorded":
+            close()
+            out.append(entry)
+        elif streak and not _same_failed_link(streak[0]["row"], entry["row"]):
+            close()
+            streak.append(entry)
+        else:
+            streak.append(entry)
+    close()
+    return out
+
+
 def matches(row: dict, query: str, platform: str, status: str, shown_status: str | None = None) -> bool:
     """The meetings-list filters: free text over title and meeting id, plus platform and status."""
     ref = meeting_ref(row)
@@ -105,6 +196,7 @@ class Block:
     label: str                    # mm:ss (or h:mm:ss) into the recording
     seek_s: float                 # where the audio player should jump
     texts: tuple[str, ...] = field(default_factory=tuple)
+    starts: tuple[int, ...] = field(default_factory=tuple)     # each line's start (ms): live lines are matched on it
 
 
 def _clock(seconds: float) -> str:
@@ -127,9 +219,9 @@ def transcript_blocks(lines: list[Line], source: str) -> list[Block]:
         seconds = max(0, line.start_ms - origin) / 1000
         if blocks and blocks[-1].speaker == line.speaker and last_ms is not None and line.start_ms - last_ms <= GROUP_GAP_MS:
             blocks[-1] = Block(blocks[-1].speaker, blocks[-1].colour, blocks[-1].label, blocks[-1].seek_s,
-                               (*blocks[-1].texts, line.text))
+                               (*blocks[-1].texts, line.text), (*blocks[-1].starts, line.start_ms))
         else:
-            blocks.append(Block(line.speaker, colour, _clock(seconds), seconds, (line.text,)))
+            blocks.append(Block(line.speaker, colour, _clock(seconds), seconds, (line.text,), (line.start_ms,)))
         last_ms = line.start_ms
     return blocks
 
@@ -138,7 +230,90 @@ def facts(row: dict, lines: list[Line]) -> dict:
     """The meeting-info panel."""
     ref = meeting_ref(row)
     shown = display_status(row)
-    return {"platform": ref.platform.capitalize(), "when": ref.started_at, "duration": duration(ref.started_at, ref.ended_at),
+    return {"platform": platform_name(ref.platform), "when": ref.started_at, "duration": duration(ref.started_at, ref.ended_at),
             "status": status_label(shown), "tone": status_tone(shown), "reason": stop_reason(row),
             "speakers": len({line.speaker for line in lines}),
             "words": sum(len(line.text.split()) for line in lines)}
+
+
+# ---- the AI notes: the strip at the top, what each recommended action links to, suggested questions -----------
+UNSTATED = {"", "not stated", "unknown", "n/a", "na", "none", "—", "-", "tbd", "not mentioned", "not discussed"}
+MEDDICC_FIELDS = ("metrics", "economic_buyer", "decision_criteria", "decision_process", "identify_pain", "champion",
+                  "competition")
+OUTCOME_MAX = 160
+QUESTIONS = 3
+GENERIC_QUESTIONS = ("What did they say about budget, timeline and who decides?",
+                     "What objections or concerns did they raise?",
+                     "Summarise this meeting in three bullets for a colleague who missed it.")
+
+
+def _clip(text: str, limit: int) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _first_sentence(text: str) -> str:
+    text = " ".join(str(text or "").split())
+    stop = next((i for i, ch in enumerate(text) if ch in ".!?" and (i + 1 == len(text) or text[i + 1] == " ")), None)
+    return text if stop is None else text[: stop + 1]
+
+
+def _meddicc_coverage(a) -> dict:
+    filled = sum(1 for name in MEDDICC_FIELDS if str(getattr(a.meddicc, name, "") or "").strip().lower() not in UNSTATED)
+    total = len(MEDDICC_FIELDS)
+    return {"filled": filled, "total": total, "text": f"{filled} of {total}", "percent": round(100 * filled / total)}
+
+
+def _next_step(a) -> dict | None:
+    if a.action_items:
+        item = a.action_items[0]
+        return {"task": item.task, "owner": item.owner, "due": item.due}
+    return {"task": a.next_steps[0], "owner": "", "due": ""} if a.next_steps else None
+
+
+def _biggest_risk(a) -> dict | None:
+    if not a.risk_flags:
+        return None
+    risk = next((r for r in a.risk_flags if r.impact.strip()), a.risk_flags[0])
+    return {"flag": risk.flag, "impact": risk.impact}
+
+
+def glance(a) -> dict:
+    """The At a glance strip, from fields the analysis already has: the outcome in one line (the first decision,
+    else the summary's first sentence), lead score, sentiment, MEDDICC coverage, the next step and who owns it,
+    and the biggest risk (the first one that says what it would cost, else the first)."""
+    outcome = a.decisions[0] if a.decisions else _first_sentence(a.summary)
+    return {"outcome": _clip(outcome, OUTCOME_MAX), "lead_score": a.lead_score.score,
+            "sentiment": {"label": (a.sentiment.overall or "").strip().capitalize(), "score": a.sentiment.score},
+            "meddicc": _meddicc_coverage(a), "next_step": _next_step(a), "risk": _biggest_risk(a)}
+
+
+def recommended_actions(a, meeting_id: int, can_act: bool) -> list[dict]:
+    """Each recommended action in plain words, with a link only where something real exists: the customer
+    follow-up draft for Send email, this page's HubSpot section for Update CRM and Plan a meeting for the two
+    meeting actions. The email and HubSpot pages are for people who can act on the meeting."""
+    targets = {"SEND_EMAIL": f"/emails/customer/{meeting_id}" if can_act else "",
+               "UPDATE_CRM": "#sec-hubspot" if can_act else "",
+               "SET_UP_MEETING": "/plan", "FOLLOW_UP_CALL": "/plan"}
+    return [{"text": r.action, "label": action_label(r.type), "href": targets.get(r.type, "")}
+            for r in a.recommended_actions]
+
+
+def suggested_questions(a) -> list[str]:
+    """Three questions worth asking Dialo about this meeting: from its open risks, the customer's questions and its
+    next steps, topped up with general ones so there are always three."""
+    found: list[str] = []
+    risk = _biggest_risk(a)
+    if risk:
+        found.append(f"What exactly did they say about “{_clip(risk['flag'], 90)}”, and what would settle it?")
+    asked = next((q for q in a.questions_asked if not q.by_seller), None)
+    if asked:
+        found.append(f"Did we answer {asked.speaker}'s question: “{_clip(asked.question, 120)}”")
+    step = a.next_steps[0] if a.next_steps else (a.action_items[0].task if a.action_items else "")
+    if step:
+        found.append(f"What do we still need to do for “{_clip(step, 100)}”, and who owns it?")
+    for general in GENERIC_QUESTIONS:
+        if len(found) >= QUESTIONS:
+            break
+        found.append(general)
+    return found[:QUESTIONS]

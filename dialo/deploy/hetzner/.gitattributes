@@ -1,0 +1,7 @@
+# The server runs these: keep Unix line endings whatever the editor's platform.
+*.sh text eol=lf
+*.yml text eol=lf
+Caddyfile text eol=lf
+*.service text eol=lf
+*.timer text eol=lf
+.env.example text eol=lf

@@ -1,0 +1,7 @@
+{#- The answer to a transcript search, from its top moments: only this fragment is sent to the search page's script,
+    which shows it in place; a plain form post gets the whole page with it. Quotes link to their place in the transcript. -#}
+{% from "_answer.html" import answer as show_answer %}
+<div class="search-answer-body">
+  <div class="small muted">Answered from {{ used }} matching moment{{ '' if used == 1 else 's' }}. Quotes that aren't word for word are dropped.</div>
+  {{ show_answer(found.answer, found.citations, anchor="#transcript") }}
+</div>

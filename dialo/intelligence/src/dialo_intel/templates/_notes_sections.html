@@ -1,0 +1,14 @@
+{# AI notes: the customer, the use case and the conversation, one foldable section each (included in meeting.html) #}
+{% from "_notes_fold.html" import fold with context %}
+{% set any_section = a.prospect_info or a.use_case or a.competitors or a.customer_reactions or a.pain_points
+   or a.product_discussion or a.questions_asked or (a.decision_process_summary and a.decision_process_summary|lower != 'not stated') %}
+{% if any_section %}<div class="notes-sections">
+  {% if a.prospect_info %}{% call fold("prospect", "Prospect info", a.prospect_info|length) %}<ul>{% for p in a.prospect_info %}<li>{{ p }}</li>{% endfor %}</ul>{% endcall %}{% endif %}
+  {% if a.use_case %}{% call fold("use-case", "Use case", a.use_case|length) %}<ul>{% for p in a.use_case %}<li>{{ p }}</li>{% endfor %}</ul>{% endcall %}{% endif %}
+  {% if a.pain_points %}{% call fold("pain-points", "Pain points", a.pain_points|length) %}<ul>{% for p in a.pain_points %}<li>{{ p }}</li>{% endfor %}</ul>{% endcall %}{% endif %}
+  {% if a.competitors %}{% call fold("competitors", "Competitors mentioned", a.competitors|length) %}<ul>{% for c in a.competitors %}<li><strong>{{ c.name }}</strong>{% if c.context %} → {{ c.context }}{% endif %}</li>{% endfor %}</ul>{% endcall %}{% endif %}
+  {% if a.customer_reactions %}{% call fold("reactions", "Customer reactions", a.customer_reactions|length) %}<ul>{% for p in a.customer_reactions %}<li>{{ p }}</li>{% endfor %}</ul>{% endcall %}{% endif %}
+  {% if a.product_discussion %}{% call fold("product", "Product discussion", a.product_discussion|length) %}<ul>{% for p in a.product_discussion %}<li>{{ p }}</li>{% endfor %}</ul>{% endcall %}{% endif %}
+  {% if a.questions_asked %}{% call fold("questions", "Questions asked", a.questions_asked|length) %}<ul>{% for q in a.questions_asked %}<li><strong>{{ q.speaker }}</strong>{% if q.by_seller %} <span class="seller">(seller)</span>{% endif %}: {{ q.question }}</li>{% endfor %}</ul>{% endcall %}{% endif %}
+  {% if a.decision_process_summary and a.decision_process_summary|lower != 'not stated' %}{% call fold("decision", "Decision process") %}<p>{{ a.decision_process_summary }}</p>{% endcall %}{% endif %}
+</div>{% endif %}

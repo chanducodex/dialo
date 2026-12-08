@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% from "_analytics.html" import tile_row, trend, score_pill, sentiment_bar %}
+{% from "_ceo.html" import ceo_strip, ceo_tables, ceo_lists %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<div class="analytics">
+<h1 style="margin-bottom:2px">Sales leadership</h1>
+<p class="muted small" style="margin:0 0 14px">How every rep's customer meetings are going: the last {{ filters.days }} days, compared with the {{ filters.days }} days before. Click any number to see the meetings behind it.</p>
+
+{% with week_scope="team", week_short=true %}{% include "_week_story.html" %}{% endwith %}
+<form method="get" action="/analytics" class="filters" data-autosubmit role="search">
+  <select name="days" aria-label="Period">{% for d in windows %}<option value="{{ d }}" {{ 'selected' if d == filters.days }}>Last {{ d }} days</option>{% endfor %}</select>
+  <select name="rep" aria-label="Rep"><option value="">All reps</option>{% for p in people %}<option value="{{ p.user_id }}" {{ 'selected' if p.user_id == filters.rep }}>{{ p.name }}</option>{% endfor %}</select>
+  <select name="product" aria-label="Product"><option value="">All products</option>{% for p in products %}<option value="{{ p }}" {{ 'selected' if p|lower == filters.product|lower }}>{{ p }}</option>{% endfor %}</select>
+  <select name="meeting_type" aria-label="Meeting type"><option value="">All meeting types</option>{% for t in types %}<option value="{{ t }}" {{ 'selected' if t|lower == filters.meeting_type|lower }}>{{ t|capitalize }}</option>{% endfor %}</select>
+  <input type="hidden" name="sort" value="{{ sort }}">
+  <input type="hidden" name="csort" value="{{ csort }}">
+  <button class="btn ghost" type="submit">Apply</button>
+  {% if filters.rep or filters.product or filters.meeting_type or filters.days != 30 %}<a class="small" href="/analytics">Clear</a>{% endif %}
+</form>
+
+{{ ceo_strip(ceo, filters, link) }}
+{{ ceo_tables(ceo, filters, link, csort) }}
+{{ ceo_lists(ceo, True) }}
+
+<h2 class="ceo-section">Call quality</h2>
+{{ tile_row(tiles, filters, link) }}
+
+<div class="card">
+  <div class="row" style="justify-content:space-between; margin-bottom:8px">
+    <h2 style="margin:0">Rep leaderboard</h2>
+    <span class="muted small">Sorted by {{ {"score": "lead score", "meetings": "meetings", "meddicc": "MEDDICC coverage", "positive": "positive sentiment", "talk": "talk share", "questions": "questions per call", "monologue": "longest monologue", "followups": "follow-ups"}[sort] }}</span>
+  </div>
+  {% if rows %}<div class="scroll"><table class="leaderboard">
+    <tr><th>#</th><th>Rep</th>
+      {% for key, label in (("meetings", "Meetings"), ("score", "Lead score"), ("meddicc", "MEDDICC"), ("positive", "Sentiment"), ("talk", "Talk share"), ("questions", "Questions / call"), ("monologue", "Longest monologue"), ("followups", "Follow-ups")) %}
+      <th><a class="{{ 'on' if sort == key }}" href="{{ link('/analytics', filters, sort=key) }}">{{ label }}</a></th>{% endfor %}</tr>
+    {% for r in rows %}<tr>
+      <td class="muted">{{ loop.index }}</td>
+      <td><a class="rep" href="{{ link('/analytics/rep/' ~ r.user_id, filters, rep='') }}">{{ r.name }}</a></td>
+      <td><a href="{{ link('/analytics/meetings', filters, rep=r.user_id) }}">{{ r.meetings }}</a></td>
+      <td class="nowrap">{{ score_pill(r.avg_score) }} {{ trend(r) }}</td>
+      <td><span class="meter" title="{{ r.meddicc_pct }}% of MEDDICC covered on average"><span style="width:{{ r.meddicc_pct }}%"></span></span> <span class="small">{{ r.meddicc_pct }}%</span></td>
+      <td><a href="{{ link('/analytics/meetings', filters, rep=r.user_id, metric='positive') }}">{{ sentiment_bar(r) }}</a></td>
+      <td>{% if r.talk_share is none %}<span class="muted" title="Dialo couldn't tell which speaker is this rep">—</span>{% else %}<span class="{{ 'worse' if r.talk_share > 65 else '' }}">{{ r.talk_share }}%</span>{% endif %}</td>
+      <td>{{ "—" if r.questions_per_call is none else r.questions_per_call }}</td>
+      <td>{{ "—" if r.longest_ms is none else clock(r.longest_ms) }}</td>
+      <td><a href="{{ link('/analytics/meetings', filters, rep=r.user_id, metric='followup') }}">{{ r.followups }}</a></td>
+    </tr>{% endfor %}
+  </table></div>
+  <p class="muted small" style="margin:8px 0 0">Talk share is the rep's own share of talk time (a rep talking more than about 65% leaves little room for the customer). "—" means Dialo couldn't match the rep to a speaker in the transcript.</p>
+  {% else %}<p class="muted">No analysed meetings in this period.</p>{% endif %}
+</div>
+
+<div class="card">
+    <h2>Qualification skills</h2>
+    {% if heat %}<div class="scroll"><table class="heat">
+      <tr><th>Rep</th>{% for key, label in dimensions %}<th>{{ label }}</th>{% endfor %}</tr>
+      {% for rep, cells in heat %}<tr><td class="nowrap"><a href="{{ link('/analytics/rep/' ~ rep.user_id, filters, rep='') }}">{{ rep.name }}</a></td>
+        {% for key, pct in cells %}<td class="cell heat{{ (pct // 25) if pct < 100 else 4 }}" title="{{ rep.name }}: {{ pct }}% of calls covered {{ dim_labels[key]|lower }}">{{ pct }}%</td>{% endfor %}</tr>{% endfor %}
+    </table></div>
+    <p class="muted small" style="margin:8px 0 0">Share of each rep's calls where the customer's budget, authority, need, timeline, champion, decision process and competition came up.</p>
+    {% else %}<p class="muted">No calls to score yet.</p>{% endif %}
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>Meetings per week</h2>
+    <svg class="bars" viewBox="0 0 {{ bars_w }} {{ bars_h }}" role="img" aria-label="Analysed meetings per week, last eight weeks">
+      {% for b in bars %}{% set w = weeks[loop.index0] %}<g>
+        <rect x="{{ '%.1f'|format(b.x) }}" y="{{ '%.1f'|format(b.y) }}" width="{{ '%.1f'|format(b.w) }}" height="{{ '%.1f'|format([b.h, 0.5]|max) }}"><title>Week of {{ b.label }}: {{ w.meetings }} meeting{{ '' if w.meetings == 1 else 's' }}{% if w.avg_score is not none %}, average lead score {{ w.avg_score }}{% endif %}</title></rect>
+        {% if b.value %}<text class="num" x="{{ '%.1f'|format(b.x + b.w / 2) }}" y="{{ '%.1f'|format(b.y - 4) }}">{{ b.value|int }}</text>{% endif %}
+        <text class="lab" x="{{ '%.1f'|format(b.x + b.w / 2) }}" y="{{ bars_h - 4 }}">{{ b.label }}</text></g>{% endfor %}
+    </svg>
+  </div>
+  <div class="card"><h2>Top risks</h2>
+    {% for risk, n in risks %}<p class="listline"><a href="{{ link('/analytics/meetings', filters, metric='at_risk') }}"><span class="pill bad">{{ risk }}</span></a> <span class="muted small">× {{ n }}</span></p>
+    {% else %}<p class="muted">No risks flagged in this period.</p>{% endfor %}</div>
+  <div class="card"><h2>Competitor mentions</h2>
+    {% for rival, n in rivals %}<p class="listline"><span class="pill">{{ rival }}</span> <span class="muted small">× {{ n }}</span></p>
+    {% else %}<p class="muted">No competitors named in this period.</p>{% endfor %}</div>
+</div>
+
+<h2 class="sr-only">Week by week</h2>
+<details class="card fold" id="weeks"><summary><span class="fold-title">Week by week</span><span class="muted small">{{ history|length }} week{{ '' if history|length == 1 else 's' }} kept</span></summary>
+  <div class="fold-body">
+  {% if history %}<table><tr><th>Week of</th><th class="num">Meetings</th><th class="num">Average lead score</th><th class="num">Positive sentiment</th><th>Top rep</th></tr>
+  {% for week, h in history %}<tr><td>{{ week }}</td><td class="num">{{ h.meetings }}</td><td class="num">{{ "—" if h.avg_score is none else h.avg_score }}</td><td class="num">{{ h.positive_pct }}%</td>
+    <td>{% if h.reps %}{{ h.reps[0].name }} <span class="muted small">({{ h.reps[0].avg_score }})</span>{% else %}<span class="muted">—</span>{% endif %}</td></tr>{% endfor %}
+  </table>
+  <p class="muted small" style="margin:8px 0 0">Each week's numbers are kept as they were, so you can compare weeks even after meetings change.</p>
+  {% else %}<p class="muted" style="margin:0">Weekly history starts this week.</p>{% endif %}
+  </div>
+</details>
+</div>
+{% endblock %}

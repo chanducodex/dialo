@@ -1,5 +1,6 @@
-"""The screens brought over from the old portal and Dashboard: meeting tools, Ask AI, Live notetakers, Profile."""
+"""The screens brought over from the old portal and Dashboard: meeting tools, Dialo AI, Live notetakers, Profile."""
 import json
+import re
 from html import unescape
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from dialo_intel.ask import ask_across, ask_meeting, clean_question
 from dialo_intel.models import Line, MeetingRef
 from dialo_intel.transcript_export import export
+from dialo_intel.web_common import HERE
 from dialo_intel.web_profile import clean_webhook_url
 from tests.fakes import ORIGIN, ROW, World
 
@@ -95,13 +97,67 @@ def test_deleting_needs_the_word_and_removes_everything(world):
     assert world.accounts.users.audit()[0]["action"] == "deleted meeting"
 
 
+def test_deleting_also_clears_notes_talk_stats_and_live_notes_and_stops_the_live_loop(world, monkeypatch):
+    import sqlite3
+    import threading
+    import time
+
+    from dialo_intel.live_notes import LiveNotesRunner, LiveNotesStore
+    from dialo_intel.notes_store import NotesStore
+    from dialo_intel.stats_store import CachedStats, SpeakerFact, StatsStore
+    admin = world.client(ADMIN)
+    data = world.settings.data_dir / "dialo.db"
+    NotesStore(data).save(6, 1, "Sam sounded keen")
+    StatsStore(data).save(6, "whisper", CachedStats(60_000, 1, 1, (SpeakerFact("Sam Ortiz", 60_000, 100, 9, 1, 60_000),)))
+    live = LiveNotesStore(data)
+    runner = LiveNotesRunner(world.service, world.accounts, live, every_s=3600)
+    world.operator_engine.rows = [{**ROW, "status": "active"}]
+    live.turn_on(6, 1, 1)
+    runner.start(6, 1)                                           # live notes were on as the meeting ended
+    deadline = time.monotonic() + 5
+    while live.state(6).passes < 1 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    loops = [t for t in threading.enumerate() if t.name == "dialo-live-notes-6" and t.is_alive()]
+    assert loops and live.state(6).passes == 1                   # one pass done; the next is an hour away
+    world.operator_engine.rows = [ROW]                           # the meeting is over
+    opened = []
+    real_connect = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: opened.append(a) or real_connect(*a, **k))
+    done = admin.post("/meetings/6/delete", data={"confirm": "delete"}, headers=ORIGIN)
+    monkeypatch.setattr(sqlite3, "connect", real_connect)
+    assert "are deleted" in done.text and world.operator_engine.deleted == [6]
+    assert opened == []                                          # the stores stay open: no new connection per delete
+    assert NotesStore(data).get(6, 1) is None and StatsStore(data).get_many([6]) == {}
+    assert live.state(6) is None                                 # its quotes, people and companies are gone
+    for loop in loops:
+        loop.join(timeout=5)
+    assert not any(loop.is_alive() for loop in loops)
+
+
+def test_one_store_failing_still_clears_the_rest_and_says_so(world):
+    from dialo_intel.notes_store import NotesStore
+    admin = world.client(ADMIN)
+    notes = NotesStore(world.settings.data_dir / "dialo.db")
+    notes.save(6, 1, "Sam sounded keen")
+
+    def broken(meeting_id):
+        raise RuntimeError("database is locked")
+
+    world.service.forget_listeners = (broken, *getattr(world.service, "forget_listeners", ()))
+    done = unescape(admin.post("/meetings/6/delete", data={"confirm": "delete"}, headers=ORIGIN).text)
+    assert "couldn't be cleared" in done and world.operator_engine.deleted == [6]
+    assert notes.get(6, 1) is None                               # the stores after the broken one still ran
+    assert world.accounts.users.audit()[0]["action"] == "deleted meeting"
+
+
 def test_people_in_the_meeting_cannot_change_it(world):
     world.client(ADMIN)
     world.service.analyze(world.operator_engine, 6)
     world.service.store.remember_meetings(world.operator_engine.rows)
     sam = world.client(SAM)
-    sams_row = {**ROW, "id": 40, "user_id": world.accounts.users.by_email(SAM).engine_user_id, "status": "scheduled",
-                "data": {"scheduled_at": "2026-12-07T10:30:00Z", "calendar_managed": True}}
+    sams_row = {**ROW, "id": 40, "user_id": world.accounts.users.by_email(SAM).engine_user_id, "status": "completed",
+                "start_time": "2026-12-07T10:26:00",
+                "data": {"status_transition": [{"to": "awaiting_admission"}, {"to": "active"}]}}   # Sam's bot got in
     world.engine_of(SAM).rows = [sams_row]
     page = sam.get("/meetings/6").text
     assert "/meetings/6/delete" not in page and "/meetings/6/rename" not in page
@@ -137,11 +193,12 @@ def test_people_invited_by_email_can_open_the_meeting(world):
     assert "/meetings/6" in sam.get("/").text
     assert sam.get("/meetings/6").status_code == 200
     assert world.client(MAX).get("/meetings/6").status_code == 404   # declined the invite
-    ana = world.client("ana@example.test")                            # signed herself up: her invites don't count
+    world.sign_in("ana@example.test")                                 # signed herself up: her invites don't count
+    ana = world.client("ana@example.test")
     assert ana.get("/meetings/6").status_code == 404
 
 
-# ---- Ask AI -------------------------------------------------------------------------------------
+# ---- Dialo AI -------------------------------------------------------------------------------------
 def test_questions_are_cleaned():
     assert clean_question("  what   was\nsaid? ") == "what was said?" and clean_question("   ") is None
     assert len(clean_question("x" * 900)) == 500
@@ -192,6 +249,34 @@ def test_asking_across_everything_you_can_see(world):
     assert "Type a question" in admin.post("/ask", data={"question": ""}, headers=ORIGIN).text
 
 
+FORMATTED = "**Harbor Valley Clinics** (7 Dec)\n- Who: Ana\n- Need: speed\n\n<script>alert(1)</script>"
+
+
+class FormattedLlm(AnswerLlm):
+    def complete_json(self, **kwargs):
+        return {**super().complete_json(**kwargs), "answer": FORMATTED}
+
+
+def test_answers_are_formatted_wherever_they_show(world):
+    admin = world.client(ADMIN)
+    world.service.analyze(world.operator_engine, 6)
+    world.service.ask_llm = FormattedLlm(quote="Acme Health wants faster provider credentialing.", where="meeting #1")
+    across = admin.post("/ask", data={"question": "Who?"}, headers=ORIGIN).text
+    world.service.ask_llm = FormattedLlm(quote="Our CAQH backlog is hurting us", where="[00:04]")
+    one = admin.post("/meetings/6/ask", data={"question": "Who?"}, headers=ORIGIN).text
+    for page in (across, one):
+        assert "<strong>Harbor Valley Clinics</strong> (7 Dec)" in page and "<ul><li>Who: Ana</li><li>Need: speed</li></ul>" in page
+        assert "<script>alert(1)</script>" not in page and "&lt;script&gt;alert(1)&lt;/script&gt;" in page
+    assert re.search(r'<a class="quote-chip" href="/meetings/6"', across)                 # quotes stay, as chips
+    assert re.search(r'<a class="quote-chip" href="/meetings/6\?t=4"', one)
+
+
+def test_no_template_prints_an_answer_raw():
+    for template in (HERE / "templates").glob("*.html"):
+        text = template.read_text(encoding="utf-8")
+        assert not re.search(r"\{\{\s*[\w.]*answer\.answer\s*\}\}", text), template.name
+
+
 # ---- Live notetakers --------------------------------------------------------------------------
 def test_admins_see_and_stop_every_live_notetaker(world):
     admin = world.client(ADMIN)
@@ -211,6 +296,18 @@ def test_admins_see_and_stop_every_live_notetaker(world):
 
 
 # ---- Profile ------------------------------------------------------------------------------------
+def test_display_names_are_unique_so_nobody_takes_a_colleagues_mentions(world):
+    admin = world.client(ADMIN)
+    assert "Your name is saved" in admin.post("/profile/name", data={"name": "Asha Rao"}, headers=ORIGIN).text
+    world.client(SAM)                                             # shows as "sam" (no name of her own)
+    other = world.client("mallory@example.test")
+    for taken in ("asha  RAO", "Sam"):                            # a chosen name, or a colleague's email name
+        refused = unescape(other.post("/profile/name", data={"name": taken}, headers=ORIGIN).text)
+        assert "already uses that name" in refused
+    assert world.accounts.users.by_email("mallory@example.test").name is None
+    assert "Your name is saved" in admin.post("/profile/name", data={"name": "ASHA RAO"}, headers=ORIGIN).text
+
+
 def test_profile_name_and_api_keys(world):
     admin = world.client(ADMIN)
     assert "Your name is saved" in admin.post("/profile/name", data={"name": "  Asha   Rao "}, headers=ORIGIN).text
@@ -293,3 +390,55 @@ def test_meetings_list_search_and_filters(world):
     failed = admin.get("/?status=not_recorded").text
     assert "/meetings/7" in failed and "/meetings/6" not in failed and "1 of 2" in failed
     assert "No meetings match" in admin.get("/?q=nothing-like-this").text
+
+
+# ---- Not recorded (from Dialo's own decisions) and Who talked ------------------------------------------
+def _decided(world, row_id, at, *, record=False, reason="An internal meeting", native="777", title="Board sync"):
+    from dialo_intel.recording_plan import Decision, Planned
+
+    admin = world.accounts.users.by_email(ADMIN)
+    item = Planned(row_id=row_id, user_id=admin.id, platform="teams", native_id=native, at=at, attendees=(),
+                   armed=record, pinned=True, title=title)
+    world.planner.plans.save([Decision(row_id, admin.id, record, reason, None)], {row_id: item}, at)
+
+
+def test_calendar_meetings_nobody_recorded_are_listed_with_dialos_reason(world):
+    from datetime import datetime, timedelta, timezone
+
+    browser = world.client(ADMIN)
+    yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).replace(microsecond=0)
+    recorded_at = yesterday - timedelta(hours=3)
+    world.operator_engine.rows = [dict(ROW, start_time=recorded_at.replace(tzinfo=None).isoformat(),
+                                       end_time=(recorded_at + timedelta(minutes=30)).replace(tzinfo=None).isoformat())]
+    _decided(world, 40, yesterday)                                                 # skipped by the rule
+    _decided(world, 41, yesterday - timedelta(hours=1), record=True, title="Pipeline review", native="888")
+    _decided(world, 42, recorded_at, native=ROW["native_meeting_id"], title="Already recorded")
+    _decided(world, 43, yesterday, native="", title="Lunch")                       # no link: never listed
+    page = unescape(browser.get("/").text)
+    assert "Board sync" in page and "An internal meeting" in page and "/meetings/40" not in page
+    assert "Pipeline review" in page and "wasn't sent" in page
+    assert "Already recorded" not in page and "Lunch" not in page
+    assert "Board sync" in unescape(browser.get("/?status=not_recorded").text)
+
+
+def test_the_meeting_page_shows_who_talked(world):
+    page = unescape(world.client(ADMIN).get("/meetings/6").text)
+    assert "Who talked" in page and "100%" in page and "Longest monologue" in page
+
+
+@pytest.mark.parametrize("sams_row", [
+    # an event Sam made himself (or imported): the admin's link, time and even the admin as a guest
+    {"status": "scheduled", "data": {"scheduled_at": "2026-12-07T10:30:00Z", "calendar_managed": True,
+                                     "attendees": [{"email": ADMIN}, {"email": SAM}]}},
+    # Sam's own bot waited in the lobby and was never let in
+    {"status": "completed", "start_time": "2026-12-07T10:26:00",
+     "data": {"completion_reason": "awaiting_admission_timeout", "status_transition": [{"to": "awaiting_admission"}]}},
+])
+def test_rows_a_member_controls_never_open_a_colleagues_recording(world, sams_row):
+    world.client(ADMIN)
+    world.service.store.remember_meetings(world.operator_engine.rows)
+    sam = world.client(SAM)
+    world.engine_of(SAM).rows = [{**ROW, "id": 40, "user_id": world.accounts.users.by_email(SAM).engine_user_id,
+                                  **sams_row}]
+    assert sam.get("/meetings/6").status_code == 404 and "/meetings/6" not in sam.get("/").text
+    assert "/meetings/6" not in sam.get("/ask").text

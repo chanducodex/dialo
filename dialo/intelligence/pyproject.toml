@@ -10,6 +10,10 @@ dependencies = [
     "pydantic>=2.8",
     "jinja2>=3.1",
     "python-multipart>=0.0.9",
+    "msal>=1.31",
+    "argon2-cffi>=23.1",
+    "anthropic>=2.17.0",
+    "websockets>=13",
 ]
 
 [project.scripts]

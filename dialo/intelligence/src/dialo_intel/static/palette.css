@@ -1,0 +1,49 @@
+/* The ⌘K palette, the shortcuts list, the "Search ⌘K" button and the collapsible side menu */
+.palette-open { display:flex; align-items:center; gap:8px; width:calc(100% - 24px); margin:12px 12px 4px; padding:7px 10px;
+  border:1px solid var(--line); border-radius:8px; background:var(--paper); color:var(--grey); font:inherit; font-size:13px;
+  cursor:pointer; }
+.palette-open:hover { border-color:var(--accent); color:var(--ink); }
+.palette-open svg { width:16px; height:16px; flex:none; }
+.palette-open span { flex:1; text-align:left; }
+.palette-open kbd, .palette kbd { font:600 11px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  border:1px solid var(--line); border-bottom-width:2px; border-radius:5px; padding:0 5px; background:var(--card); color:var(--grey); }
+
+dialog.palette { border:0; padding:0; background:transparent; width:min(640px, 92vw); margin-top:12vh; color:var(--ink); }
+.palette-box { overflow:hidden; }                       /* the look: vendor/basecoat (dialog) */
+.palette-input { display:flex; align-items:center; gap:10px; padding:12px 16px; border-bottom:1px solid var(--line); }
+.palette-input svg { width:18px; height:18px; color:var(--grey); flex:none; }
+.palette-input input { flex:1; border:0; outline:none; background:transparent; color:var(--ink); font:inherit; font-size:16px; padding:4px 0; }
+#palette-list { list-style:none; margin:0; padding:6px; max-height:min(420px, 56vh); overflow:auto; }
+#palette-list .palette-group { font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--grey);
+  padding:10px 10px 4px; }
+#palette-list [role="option"] { display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:8px; cursor:pointer; }
+#palette-list .palette-icon { width:16px; height:16px; flex:none; color:var(--grey); }
+#palette-list [role="option"][aria-selected="true"] .palette-icon { color:var(--accent); }
+#palette-list [role="option"][aria-selected="true"] { background:var(--accent-soft); }
+#palette-list [role="option"][aria-selected="true"] .palette-label { color:var(--accent); }
+.palette-label { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.palette-hint { margin-left:auto; color:var(--grey); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:45%; }
+.palette-empty { padding:14px 10px; color:var(--grey); font-size:13px; }
+.palette-loading { display:flex; justify-content:center; padding:14px 10px; }       /* meetings and accounts on their way */
+.palette-foot { display:flex; gap:16px; padding:8px 16px; border-top:1px solid var(--line); }
+
+dialog.shortcuts .palette-box { padding:18px 20px; }
+dialog.shortcuts h2 { margin:0 0 12px; }
+dl.keys { display:grid; grid-template-columns:130px 1fr; gap:8px 12px; margin:0 0 14px; font-size:14px; }
+dl.keys dd { margin:0; }
+
+/* ⌘B / Ctrl+B: the side menu shrinks to icons. The class is on <html>, set by theme.js before the first paint. */
+:root.side-collapsed { --side:64px; }
+.side-collapsed .side nav a span, .side-collapsed .side .section, .side-collapsed .nav-more-toggle span,
+.side-collapsed .palette-open span, .side-collapsed .palette-open kbd { display:none; }
+.side-collapsed .palette-open { width:40px; justify-content:center; margin:12px; }
+
+/* smooth side menu: it glides between full and icons, and "More" slides open instead of snapping */
+.side { transition:width .2s ease; overflow:hidden; }
+.main { transition:margin-left .2s ease; }
+.js .nav-more:not(.here) .nav-more-list, .js .nav-more-list { display:flex; overflow:hidden; max-height:0; opacity:0; visibility:hidden;
+  transition:max-height .22s ease, opacity .18s ease, visibility 0s linear .22s; }
+.js.more-open .nav-more .nav-more-list, .js .nav-more.here .nav-more-list { max-height:480px; opacity:1; visibility:visible;
+  transition:max-height .22s ease, opacity .18s ease .04s, visibility 0s; }
+.nav-more-toggle .chev { transition:transform .2s ease; }
+@media (prefers-reduced-motion: reduce) { .side, .main, .nav-more-list, .nav-more-toggle .chev { transition:none !important; } }

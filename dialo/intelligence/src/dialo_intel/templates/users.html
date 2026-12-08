@@ -5,20 +5,31 @@
 <p class="muted">Everyone who can sign in to Dialo. Members see their own meetings; managers also see the whole team's
   digest and reports; admins manage users and HubSpot.</p>
 
+{% include "_auth_style.html" %}
+{% if link %}
+<div class="card link-once">
+  <h2>Set-password link for {{ link.email }}</h2>
+  <p class="small">Shown only now. It works once, for 24 hours.{% if link.emailed %} It was also emailed to them.{% else %} Send it to them yourself (Dialo's email isn't set up, or sending failed).{% endif %}</p>
+  <code id="password-link">{{ link.url }}</code>
+  <button class="btn ghost" type="button" data-copy="password-link">{{ icon("copy") }}Copy link</button>
+</div>
+{% endif %}
+
 <div class="card">
   <h2>Add a person</h2>
   <form method="post" action="/admin/users/invite" class="row">
-    <input type="email" name="email" placeholder="name@company.com" required style="flex:1; min-width:260px">
-    <select name="role">{% for r in roles %}<option value="{{ r }}" {{ 'selected' if r == 'member' }}>{{ role_labels[r] }}</option>{% endfor %}</select>
+    <input type="email" name="email" placeholder="name@company.com" aria-label="Email address" required style="flex:1; min-width:260px">
+    <select name="role" aria-label="Role">{% for r in roles %}<option value="{{ r }}" {{ 'selected' if r == 'member' }}>{{ role_labels[r] }}</option>{% endfor %}</select>
     <button class="btn">Add</button>
   </form>
-  <p class="muted small">They sign in with that email. Their meetings, calendar and notetaker are their own.</p>
+  <p class="muted small">Dialo shows a one-time link for them to set a password (and emails it when email is set up).
+    They can also sign in with Microsoft. Their meetings, calendar and notetaker are their own.</p>
 </div>
 
 <div class="card">
   <h2>People ({{ people|length }})</h2>
-  <table>
-    <tr><th>Person</th><th>Role</th><th>Bot limit</th><th>Last sign-in</th><th>Status</th></tr>
+  <table class="people">
+    <tr><th>Person</th><th>Role</th><th>Bot limit</th><th>Last sign-in</th><th>Sign-in</th><th>Status</th></tr>
     {% for p in people %}{% set u = p.user %}
     <tr>
       <td><strong>{{ u.display_name }}</strong>{% if u.id == me.id %} <span class="pill">you</span>{% endif %}<br><span class="muted small">{{ u.email }}</span></td>
@@ -29,8 +40,12 @@
         <input type="number" name="limit" min="0" max="20" value="{{ p.bot_limit }}" style="width:70px" aria-label="Bot limit for {{ u.email }}">
         <button class="btn ghost">Save</button></form>{% else %}<span class="muted">—</span>{% endif %}</td>
       <td class="small">{{ u.last_login_at[:16].replace('T', ' ') ~ ' UTC' if u.last_login_at else 'never' }}</td>
+      <td class="small">{{ 'Password' if has_password.get(u.id) else 'No password' }}{% if u.entra_oid %} · Microsoft{% endif %}
+        <form method="post" action="/admin/users/{{ u.id }}/password-link" style="display:inline">
+          <button class="linkbtn small">{{ 'Reset password' if has_password.get(u.id) else 'Set-password link' }}</button></form></td>
       <td>{% if u.active %}<span class="pill good">On</span>{% else %}<span class="pill bad">Off</span>{% endif %}
-        {% if u.id != me.id %}<form method="post" action="/admin/users/{{ u.id }}/active" style="display:inline">
+        {% if u.id != me.id %}<form method="post" action="/admin/users/{{ u.id }}/active" style="display:inline"
+          {%- if u.active %} data-confirm="{{ u.display_name }} is signed out now, their calendars are disconnected and their API keys are revoked. Turning them on again lets them sign in, but they must reconnect calendars and make new keys. Their meetings and notes stay." data-confirm-title="Turn off {{ u.email }}?" data-confirm-action="Turn off"{% endif %}>
           <input type="hidden" name="active" value="{{ '' if u.active else 'on' }}">
           <button class="linkbtn small">{{ 'Turn off' if u.active else 'Turn on' }}</button></form>{% endif %}</td>
     </tr>

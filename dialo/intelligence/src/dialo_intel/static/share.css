@@ -1,0 +1,21 @@
+/* Sharing: the owner's manager and the public /s/<token> page */
+.share-new { border-color:var(--accent); }
+.share-url { display:block; flex:1; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--code);
+  overflow-wrap:anywhere; font-size:13px; }
+.share-form { display:grid; gap:10px; }
+.share-form label { display:grid; gap:4px; font-size:14px; }
+.share-form label:has(input[type="checkbox"]) { display:flex; gap:8px; align-items:center; }
+.share-form textarea, .share-form input[type="password"], .share-form select { width:100%; }
+.share-grid { align-items:start; }
+.clipbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0 0; }
+.clipbar input[type="number"] { width:110px; }
+.clip-fold { margin:0 0 14px; }
+.clip-fold > summary { width:max-content; color:var(--grey); }
+.clip-fold > summary:hover, .clip-fold[open] > summary { color:var(--ink); }
+.page-actions .actions-menu { margin-left:auto; }
+.public-share .public-main { max-width:980px; margin:24px auto; padding:0 16px; }
+.public-card { max-width:520px; margin:40px auto; }
+.public-foot { text-align:center; margin:24px 0; }
+.sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); border:0; }
+.clip-error { margin:6px 0 0; padding:6px 10px; }
+.clip-preparing p { margin:0 0 4px; }

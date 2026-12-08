@@ -1,0 +1,87 @@
+{% import "_brand.html" as brand %}{% from "_loader.html" import loader %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="referrer" content="no-referrer">
+  <title>{{ (ref.title if mode == "meeting" and ref.title else "Shared meeting") }} · Dialo</title>
+  <link rel="icon" href="/brand/dialo-icon-small.svg?v={{ asset_v }}" type="image/svg+xml">
+  <script src="/static/theme.js?v={{ asset_v }}"></script>
+  <link rel="stylesheet" href="/static/vendor/basecoat/basecoat-dialo.css?v={{ asset_v }}">
+  <link rel="stylesheet" href="/static/dialo.css?v={{ asset_v }}">
+  {% for sheet in ("brand", "video", "share", "loader", "responsive") %}<link rel="stylesheet" href="/static/{{ sheet }}.css?v={{ asset_v }}">{% endfor %}
+  <template id="dialo-loader-template">{{ loader("sm", "Loading…") }}</template>
+  <script src="/static/loader.js?v={{ asset_v }}" defer></script>
+  <script src="/static/dialo.js?v={{ asset_v }}" defer></script>
+  <script src="/static/ui.js?v={{ asset_v }}" defer></script>
+  {% for script in ("basecoat", "select", "dropdown-menu", "popover") %}<script src="/static/vendor/basecoat/js/{{ script }}.min.js?v={{ asset_v }}" defer></script>
+  {% endfor %}<script src="/static/components.js?v={{ asset_v }}" defer></script>
+  {% if clip == "preparing" %}<script src="/static/share.js?v={{ asset_v }}" defer></script>{% endif %}
+</head>
+<body class="bare public-share">
+<header>{{ brand.lockup(href=None) }}</header>
+<main class="public-main">
+{% if mode == "gone" %}
+  <div class="card public-card"><h1>Shared meeting</h1><p>{{ message }}</p></div>
+{% elif mode == "password" %}
+  <div class="card public-card">
+    <h1>This meeting is protected</h1>
+    <p class="muted">Enter the password you were given.</p>
+    {% if error %}<div class="banner err">{{ error }}</div>{% endif %}
+    <form method="post" action="/s/{{ token }}" class="row">
+      <label class="sr-only" for="share-password">Password</label>
+      <input id="share-password" type="password" name="password" autocomplete="current-password" required maxlength="200" placeholder="Password">
+      <button class="btn">Open</button>
+    </form>
+  </div>
+{% else %}
+  <div class="pagehead">
+    <div>
+      <h1>{{ ref.title or "Shared meeting" }}</h1>
+      <div class="muted small">{{ ref.started_at|local }}{% if duration %} · {{ duration }}{% endif %}
+        {% if link.is_clip %} · clip {{ clock(link.clip_start * 1000) }}–{{ clock(link.clip_end * 1000) }}{% endif %}</div>
+    </div>
+    {% if link.allow_download %}<div class="row">
+      {% if recording and not link.is_clip %}<a class="btn ghost" href="/s/{{ token }}/recording?download=1">Download recording</a>{% endif %}
+      <a class="btn ghost" href="/s/{{ token }}/transcript.txt">Download transcript</a></div>{% endif %}
+  </div>
+
+  {% set src = "/s/" ~ token ~ "/recording" %}
+  {% if recording and recording.kind == 'video' %}<div class="card player video-player"><video id="player" controls preload="metadata" playsinline src="{{ src }}"></video></div>
+  {% elif recording %}<div class="card player"><audio id="player" controls preload="metadata" src="{{ src }}"></audio></div>
+  {% elif clip == "preparing" %}<div class="card player clip-preparing" data-clip-status="/s/{{ token }}/clip" role="status">
+    <p>{{ loader("md", "", cls="dl-before") }}<strong>Preparing the clip…</strong></p>
+    <p class="muted small">Dialo is cutting this part of the recording. It plays here in a minute or two; this page updates by itself.</p></div>
+  {% elif clip == "failed" %}<div class="card player"><p class="muted small">The recording for this clip isn't available. Here is what was said.</p></div>{% endif %}
+
+  {% if stats %}<div class="card talk">
+    <h2 style="margin:0 0 6px">Who talked</h2>
+    <table class="talk-rows">
+    {% for r in stats.rows %}<tr>
+      <td class="who spk{{ r.speaker.colour }}" title="{{ r.speaker.speaker }}">{{ r.speaker.speaker }}</td>
+      <td class="share">{{ r.speaker.share }}%</td>
+      <td class="lane"><svg viewBox="0 0 1000 14" preserveAspectRatio="none" role="img" aria-label="When {{ r.speaker.speaker }} spoke">
+        <rect class="track" x="0" y="0" width="1000" height="14"></rect>
+        {% for s in r.spans %}<rect class="spk{{ r.speaker.colour }}" x="{{ '%.1f'|format(s.start_pct * 10) }}" y="0" width="{{ '%.1f'|format([s.width_pct * 10, 2]|max) }}" height="14"{% if recording %} data-seek="{{ '%.1f'|format(s.seek_s) }}" tabindex="0" role="button" aria-label="Play {{ r.speaker.speaker }} at {{ clock(s.seek_s * 1000) }}"{% endif %}><title>{{ r.speaker.speaker }} at {{ clock(s.seek_s * 1000) }}</title></rect>{% endfor %}
+      </svg></td>
+    </tr>{% endfor %}
+    </table>
+  </div>{% endif %}
+
+  <div class="card">
+    <h2>Transcript</h2>
+    <div class="seg-list">
+    {% for b in blocks %}
+      <div class="seg" data-speaker="{{ b.speaker }}">
+        <div>{% if recording %}<button type="button" class="when" data-seek="{{ b.seek_s }}" title="Play from here">{{ b.label }}</button>{% else %}<span class="muted small">{{ b.label }}</span>{% endif %}</div>
+        <div><div class="who spk{{ b.colour }}">{{ b.speaker }}</div>{% for t in b.texts %}<p>{{ t }}</p>{% endfor %}</div>
+      </div>
+    {% else %}<p class="muted">{{ "Nothing was said in this clip." if link.is_clip else "No transcript yet." }}</p>{% endfor %}
+    </div>
+  </div>
+{% endif %}
+  <p class="muted small public-foot">Shared from Dialo by Atlas Systems. This page is private: please don't forward the link.</p>
+</main>
+</body>
+</html>

@@ -1,0 +1,57 @@
+/* Settings pages: Profile webhooks, AI models, System health, MCP */
+fieldset.events { border:1px solid var(--line); border-radius:10px; margin:10px 0 0; padding:8px 12px; }
+fieldset.events legend { padding:0 6px; color:var(--grey); }
+label.event { display:block; margin:6px 0; }
+table.deliveries td, table.deliveries th { white-space:nowrap; }
+table.kvtable { width:100%; border-collapse:collapse; }
+table.kvtable td { padding:7px 10px 7px 0; border-bottom:1px solid var(--line); vertical-align:top; }
+table.kvtable tr:last-child td { border-bottom:0; }
+table.kvtable td:first-child { width:38%; }
+.ai-form label { display:block; margin:8px 0; }
+.ai-form select, .ai-form input { width:100%; margin-top:4px; }
+.mcp-config { border-top:1px solid var(--line); padding:12px 0; }
+.mcp-config:first-of-type { border-top:0; padding-top:0; }
+.mcp-config pre { margin:8px 0 4px; white-space:pre-wrap; word-break:break-all; }
+.copy-block { position:relative; }
+.copy-block > pre { padding-right:96px; }
+.copy-block > .btn { position:absolute; top:8px; right:8px; }
+.row.between { justify-content:space-between; align-items:baseline; }
+
+/* The Settings hub: one card per settings page, your own first, then the admin tools */
+.hub-group { margin:0 0 24px; }
+.hub-group h2 { margin:0 0 10px; font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--grey); }
+.hub { list-style:none; margin:0; padding:0; display:grid; gap:12px;
+  grid-template-columns:repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+.hub li { display:flex; }
+.hub-card { display:flex; align-items:flex-start; gap:14px; width:100%; padding:16px 16px 16px 18px; background:var(--card);
+  border:1px solid var(--line); border-radius:12px; color:var(--ink); text-decoration:none;
+  transition:border-color .15s ease, box-shadow .15s ease; }
+.hub-card:hover { border-color:var(--accent); box-shadow:0 6px 18px rgba(0,0,0,.06); }
+.hub-icon { display:inline-flex; align-items:center; justify-content:center; flex:none; width:38px; height:38px;
+  border-radius:10px; background:var(--accent-soft); color:var(--accent); }
+.hub-icon svg { width:20px; height:20px; }
+.hub-text { display:flex; flex-direction:column; gap:3px; flex:1; min-width:0; }
+.hub-text strong { font-weight:600; }
+.hub-go { display:inline-flex; align-self:center; color:var(--grey); }
+.hub-go svg { width:16px; height:16px; }
+.hub-card:hover .hub-go { color:var(--accent); }
+
+/* Folded "developer" sections (webhook, API keys, technical settings) */
+details.fold { padding:0; }
+details.fold > summary { display:flex; align-items:center; gap:10px; padding:16px 20px; list-style:none; }
+details.fold > summary::-webkit-details-marker { display:none; }
+details.fold > summary::before { content:""; width:7px; height:7px; flex:none; border-right:2px solid var(--grey);
+  border-bottom:2px solid var(--grey); transform:rotate(-45deg); transition:transform .15s ease; margin-right:2px; }
+details.fold[open] > summary::before { transform:rotate(45deg); }
+details.fold > summary .fold-title { font-size:17px; font-weight:700; }   /* looks like the card's h2; the h2 itself is just before, for screen readers */
+details.fold > summary .muted { font-weight:400; }
+details.fold > .fold-body { padding:0 20px 18px; }
+/* Users: each person's role and notetaker limit save inline, on one line */
+table.people form.row { flex-wrap:nowrap; gap:6px; }
+table.people form.row .btn { padding:6px 12px; }
+.fold-group { margin:22px 0 10px; font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--grey); }
+.fold-sub { margin:18px 0 8px; font-size:15px; }
+@media (max-width: 600px) {
+  details.fold > summary { padding:14px; }
+  details.fold > .fold-body { padding:0 14px 14px; }
+}

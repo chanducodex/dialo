@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Send another notetaker?{% endblock %}
+{% block content %}
+<div class="card" style="max-width:640px">
+  {% if colleague.name %}
+  <h1 style="margin-top:0">{{ colleague.name }}'s {{ bot_name }} is already in this meeting</h1>
+  <p>Dialo sends one notetaker per meeting, so the customer doesn't see two. {{ colleague.name }}'s recording has the
+    whole call: ask them to share it with you from the meeting page.</p>
+  {% else %}
+  <h1 style="margin-top:0">A colleague's {{ bot_name }} is already in this meeting</h1>
+  <p>Dialo sends one notetaker per meeting, so the customer doesn't see two. That recording has the whole call: the
+    colleague who sent it can share it with you from its meeting page.</p>
+  {% endif %}
+  <div class="row" style="gap:10px; flex-wrap:wrap">
+    <a class="btn" href="{{ back or '/' }}">Don't send mine</a>
+    <form method="post" action="{{ action or '/join' }}" class="inline">
+      {% for name, value in (fields or {}).items() %}
+      <input type="hidden" name="{{ name }}" value="{{ value }}">
+      {% endfor %}
+      <input type="hidden" name="anyway" value="1">
+      <button class="btn ghost" type="submit">Send mine anyway</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from dialo_intel.models import StoredAnalysis
 
 log = logging.getLogger("dialo.store")
+IN_BATCH = 500                    # values per IN (...) list: SQLite caps the parameters in one statement
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS analyses (
@@ -66,12 +67,16 @@ class Store:
         if self.added_owner_column:         # added with sign-in: which engine account recorded it
             with self._db:
                 self._db.execute("ALTER TABLE analyses ADD COLUMN owner_id INTEGER")
+        if "ai_title" not in columns:       # the short AI title of an untitled meeting: nullable, so old rows stay as they are
+            with self._db:
+                self._db.execute("ALTER TABLE analyses ADD COLUMN ai_title TEXT")
 
     def save(self, stored: StoredAnalysis) -> None:
         with self._lock, self._db:
-            self._db.execute("INSERT OR REPLACE INTO analyses (meeting_key, analyzed_at, payload, owner_id) "
-                             "VALUES (?, ?, ?, ?)", (meeting_key(stored), stored.analyzed_at.isoformat(),
-                                                     stored.model_dump_json(), stored.meeting.owner_id))
+            self._db.execute("INSERT OR REPLACE INTO analyses (meeting_key, analyzed_at, payload, owner_id, ai_title) "
+                             "VALUES (?, ?, ?, ?, ?)", (meeting_key(stored), stored.analyzed_at.isoformat(),
+                                                        stored.model_dump_json(), stored.meeting.owner_id,
+                                                        stored.analysis.ai_title or None))
 
     def adopt_unowned(self, owner_id: int) -> int:
         """Give analyses saved before sign-in existed to the account that recorded them."""
@@ -86,6 +91,13 @@ class Store:
     def _rows(self, sql: str, params: tuple = ()) -> list[tuple]:
         with self._lock:
             return self._db.execute(sql, params).fetchall()
+
+    def _rows_in(self, sql: str, values) -> list[tuple]:
+        """`sql` with `{marks}` where the IN list goes, run over every value once, in batches of IN_BATCH."""
+        wanted = list(dict.fromkeys(values))
+        return [row for start in range(0, len(wanted), IN_BATCH)
+                for part in [wanted[start:start + IN_BATCH]]
+                for row in self._rows(sql.format(marks=", ".join("?" * len(part))), tuple(part))]
 
     @staticmethod
     def _load(payload: str) -> StoredAnalysis | None:
@@ -109,13 +121,17 @@ class Store:
         loaded = (self._load(r[0]) for r in rows)
         return [s for s in loaded if s is not None]
 
+    def ai_titles(self, keys) -> dict[str, str]:
+        """The AI titles of these meetings, by meeting key (meetings without one are left out): a list can name its
+        untitled meetings without loading whole analyses."""
+        rows = self._rows_in("SELECT meeting_key, ai_title FROM analyses WHERE ai_title IS NOT NULL AND ai_title <> '' "
+                             "AND meeting_key IN ({marks})", (meeting_key(k) for k in keys))
+        return {key: title for key, title in rows}
+
     def get_many(self, keys) -> dict[str, StoredAnalysis]:
         """Analyses for these meetings only, by meeting key."""
-        wanted = [meeting_key(k) for k in keys][:500]
-        if not wanted:
-            return {}
-        rows = self._rows(f"SELECT meeting_key, payload FROM analyses WHERE meeting_key IN "
-                          f"({', '.join('?' * len(wanted))})", tuple(wanted))
+        rows = self._rows_in("SELECT meeting_key, payload FROM analyses WHERE meeting_key IN ({marks})",
+                             (meeting_key(k) for k in keys))
         loaded = {key: self._load(payload) for key, payload in rows}
         return {key: value for key, value in loaded.items() if value is not None}
 
@@ -149,6 +165,18 @@ class Store:
                           (int(owner_id), needle))
         return [json.loads(r[0]) for r in rows]
 
+    def meeting_rows(self, meeting_ids) -> dict[int, dict]:
+        """The remembered engine rows (with their invites) for these meetings."""
+        rows = self._rows_in("SELECT meeting_id, payload FROM meetings WHERE meeting_id IN ({marks})",
+                             (int(i) for i in meeting_ids if i is not None))
+        return {meeting_id: json.loads(payload) for meeting_id, payload in rows}
+
+    def deal_ids(self, keys) -> dict[str, str]:
+        """The HubSpot deal each meeting was last sent (or previewed) to, by meeting key."""
+        rows = self._rows_in("SELECT meeting_key, deal_id FROM hubspot_syncs WHERE deal_id IS NOT NULL AND meeting_key IN "
+                             "({marks}) ORDER BY id", (meeting_key(k) for k in keys))
+        return {key: deal for key, deal in rows}           # a meeting's rows share a batch: its latest sync wins
+
     def forget_meeting(self, meeting_id: int) -> None:
         """Drop everything Dialo keeps about a meeting that was deleted."""
         key = meeting_key(meeting_id)
@@ -161,7 +189,7 @@ class Store:
                 if int(meeting_id) in (json.loads(answer).get("cites") or []):
                     self._db.execute("DELETE FROM questions WHERE id = ?", (row_id,))
 
-    # ---- Ask AI history ---------------------------------------------------------------------
+    # ---- Dialo AI history ---------------------------------------------------------------------
     def save_question(self, user_id: int, scope: str, question: str, answer: dict) -> None:
         with self._lock, self._db:
             self._db.execute("INSERT INTO questions (user_id, scope, question, answer, asked_at) VALUES (?, ?, ?, ?, ?)",

@@ -1,0 +1,106 @@
+/* Skills: the "/" suggestion list under Ask boxes, and the Skills page (compact rows with their actions, the drawer
+   that creates and edits a skill, the small modal that asks before a delete). Buttons, inputs and tooltips look the
+   way vendor/basecoat draws them; this file only lays them out. .sheet and .modal say nothing about skills, so they
+   can move to the shared styles as they are. */
+.skill-menu { list-style:none; margin:0; padding:4px; border:1px solid var(--line); border-radius:8px;
+  background:var(--card); box-shadow:0 6px 20px rgba(0,0,0,.12); max-height:240px; overflow:auto; position:absolute; z-index:40; box-sizing:border-box; }
+.skill-menu li { padding:6px 10px; border-radius:6px; cursor:pointer; font-size:14px; }
+.skill-menu li[aria-selected="true"], .skill-menu li:hover { background:var(--accent-soft); }
+.skill-menu code { color:var(--accent); font-weight:600; }
+
+/* ---- the page: the title with New skill beside it, then yours, the team's and the built-in ones -------------- */
+.skills-head { display:grid; grid-template-columns:minmax(0, 1fr) auto; align-items:center; gap:4px 16px; }
+.skills-head h1 { margin:0; }
+.skills-head .skills-intro { grid-column:1 / -1; margin:0; }
+.skill-new { white-space:nowrap; }
+.skill-group-head { display:flex; align-items:baseline; justify-content:space-between; gap:4px 12px; flex-wrap:wrap; margin-bottom:4px; }
+.skill-group-head h2 { margin:0; }
+
+/* One row per skill: /command and name, the prompt on one cut-short line, the actions at the right of the row */
+ul.skill-list { list-style:none; margin:0; padding:0; }
+.skill-row { display:flex; align-items:center; gap:12px; padding:9px 0; border-top:1px solid var(--line); }
+.skill-row:first-child { border-top:0; }
+.skill-main { flex:1 1 auto; min-width:0; }
+.skill-title { display:flex; align-items:baseline; gap:8px; min-width:0; }
+.skill-cmd { flex:none; color:var(--accent); font:600 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space:nowrap; }
+.skill-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+.skill-title .pill { flex:none; }
+.skill-body { margin:1px 0 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.skill-acts { flex:none; display:flex; align-items:center; gap:2px; }
+.skill-acts:empty { display:none; }
+.skill-acts form.inline { display:flex; }
+.skill-acts .btn.icon, .sheet-close.btn.icon { padding:0; color:var(--grey); }
+.skill-acts .btn.icon:hover, .sheet-close.btn.icon:hover { color:var(--ink); }
+.skill-acts .skill-danger:hover { color:var(--bad); background:var(--bad-soft); }
+.skill-empty { display:flex; align-items:center; justify-content:space-between; gap:8px 12px; flex-wrap:wrap; padding:4px 0 2px; }
+.skill-empty p { margin:0; }
+
+/* With a mouse the actions show on the row under the pointer or holding the focus; on touch they always show */
+@media (hover: hover) and (pointer: fine) {
+  .skill-acts .btn.icon { width:28px; height:28px; }
+  .skill-acts { opacity:0; transition:opacity .12s ease; }
+  .skill-row:is(:hover, :focus-within) .skill-acts { opacity:1; }
+}
+@media (max-width: 860px), (pointer: coarse) {
+  .skill-acts .btn.icon, .sheet-close.btn.icon { width:40px; }
+}
+
+/* ---- the skill form (in the drawer, or in the page without script) ----------------------------------------- */
+.skill-form .skill-field { margin:0 0 16px; }
+.skill-form .skill-field > label { margin:0; }
+.skill-form .skill-field p { margin:6px 0 0; }
+.skill-form textarea { min-height:168px; resize:vertical; }
+.skill-form .input-group { margin-top:4px; }
+.skill-form .input-group > input { margin:0; }
+.skill-form .input-group > .addon { color:var(--grey); font-weight:600; }
+.skill-form .input-group:has(> [aria-invalid="true"]) { border-color:var(--bad); }
+/* "Share with the team": the shared switch (vendor/basecoat, input role="switch"), its words to its right, the whole
+   row one click target. The switch keeps the shared size: revert-layer undoes the page-wide input rules that would
+   stretch it (fields.css) or square it (responsive.css on touch). */
+.skill-form label.skill-switch { display:flex; align-items:flex-start; gap:12px; margin:4px 0 0; padding:12px 14px;
+  border:1px solid var(--line); border-radius:10px; font-size:14px; font-weight:600; cursor:pointer; }
+.skill-form label.skill-switch:hover { background:var(--hover); }
+.skill-form .skill-switch input[role="switch"] { display:revert-layer; width:revert-layer; height:revert-layer;
+  min-height:0; margin:1px 0 0; flex:none; }
+.skill-switch-text { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.skill-switch-text .muted { font-weight:400; }
+
+/* ---- .sheet: a <dialog> that slides in from the right, its actions pinned to its foot ----------------------- */
+dialog.sheet { position:fixed; inset:0 0 0 auto; width:min(480px, 100vw); max-width:100vw; height:100vh; height:100dvh;
+  max-height:100dvh; margin:0; padding:0; border:0; border-left:1px solid var(--line); border-radius:0;
+  background:var(--card); color:var(--ink); box-shadow:var(--ui-shadow-lg, -16px 0 48px rgba(0, 0, 0, .18)); overflow:hidden; }
+dialog.sheet[open] { display:flex; flex-direction:column; animation:sheet-in .22s ease-out; }
+.sheet-head { flex:none; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 14px 12px 20px;
+  border-bottom:1px solid var(--line); }
+.sheet-head h2 { margin:0; overflow-wrap:anywhere; }
+.sheet-form { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; margin:0; }
+.sheet-body { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:18px 20px 8px; }
+.sheet-foot { flex:none; display:flex; justify-content:flex-end; gap:8px; padding:12px 20px; border-top:1px solid var(--line);
+  background:var(--card); }
+
+/* ---- .modal: a small <dialog> in the middle of the screen that asks one question --------------------------- */
+dialog.modal { width:min(420px, calc(100vw - 32px)); margin:auto; padding:0; border:1px solid var(--line); border-radius:14px;
+  background:var(--card); color:var(--ink); box-shadow:var(--ui-shadow-lg, 0 24px 60px rgba(0, 0, 0, .25)); }
+dialog.modal[open] { animation:modal-in .16s ease-out; }
+.modal-body { padding:20px 22px 4px; }
+.modal-body h2 { margin:0 0 8px; overflow-wrap:anywhere; }
+.modal-body p { margin:0; }
+.modal-foot { display:flex; justify-content:flex-end; gap:8px; padding:18px 22px 20px; }
+
+dialog.sheet::backdrop, dialog.modal::backdrop { background:var(--scrim, rgba(15, 12, 12, .45)); backdrop-filter:blur(2px);
+  animation:scrim-in .22s ease-out; }
+@keyframes sheet-in { from { transform:translateX(100%); } }
+@keyframes modal-in { from { opacity:0; transform:translateY(6px) scale(.97); } }
+@keyframes scrim-in { from { opacity:0; } }
+
+/* Without script, a drawer or question the server opened (?new, ?edit, ?customize, ?delete, or a form sent back to be
+   fixed) sits in the page as a card; Close and Cancel still close it (they are method="dialog" buttons). */
+:root:not(.js) dialog.sheet[open], :root:not(.js) dialog.modal[open] { position:static; width:auto; height:auto;
+  max-width:none; max-height:none; margin:0 0 16px; border:1px solid var(--line); border-radius:12px; box-shadow:none;
+  animation:none; overflow:visible; }
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.sheet[open], dialog.modal[open], dialog.sheet::backdrop, dialog.modal::backdrop { animation:none; }
+  .skill-acts { transition:none; }
+}

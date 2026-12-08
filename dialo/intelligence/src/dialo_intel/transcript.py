@@ -19,7 +19,7 @@ def lines_from_engine_segments(segments: list[dict]) -> list[Line]:
     return sorted(lines, key=lambda line: line.start_ms)
 
 
-def _word_count(lines: list[Line]) -> int:
+def word_count(lines: list[Line]) -> int:
     return sum(len(line.text.split()) for line in lines)
 
 
@@ -29,7 +29,7 @@ def choose_transcript(whisper: list[Line], captions: list[Line]) -> tuple[str, l
     Teams audio for an anonymous bot is occasionally silent on a join; the captions then carry the
     meeting. When both work, captions win ties because they carry punctuation and reliable names.
     """
-    if captions and _word_count(captions) >= _word_count(whisper):
+    if captions and word_count(captions) >= word_count(whisper):
         return "teams-captions", captions
     if whisper:
         return "whisper", whisper

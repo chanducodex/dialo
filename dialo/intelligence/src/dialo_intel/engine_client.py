@@ -8,7 +8,7 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx
 
@@ -17,6 +17,12 @@ from dialo_intel.models import Line, MeetingRef
 
 Runner = Callable[..., subprocess.CompletedProcess]
 log = logging.getLogger("dialo.engine")
+SEARCH_QUERY_CAP = 200                   # the engine's own limit on a search query
+# A notetaker in one of these is still on its way, in the meeting, or getting help there: the meeting is live.
+# The one list every part of Dialo uses (the engine treats needs_help as live, before and after active).
+LIVE_STATUSES = frozenset({"requested", "joining", "awaiting_admission", "active", "needs_help",
+                           "needs_human_help", "stopping"})
+CALENDAR_ID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")   # a UUID
 
 
 class EngineError(RuntimeError):
@@ -51,6 +57,31 @@ def meeting_ref(row: dict) -> MeetingRef:
                       started_at=parse_time(row.get("start_time")), ended_at=parse_time(row.get("end_time")))
 
 
+PLATFORM_NAMES = {"google_meet": "Google Meet", "teams": "Teams", "zoom": "Zoom", "jitsi": "Jitsi"}
+
+
+def platform_name(platform: str | None) -> str:
+    """How a meeting platform is written for people: the engine's "google_meet" is "Google Meet"."""
+    if not platform:
+        return ""
+    return PLATFORM_NAMES.get(platform, platform.replace("_", " ").capitalize())
+
+
+class MediaStream:
+    """A recording's bytes from the engine. Whoever streams it calls close() when done, read or not, which hands the
+    connection back. Never close it from a garbage-collection hook: those can run in a thread that already holds the
+    HTTP connection pool's lock, and then every later request on that account hangs."""
+
+    def __init__(self, response: httpx.Response) -> None:
+        self._response = response
+
+    def __iter__(self):
+        return self._response.iter_bytes()
+
+    def close(self) -> None:
+        self._response.close()
+
+
 class EngineClient:
     def __init__(self, base_url: str, api_key: str, client: httpx.Client | None = None) -> None:
         self._client = client or httpx.Client(base_url=base_url, timeout=30, headers={"X-API-Key": api_key})
@@ -58,9 +89,17 @@ class EngineClient:
     def close(self) -> None:
         self._client.close()
 
-    def _get(self, path: str) -> dict | list:
+    def live_feed(self) -> tuple[str, str]:
+        """The engine's real-time feed (its /ws socket) and the key to open it with. The key stays on the server:
+        Dialo opens the socket itself and relays only what the page needs."""
+        base = str(self._client.base_url).rstrip("/")
+        scheme, _, rest = base.partition("://")
+        return f"{'wss' if scheme == 'https' else 'ws'}://{rest}/ws", self._client.headers.get("X-API-Key", "")
+
+    def _get(self, path: str, timeout: float | None = None) -> dict | list:
         try:
-            response = self._client.get(path)
+            # a caller in a hurry (the colleague check) may cap this one call; otherwise the client's own timeout
+            response = self._client.get(path, **({"timeout": timeout} if timeout is not None else {}))
         except httpx.HTTPError as error:
             raise EngineError(f"Cannot reach the Dialo meeting engine ({error.__class__.__name__}). Is the stack up?") from error
         if response.status_code >= 400:
@@ -80,11 +119,18 @@ class EngineClient:
     def meeting(self, meeting_id: int) -> dict:
         return dict(self._get(f"/meetings/{meeting_id}"))
 
-    def planned_meetings(self, limit: int = 100) -> list[dict]:
-        """Calendar meetings that haven't started: the engine sends a notetaker to each armed one."""
-        payload = self._get(f"/meetings?status=scheduled&limit={int(limit)}")
-        rows = payload.get("meetings", payload) if isinstance(payload, dict) else payload
-        return list(rows or [])
+    def planned_meetings(self, limit: int = 100, max_pages: int = 5) -> list[dict]:
+        """Calendar meetings that haven't started: the engine sends a notetaker to each armed one.
+        The engine returns at most 100 rows a call, so keep reading while pages come back full."""
+        rows: list[dict] = []
+        for page in range(max(1, max_pages)):
+            payload = self._get(f"/meetings?status=scheduled&limit={int(limit)}&offset={page * int(limit)}")
+            found = payload.get("meetings", payload) if isinstance(payload, dict) else payload
+            batch = list(found or [])
+            rows += batch
+            if len(batch) < int(limit):
+                break
+        return rows
 
     def set_auto_join(self, meeting_id: int, on: bool) -> dict:
         """Arm (or disarm) one planned meeting. The engine marks it as set by hand, so calendar sync keeps it."""
@@ -94,17 +140,23 @@ class EngineClient:
         payload = self._get(f"/transcripts/by-id/{meeting_id}")
         return list(payload.get("segments", []) if isinstance(payload, dict) else [])
 
-    def send_bot(self, meeting_url: str, bot_name: str) -> dict:
+    def send_bot(self, meeting_url: str, bot_name: str, language: str | None = "en",
+                 passcode: str | None = None) -> dict:
+        """Send the notetaker. No language means the engine detects it; a passcode is for Zoom/Teams links without one."""
+        body = {"meeting_url": meeting_url, "bot_name": bot_name,
+                **({"language": language} if language else {}), **({"passcode": passcode} if passcode else {})}
         try:
-            response = self._client.post("/bots", json={"meeting_url": meeting_url, "bot_name": bot_name,
-                                                        "language": "en"})
+            response = self._client.post("/bots", json=body)
         except httpx.HTTPError as error:
             raise EngineError("Cannot reach the Dialo meeting engine. Is the stack up?") from error
         if response.status_code >= 400:
             # the body can echo the meeting link and passcode: log it, don't show it
             log.warning("POST /bots -> %s: %s", response.status_code, response.text[:300])
+            if response.status_code >= 500:
+                raise EngineError("The meeting engine couldn't start the notetaker. Try again in a minute; if it keeps "
+                                  "failing, ask an admin to check System health.", response.status_code)
             reason = {409: "a Dialo bot is already in that meeting", 403: "the bot limit was reached",
-                      422: "Dialo could not read that meeting link"}.get(response.status_code, "see the Dialo log")
+                      422: "Dialo could not read that meeting link"}.get(response.status_code, "the engine refused it")
             raise EngineError(f"The bot could not be sent ({response.status_code}: {reason}).", response.status_code)
         return response.json()
 
@@ -167,8 +219,9 @@ class EngineClient:
         """Delete this meeting with its transcript and recording. Permanent; refused while it's live."""
         return self._send("DELETE", f"/meetings/{int(meeting_id)}")
 
-    def running_bots(self) -> list[dict]:
-        payload = self._get("/bots/status")
+    def running_bots(self, timeout: float | None = None) -> list[dict]:
+        """This account's notetakers in meetings now: the engine's meeting rows (`id`, `platform`, ...)."""
+        payload = self._get("/bots/status", timeout=timeout)
         return list(payload.get("running_bots") or []) if isinstance(payload, dict) else []
 
     # ---- webhooks (the person's own) -----------------------------------------------------------
@@ -183,14 +236,35 @@ class EngineClient:
         return list(payload.get("deliveries") or []) if isinstance(payload, dict) else []
 
     def recording_for(self, meeting_id: int) -> dict | None:
-        """The meeting's audio recording: {id, media_id, format}, or None."""
-        payload = self._get("/recordings")
+        """The meeting's recording: {id, media_id, format, kind}, or None.
+
+        The video (the meeting as the notetaker saw it, with the sound) is used only once its upload has
+        finished; until then, or if that can't be checked, the audio is. The bot uploads the video after
+        the meeting, so an unfinished one is a partial file."""
+        payload = self._get(f"/recordings?meeting_id={int(meeting_id)}")
         rows = payload.get("recordings", payload) if isinstance(payload, dict) else payload
         for row in rows or []:
-            media = (row.get("media_files") or [None])[0]
-            if row.get("meeting_id") == meeting_id and media:
-                return {"id": int(row["id"]), "media_id": int(media["id"]), "format": media.get("format") or "webm"}
+            if row.get("meeting_id") != meeting_id:
+                continue
+            files = [m for m in row.get("media_files") or [] if isinstance(m, dict) and m.get("id") is not None]
+            video = next((m for m in files if m.get("type") == "video"), None)
+            audio = next((m for m in files if m.get("type") != "video"), None)
+            media = video if video and self._finished(int(row["id"]), video["id"]) else audio
+            if media:
+                return {"id": int(row["id"]), "media_id": int(media["id"]), "format": media.get("format") or "webm",
+                        "kind": "video" if media is video else "audio"}
         return None
+
+    def _finished(self, recording_id: int, media_id) -> bool:
+        """Whether this media file's upload finished. Only a recording's detail says so (the list leaves
+        upload bookkeeping out)."""
+        try:
+            detail = self._get(f"/recordings/{int(recording_id)}")
+        except EngineError:
+            return False
+        files = detail.get("media_files") if isinstance(detail, dict) else None
+        return any(isinstance(m, dict) and str(m.get("id")) == str(media_id) and m.get("is_final") is True
+                   for m in files or [])
 
     def media(self, recording_id: int, media_id: int, byte_range: str | None = None):
         """Stream a recording's bytes (Range-capable): (status, headers, byte iterator)."""
@@ -204,13 +278,84 @@ class EngineClient:
         keep = {k: v for k, v in response.headers.items()
                 if k.lower() in {"content-type", "content-length", "content-range", "accept-ranges"}}
 
-        def body():
-            try:
-                yield from response.iter_bytes()
-            finally:
-                response.close()
+        return response.status_code, keep, MediaStream(response)
 
-        return response.status_code, keep, body()
+    # ---- settings pages ----------------------------------------------------------------------
+    def save_webhook(self, url: str, *, secret: str | None = None, events: dict[str, bool] | None = None) -> dict:
+        """Set the webhook link, and when given a new signing secret and which events are sent.
+        The engine keeps the current secret and events when they're left out."""
+        body = {"webhook_url": url, **({"webhook_secret": secret} if secret else {}),
+                **({"webhook_events": dict(events)} if events is not None else {})}
+        return self._send("PUT", "/user/webhook", body)
+
+    def transcription(self) -> dict:
+        """This account's transcription override: {url, token_set}. The token itself is never kept."""
+        payload = self._get("/user/transcription")
+        return {"url": payload.get("url"), "token_set": bool(payload.get("token_set"))} if isinstance(payload, dict) else {}
+
+    # ---- meeting extras: transcript search, meeting chat, meetings planned by hand -------------
+    def search_transcripts(self, query: str, limit: int = 20, meeting_id: int | None = None) -> list[dict]:
+        """Full-text search over THIS account's transcripts (the engine never searches anyone else's).
+        Each hit: {meeting_db_id, platform, native_meeting_id, start, end, speaker, text, snippet, rank}."""
+        params = {"q": query[:SEARCH_QUERY_CAP], "limit": max(1, min(int(limit), 100)),
+                  **({"meeting_id": int(meeting_id)} if meeting_id is not None else {})}
+        payload = self._get("/transcripts/search?" + urlencode(params))
+        return list(payload.get("hits") or []) if isinstance(payload, dict) else []
+
+    def meeting_chat(self, platform: str, native_id: str) -> list[dict]:
+        """Messages typed into the meeting chat: [{sender, text, timestamp, is_from_bot}]."""
+        payload = self._get(f"/bots/{quote(platform, safe='')}/{quote(native_id, safe='')}/chat")
+        return list(payload.get("messages") or []) if isinstance(payload, dict) else []
+
+    def plan_meeting(self, *, title: str, scheduled_at: str, meeting_url: str) -> dict:
+        """Plan a meeting by hand: the notetaker joins it when it starts (auto-join on)."""
+        return self._send("POST", "/meetings", {"title": title, "scheduled_at": scheduled_at,
+                                                "meeting_url": meeting_url, "auto_join": True})
+
+    def update_plan(self, meeting_id: int, *, title: str, scheduled_at: str, meeting_url: str) -> dict:
+        """Change a planned meeting (refused by the engine once its notetaker has started)."""
+        return self._send("PATCH", f"/meetings/{int(meeting_id)}",
+                          {"title": title, "scheduled_at": scheduled_at, "meeting_url": meeting_url})
+
+    # ---- several calendars per person (/user/calendars; the singular calls above edit the first one) ----
+    @staticmethod
+    def _calendar_path(calendar_id: str, tail: str = "") -> str:
+        """A calendar's path. Ids are the engine's UUIDs: anything else could walk the path, so it's refused."""
+        if not isinstance(calendar_id, str) or not CALENDAR_ID.fullmatch(calendar_id):
+            raise EngineError("That isn't a calendar id Dialo knows.", 404)
+        return f"/user/calendars/{quote(calendar_id, safe='')}{tail}"
+
+    def calendars(self) -> list[dict]:
+        """This person's calendars: {id, name, ics_url_set, ics_url_masked, auto_join, bot_name, enabled}.
+        A feed connected the old (singular) way shows as one calendar named "Calendar"."""
+        payload = self._get("/user/calendars")
+        rows = payload.get("calendars") if isinstance(payload, dict) else payload
+        return [dict(row) for row in rows or [] if isinstance(row, dict) and row.get("id")]
+
+    def add_calendar(self, name: str, ics_url: str, auto_join: bool = True, bot_name: str | None = None) -> dict:
+        """Connect another calendar (the engine allows 10; 409 past that). The link is write-only."""
+        body = {"name": name, "ics_url": ics_url, "auto_join": bool(auto_join),
+                **({"bot_name": bot_name} if bot_name else {})}
+        return self._send("POST", "/user/calendars", body)
+
+    def update_calendar(self, calendar_id: str, *, name: str | None = None, ics_url: str | None = None,
+                        auto_join: bool | None = None, bot_name: str | None = None,
+                        enabled: bool | None = None) -> dict:
+        """Change one calendar: only the fields given are sent (enabled False pauses it)."""
+        body = {k: v for k, v in (("name", name), ("ics_url", ics_url), ("auto_join", auto_join),
+                                  ("bot_name", bot_name), ("enabled", enabled)) if v is not None}
+        return self._send("PATCH", self._calendar_path(calendar_id), body)
+
+    def remove_calendar(self, calendar_id: str) -> dict:
+        """Disconnect one calendar: the engine forgets its link and retires the meetings only it planned."""
+        return self._send("DELETE", self._calendar_path(calendar_id))
+
+    def calendar_sync_one(self, calendar_id: str) -> dict:
+        """Read one calendar now: {last_sync, last_error, counts}."""
+        return self._send("POST", self._calendar_path(calendar_id, "/sync"))
+
+    def calendar_status_one(self, calendar_id: str) -> dict:
+        return self._send("GET", self._calendar_path(calendar_id, "/sync"))
 
 
 class CaptionsSource:

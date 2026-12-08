@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% from "_answer.html" import answer %}
+{% block title %}Routines{% endblock %}
+{% macro routine_form(action, r, d) -%}
+{% set spec = r.spec if r else none %}
+<form method="post" action="{{ action }}" class="routine-form">
+  <label>Name<input type="text" name="name" maxlength="80" required value="{{ spec.name if spec else (d.name if d else '') }}"></label>
+  <label>Question<textarea name="question" rows="3" maxlength="1000" required data-ai-assist="routine">{{ spec.question if spec else (d.question if d else '') }}</textarea></label>
+  {% set scope = spec.scope if spec else (d.scope if d else 'mine') %}
+  <div class="grid3">
+    <label>Reads<select name="scope">{% for key, label in scopes.items() %}{% if key != 'team' or can_team %}<option value="{{ key }}" {{ 'selected' if key == scope }}>{{ label }}</option>{% endif %}{% endfor %}</select></label>
+    <label>Account domain<input type="text" name="account" placeholder="acme.com" value="{{ spec.account if spec else '' }}"></label>
+    {% set cadence = spec.cadence if spec else (d.cadence if d else 'weekly') %}
+    <label>How often<select name="cadence">{% for key, label in cadences.items() %}<option value="{{ key }}" {{ 'selected' if key == cadence }}>{{ label }}</option>{% endfor %}</select></label>
+    {% set day = spec.weekday if spec else (d.weekday if d else 0) %}
+    <label>Weekday<select name="weekday">{% for name in weekdays %}<option value="{{ loop.index0 }}" {{ 'selected' if loop.index0 == day }}>{{ name }}</option>{% endfor %}</select></label>
+    <label>Time<input type="time" name="at" required value="{{ spec.at if spec else (d.at if d else '09:00') }}"></label>
+  </div>
+  <label class="small"><input type="checkbox" name="email" {{ 'checked' if spec and spec.email }} {{ '' if can_email else 'disabled' }}> Email me each result
+    {% if not can_email %}<span class="muted">(email isn't set up yet; results are kept here)</span>{% endif %}</label>
+  <button class="btn" type="submit">Save</button>
+</form>
+{%- endmacro %}
+{% block content %}
+<h1>Routines</h1>
+<p class="muted">Questions Dialo answers for you on a schedule, from the meetings you may see. Times are this computer's local time; the weekday applies to weekly routines.</p>
+
+<div class="routines-layout">
+  <aside class="card">
+    <h2>Your routines</h2>
+    {% if routines %}<ul class="list">
+      {% for r in routines %}<li><a href="/routines/{{ r.id }}" class="{{ 'on' if chosen and chosen.id == r.id }}"><strong>{{ r.spec.name }}</strong></a>
+        {% if not r.enabled %}<span class="pill">Paused</span>{% endif %}<br>
+        <span class="muted small">{{ schedule_text(r.spec) }} · {{ scopes[r.spec.scope] }}{% if r.spec.account %} ({{ r.spec.account }}){% endif %}</span></li>{% endfor %}
+    </ul>{% else %}<div class="empty-state compact"><div class="empty-icon">{{ icon("routines") }}</div><p>No routines yet. Start from a template below.</p></div>{% endif %}
+    <h2 style="margin-top:18px">Start from a template</h2>
+    <div class="chips">{% for t in templates %}{% if t.scope != 'team' or can_team %}<a class="chip" href="/routines?template={{ t.key }}#new">{{ t.name }}</a>{% endif %}{% endfor %}</div>
+  </aside>
+
+  <section>
+    {% if chosen %}
+    <div class="card">
+      <div class="row between">
+        <h2>{{ chosen.spec.name }}</h2>
+        <div class="row">
+          <form method="post" action="/routines/{{ chosen.id }}/run" class="inline"><button class="btn small">{{ icon("play") }}Run now</button></form>
+          <form method="post" action="/routines/{{ chosen.id }}/toggle" class="inline"><button class="btn ghost small">{{ 'Pause' if chosen.enabled else 'Turn on' }}</button></form>
+          <details class="drop actions-menu">
+            <summary class="btn ghost small" aria-label="More actions for this routine" title="More actions">{{ icon("more") }}</summary>
+            <div class="panel">
+              <a href="/routines?id={{ chosen.id }}&edit={{ chosen.id }}#edit">{{ icon("edit") }}Edit</a>
+              <form method="post" action="/routines/{{ chosen.id }}/delete" data-confirm="“{{ chosen.spec.name }}” will be deleted and will not run again. This can't be undone." data-confirm-title="Delete this routine?" data-confirm-action="Delete routine"><button class="item danger-item">{{ icon("trash") }}Delete</button></form>
+            </div>
+          </details>
+        </div>
+      </div>
+      <p class="small"><q>{{ chosen.spec.question }}</q></p>
+      <p class="muted small">{{ schedule_text(chosen.spec) }} · {{ scopes[chosen.spec.scope] }}{% if chosen.spec.account %} ({{ chosen.spec.account }}){% endif %}
+        {% if chosen.enabled and chosen.next_run_at %} · next run {{ when(chosen.next_run_at)|local("%a %d %b, %H:%M") }}{% endif %}
+        {% if chosen.spec.email %} · emailed to you{% endif %}</p>
+    </div>
+    {% if editing %}<div class="card" id="edit"><h2>Edit</h2>{{ routine_form("/routines/" ~ editing.id ~ "/edit", editing, none) }}</div>{% endif %}
+    <div class="card">
+      <h2>Results</h2>
+      {% if runs %}{% for run in runs %}
+      <div class="run">
+        <div class="muted small">{{ when(run.ran_at)|local("%a %d %b, %H:%M") }}{% if run.emailed %} · emailed{% endif %}</div>
+        {% if run.ok %}
+          {{ answer(run.answer.answer, run.answer.citations, run.answer.meeting_ids or [], box_id="run-" ~ run.id) }}
+          <button type="button" class="linkbtn small" data-copy="run-{{ run.id }}">Copy</button>
+        {% else %}<div class="banner err small">{{ run.error or "This run failed." }}</div>{% endif %}
+      </div>
+      {% endfor %}{% else %}<p class="muted small">No results yet. Press Run now, or wait for its next run.</p>{% endif %}
+    </div>
+    {% endif %}
+
+    <h2 class="sr-only">New routine</h2>
+    <details class="card fold" id="new"{{ ' open' if draft or not routines }}>
+      <summary><span class="fold-title">New routine</span><span class="muted small">a question Dialo answers on a schedule</span></summary>
+      <div class="fold-body">{{ routine_form("/routines", none, draft) }}</div>
+    </details>
+  </section>
+</div>
+{% endblock %}

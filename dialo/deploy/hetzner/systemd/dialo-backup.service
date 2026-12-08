@@ -1,0 +1,13 @@
+[Unit]
+Description=Dialo nightly backup (engine database, Dialo databases, recordings, workspaces)
+Wants=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=dialo
+Group=dialo
+SupplementaryGroups=docker
+ExecStart=/opt/dialo/repo/dialo/deploy/hetzner/scripts/backup.sh
+Nice=10
+IOSchedulingClass=idle

@@ -26,7 +26,8 @@ def live_router(accounts: Accounts, page: Pages) -> APIRouter:
                 if not error.refused:
                     break                      # the engine is down for everyone
                 continue
-            bots += [{**bot, "user": user} for bot in running]
+            # the engine's row id is the meeting id (it has no `meeting_id` field)
+            bots += [{**bot, "meeting_id": bot.get("id"), "user": user} for bot in running]
         return page(request, "live.html", bots=bots, problems=problems, me=actor)
 
     @router.post("/stop")

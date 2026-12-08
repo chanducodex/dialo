@@ -10,7 +10,7 @@ from dialo_intel.web_common import SESSION_COOKIE, go
 from tests.fakes import ORIGIN, ROW, World
 
 ADMIN, SAM = "admin@example.test", "sam@example.test"
-SCREENS = ("/", "/meetings/6", "/ask", "/calendar", "/digest", "/connections", "/profile", "/admin/users",
+SCREENS = ("/home", "/", "/meetings/6", "/ask", "/calendar", "/digest", "/connections", "/profile", "/admin/users",
            "/admin/live", "/no-such-page")
 
 
@@ -24,25 +24,75 @@ def menu_of(html: str) -> list[str]:
     return re.findall(r'<span>([^<]+)</span></a>', nav.group(1)) if nav else []
 
 
+EVERYDAY = ["Home", "Meetings", "Dialo AI", "Accounts", "Dashboard"]
+MORE = ["Calendar", "Weekly digest", "Routines", "Workspace", "Skills", "Emails"]
+
+
+def more_of(html: str) -> list[str]:
+    group = re.search(r'<div class="nav-more-list" id="nav-more-list">(.*?)</div>', html, re.S)
+    return re.findall(r'<span>([^<]+)</span></a>', group.group(1)) if group else []
+
+
+def current_entry(html: str) -> str | None:
+    found = re.search(r'class="on[^"]*" aria-current="page">.*?<span>([^<]+)</span>', html, re.S)
+    return found.group(1) if found else None
+
+
 def test_every_screen_has_the_same_menu_and_profile(world):
     admin = world.client(ADMIN)
     for path in SCREENS:
         html = admin.get(path).text
-        assert menu_of(html) == ["Meetings", "Ask AI", "Calendar", "Weekly digest", "Connections", "Users",
-                                 "Live notetakers"], path
+        assert menu_of(html) == EVERYDAY + MORE + ["Settings"], path            # one menu, admin or not
+        assert more_of(html) == MORE, path                                       # the occasional tools, folded
         assert 'class="drop profile"' in html and "admin@example.test" in html and "Sign out" in html, path
         assert "data-theme-toggle" in html and "/static/theme.js" in html, path
     assert 'aria-current="page"' in admin.get("/calendar").text
-    current = re.search(r'class="on" aria-current="page">.*?<span>([^<]+)</span>', admin.get("/meetings/6").text, re.S)
-    assert current.group(1) == "Meetings"                         # a meeting page belongs to Meetings
+    assert current_entry(admin.get("/meetings/6").text) == "Meetings"           # a meeting page belongs to Meetings
 
 
 def test_members_get_the_same_frame_without_admin_items(world):
     world.client(ADMIN)
     sam = world.client(SAM)
     for path in ("/", "/calendar", "/digest", "/connections"):
-        assert menu_of(sam.get(path).text) == ["Meetings", "Ask AI", "Calendar", "Weekly digest", "Connections"], path
-    assert "/admin/users" not in sam.get("/").text
+        assert menu_of(sam.get(path).text) == EVERYDAY + MORE + ["Settings"], path
+    assert "/admin/users" not in sam.get("/").text and "/admin/users" not in sam.get("/settings").text
+
+
+def test_the_more_group_is_folded_unless_one_of_its_pages_is_open(world):
+    admin = world.client(ADMIN)
+    home = admin.get("/home").text
+    toggle = re.search(r'<button[^>]*data-nav-more-toggle[^>]*>', home).group(0)
+    assert 'aria-expanded="false"' in toggle and 'aria-controls="nav-more-list"' in toggle
+    assert '<div class="nav-more" data-nav-more>' in home
+    digest = admin.get("/digest").text
+    assert '<div class="nav-more here" data-nav-more>' in digest and current_entry(digest) == "Weekly digest"
+    assert 'aria-expanded="true"' in re.search(r'<button[^>]*data-nav-more-toggle[^>]*>', digest).group(0)
+
+
+@pytest.mark.parametrize("path, entry", [("/ask", "Dialo AI"), ("/chat", "Dialo AI"), ("/search", "Meetings"),
+                                         ("/plan", "Meetings"), ("/connections", "Settings"),
+                                         ("/admin/users", "Settings"), ("/settings/fields", "Settings"),
+                                         ("/settings/mcp", "Settings"), ("/profile", "Settings"),
+                                         ("/settings", "Settings")])
+def test_pages_without_a_menu_line_mark_the_entry_they_belong_to(world, path, entry):
+    assert current_entry(world.client(ADMIN).get(path).text) == entry
+
+
+def test_settings_pages_say_settings_first_in_the_header(world):
+    admin = world.client(ADMIN)
+    users = re.search(r'<div class="title">(.*?)</div>', admin.get("/admin/users").text, re.S).group(1)
+    assert '<a class="crumb" href="/settings">Settings</a>' in users and "<span>Users</span>" in users
+    hub = re.search(r'<div class="title">(.*?)</div>', admin.get("/settings").text, re.S).group(1)
+    assert hub.strip() == "Settings"                                              # the hub itself: no crumb
+    calendar = re.search(r'<div class="title">(.*?)</div>', admin.get("/calendar").text, re.S).group(1)
+    assert calendar.strip() == "Calendar"
+
+
+def test_the_account_menu_is_short(world):
+    html = world.client(ADMIN).get("/home").text
+    panel = re.search(r'<details class="drop profile">.*?</details>', html, re.S).group(0)
+    assert 'href="/profile"' in panel and 'href="/settings"' in panel and "data-shortcuts-open" in panel
+    assert "Sign out" in panel and 'href="/connections"' not in panel and 'href="/admin/users"' not in panel
 
 
 def test_the_sign_in_page_has_no_menu(world):
@@ -96,7 +146,7 @@ def test_dialo_answers_on_its_own_local_name(world):
 def test_signing_in_again_ends_the_old_session(world):
     browser = world.client(ADMIN)
     old = browser.cookies.get(SESSION_COOKIE)
-    browser.post("/login", data={"email": ADMIN}, headers=ORIGIN, follow_redirects=False)
+    browser.post("/login", data={"email": ADMIN, "password": world.PASSWORD}, headers=ORIGIN, follow_redirects=False)
     assert world.accounts.user_for_session(old) is None
     assert world.accounts.user_for_session(browser.cookies.get(SESSION_COOKIE)) is not None
 

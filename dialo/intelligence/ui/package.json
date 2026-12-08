@@ -1,0 +1,17 @@
+{
+  "name": "dialo-ui",
+  "private": true,
+  "description": "Builds Dialo's control styles and scripts (Basecoat UI, compiled by Tailwind CSS) and its icon macro (Lucide).",
+  "scripts": {
+    "build": "npm run build:css && npm run build:js && npm run build:icons",
+    "build:css": "tailwindcss --input ./dialo-ui.css --output ../src/dialo_intel/static/vendor/basecoat/basecoat-dialo.css --optimize",
+    "build:js": "node ./vendor-js.mjs",
+    "build:icons": "node ./icons.mjs"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "basecoat-css": "1.4.3",
+    "lucide-static": "1.88.0",
+    "tailwindcss": "4.3.5"
+  }
+}

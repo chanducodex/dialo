@@ -3,42 +3,81 @@
 {% block content %}
 <h1>Profile</h1>
 {% for p in problems %}<div class="banner err">{{ p }}</div>{% endfor %}
-<div class="grid">
-  <div class="card">
-    <h2>You</h2>
-    <div class="row" style="gap:14px; margin-bottom:12px"><span class="avatar lg">{{ initials(user) }}</span>
-      <div><strong>{{ user.display_name }}</strong><br><span class="muted small">{{ user.email }}</span> <span class="pill">{{ user.role_label }}</span></div></div>
-    <form method="post" action="/profile/name" class="row">
-      <input type="text" name="name" value="{{ user.name or '' }}" maxlength="80" placeholder="Your name as colleagues see it" style="flex:1">
-      <button class="btn ghost">Save</button>
-    </form>
-  </div>
-  <div class="card">
-    <h2>Webhook</h2>
-    <p class="muted small">Dialo can post meeting events (bot joined, meeting ended, transcript ready) to a link of yours.</p>
-    <form method="post" action="/profile/webhook">
-      <div class="row"><input type="url" name="url" value="{{ webhook.webhook_url or '' }}" placeholder="https://example.com/dialo-events" style="flex:1"></div>
-      <div class="row" style="margin-top:8px"><input type="text" name="secret" placeholder="{{ 'Signing secret is set: type to replace' if webhook.webhook_secret_set else 'Signing secret (optional)' }}" autocomplete="off" style="flex:1">
-        <button class="btn ghost">Save</button></div>
-    </form>
-    {% if deliveries %}<details style="margin-top:10px"><summary class="small">Recent deliveries ({{ deliveries|length }})</summary><pre>{{ deliveries|pretty }}</pre></details>{% endif %}
-  </div>
+<div class="card profile-you">
+  <div class="row" style="gap:14px; margin-bottom:14px"><span class="avatar lg">{{ initials(user) }}</span>
+    <div><strong>{{ user.display_name }}</strong><br><span class="muted small">{{ user.email }}</span> <span class="pill">{{ user.role_label }}</span></div></div>
+  <form method="post" action="/profile/name" class="row">
+    <input type="text" name="name" value="{{ user.name or '' }}" maxlength="80" placeholder="Your name as colleagues see it" aria-label="Your name" style="flex:1">
+    <button class="btn ghost">Save</button>
+  </form>
+  <p class="muted small" style="margin:12px 0 0">{% if bot_limit is not none %}You can have <strong>{{ bot_limit }} notetaker{{ '' if bot_limit == 1 else 's' }} at once</strong> in meetings.{% else %}Your notetaker limit couldn't be read just now.{% endif %}
+    An admin can change it on Users.</p>
+  <p class="small" style="margin:12px 0 0"><a href="/account/password">Change password</a> · <a href="/emails#preferences">Choose which emails you receive</a></p>
 </div>
 
-{% if user.can('users.manage') %}<div class="card">
-  <h2>API keys</h2>
-  <p class="muted small">For tools that read your meetings and send the notetaker with your account. A key sees only your meetings.
+<h2 class="fold-group">For developers</h2>
+<h2 class="sr-only">Webhook</h2>
+<details class="card fold" id="webhook"{{ ' open' if new_secret }}>
+  <summary><span class="fold-title">Webhook</span><span class="muted small">{% if webhook.webhook_url %}on · {{ webhook.webhook_url }}{% else %}send meeting events to your own systems{% endif %}</span></summary>
+  <div class="fold-body">
+    <p class="muted small">Dialo posts meeting events to a link of yours, signed with your secret: the <code>X-Webhook-Signature</code> header is <code>sha256=</code> HMAC of <code>timestamp.body</code>.</p>
+    {% if new_secret %}<div class="banner ok"><strong>Your new signing secret:</strong> <code id="new-secret">{{ new_secret }}</code>
+      <button class="linkbtn" type="button" data-copy="new-secret">Copy</button></div>{% endif %}
+    <form method="post" action="/profile/webhook">
+      <input type="hidden" name="events_shown" value="1">
+      <div class="row"><input type="url" name="url" value="{{ webhook.webhook_url or '' }}" placeholder="https://example.com/dialo-events" aria-label="Webhook link" style="flex:1"></div>
+      <fieldset class="events">
+        <legend class="small">Send these events</legend>
+        {% for name, label, about in events %}<label class="event"><input type="checkbox" name="events" value="{{ name }}"{{ ' checked' if chosen[name] }}> <strong>{{ label }}</strong> <code class="small">{{ name }}</code><br><span class="muted small">{{ about }}</span></label>
+        {% endfor %}
+      </fieldset>
+      <div class="row" style="margin-top:8px"><input type="text" name="secret" aria-label="Signing secret" placeholder="{{ 'Signing secret is set: type to replace' if webhook.webhook_secret_set else 'Signing secret (optional)' }}" autocomplete="off" style="flex:1">
+        <button class="btn ghost">Save</button></div>
+    </form>
+    {% if webhook.webhook_url %}<div class="row" style="margin-top:10px">
+      <form method="post" action="/profile/webhook/test"><button class="btn ghost small">Send test</button></form>
+      <form method="post" action="/profile/webhook/rotate" data-confirm="A new signing secret is made and the old one stops working at once. Update it wherever you check Dialo's webhook signatures, or those checks will fail." data-confirm-title="Rotate the signing secret?" data-confirm-action="Rotate secret"><button class="linkbtn small" type="submit">Rotate secret</button></form>
+      <span class="muted small">Tests are unsigned and use the event type <code>webhook.test</code>.</span>
+    </div>{% endif %}
+
+  <h3 class="fold-sub">Deliveries</h3>
+  {% if deliveries %}<table class="deliveries">
+    <tr><th>When</th><th>Event</th><th>Outcome</th><th>Response</th><th>Try</th><th>Meeting</th></tr>
+    {% for d in deliveries %}<tr>
+      <td class="small nowrap">{{ (d.created_at or '')[:16].replace('T', ' ') }}</td>
+      <td class="small"><code>{{ d.event_type or '—' }}</code></td>
+      <td><span class="pill {{ tones.get(d.outcome, '') }}">{{ d.outcome or 'unknown' }}</span></td>
+      <td class="small">{{ d.status_code if d.status_code is not none else '—' }}</td>
+      <td class="small">{{ (d.attempt or 0) + 1 }}</td>
+      <td class="small">{% if d.meeting_id %}<a href="/meetings/{{ d.meeting_id }}">#{{ d.meeting_id }}</a>{% else %}—{% endif %}</td>
+    </tr>{% endfor %}
+  </table>
+  <p class="muted small" style="margin:8px 0 0">The meeting engine keeps your last 100 deliveries. "Suppressed" means you didn't choose that event.</p>
+  {% else %}<p class="muted small" style="margin:0">No deliveries yet.</p>{% endif %}
+  </div>
+</details>
+
+{% if user.can('users.manage') %}<h2 class="sr-only">API keys</h2>
+<details class="card fold" id="api-keys"{{ ' open' if new_key }}>
+  <summary><span class="fold-title">API keys</span><span class="muted small">{% if keys %}{{ keys|length }} key{{ '' if keys|length == 1 else 's' }}{% else %}for scripts and the MCP connection{% endif %}</span></summary>
+  <div class="fold-body">
+  <p class="muted small">For tools that read your meetings and send the notetaker with your account, including the
+    <a href="/settings/mcp">MCP connection</a> for Claude, Cursor and VS Code. A key sees only your meetings. Keys expire after a year.
     Keep keys secret; revoke any you no longer use.</p>
   {% if new_key %}<div class="banner ok"><strong>Your new key:</strong> <code id="new-key">{{ new_key }}</code>
     <button class="linkbtn" type="button" data-copy="new-key">Copy</button></div>{% endif %}
   <form method="post" action="/profile/keys" class="row">
-    <input type="text" name="label" maxlength="40" placeholder="What is it for? e.g. Reporting script" style="flex:1">
+    <input type="text" name="label" maxlength="40" aria-label="What the key is for" placeholder="What is it for? e.g. Reporting script" style="flex:1">
     <button class="btn">Create key</button>
   </form>
-  {% if keys %}<table style="margin-top:12px"><tr><th>Name</th><th>Created</th><th>Last used</th><th></th></tr>
-    {% for k in keys %}<tr><td>{{ k.name[key_prefix|length:] }}</td><td class="small">{{ (k.created_at or '')[:16].replace('T', ' ') }}</td>
+  {% if keys %}<table style="margin-top:12px"><tr><th>Name</th><th>Can</th><th>Created</th><th>Last used</th><th>Expires</th><th></th></tr>
+    {% for k in keys %}<tr><td>{{ k.name[key_prefix|length:] }}</td>
+      <td class="small">{{ (k.scopes or [])|join(', ') or '—' }}</td>
+      <td class="small">{{ (k.created_at or '')[:16].replace('T', ' ') }}</td>
       <td class="small">{{ (k.last_used_at or 'never')[:16].replace('T', ' ') }}</td>
-      <td><form method="post" action="/profile/keys/{{ k.id }}/revoke"><button class="linkbtn">Revoke</button></form></td></tr>{% endfor %}
-  </table>{% else %}<p class="muted small" style="margin-top:10px">No API keys.</p>{% endif %}
-</div>{% endif %}
+      <td class="small">{{ (k.expires_at or 'never')[:10] }}</td>
+      <td><form method="post" action="/profile/keys/{{ k.id }}/revoke" data-confirm="“{{ k.name[key_prefix|length:] }}” stops working at once. Anything still using it will be refused. This can't be undone." data-confirm-title="Revoke this API key?" data-confirm-action="Revoke key"><button class="linkbtn">Revoke</button></form></td></tr>{% endfor %}
+  </table>{% else %}<p class="muted small" style="margin:10px 0 0">No API keys.</p>{% endif %}
+  </div>
+</details>{% endif %}
 {% endblock %}

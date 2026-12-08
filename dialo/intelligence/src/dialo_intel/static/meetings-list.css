@@ -1,0 +1,8 @@
+/* The Meetings list: its heading row, the search hint, and a folded run of failed joins */
+.meetings-list .list-head { align-items:center; gap:10px; margin-bottom:10px; }
+.meetings-list .list-title { margin:0; font-size:17px; }           /* the page's one H1, sized as the card heading it replaces */
+.meetings-list .list-head .seg-switch { margin-left:0; }
+.meetings-list .search-hint { margin:-4px 0 12px; }
+.meetings-list details.fold > summary { cursor:pointer; }
+.meetings-list ul.attempts { list-style:none; margin:6px 0 0; padding:0; display:grid; gap:4px; }
+.meetings-list ul.attempts li { font-size:13px; }

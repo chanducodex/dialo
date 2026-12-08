@@ -36,3 +36,10 @@ Rules:
 
 INSTRUCTION = ("Analyse the meeting transcript on standard input and return the analysis that "
                "matches the JSON schema.")
+
+TITLE_GUIDE = """
+
+ai_title: a title for this meeting, at most 8 words, in plain words (for example "Acme CAQH backlog discovery
+call" or "Internal: notetaker test"). Take it from what the transcript is about: the company or topic and the kind
+of meeting. Use a person's name only if it is spoken in the transcript, never a private person's name or an email
+address or a meeting id, and never invent anything. No quotes and no full stop at the end."""

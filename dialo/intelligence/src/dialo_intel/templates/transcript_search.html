@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Search transcripts{% endblock %}
+{% block content %}
+<h1>Search inside transcripts</h1>
+<div class="card">
+  <form method="get" action="/search" class="filters" role="search">
+    <input type="search" name="q" value="{{ q }}" maxlength="200" placeholder='What was said: words, "a phrase", or -leave-out' aria-label="Search inside transcripts" style="flex:1; min-width:280px" autofocus>
+    {% if can_team %}<label class="small"><input type="checkbox" name="scope" value="team" {{ 'checked' if team }}> The team's meetings too</label>{% endif %}
+    <button class="btn" type="submit">Search</button>
+  </form>
+  <p class="muted small" style="margin:8px 0 0">Searches your meetings{% if can_team %}, the team's when ticked,{% endif %} and colleagues' meetings you were part of. Click a line to play the recording from there.</p>
+</div>
+
+{% if problem %}<div class="banner err">{{ problem }}</div>{% endif %}
+
+{% if not q %}
+<p class="muted">Type words to find the moments someone said them.</p>
+{% elif not results and not problem %}
+<p class="muted">Nobody said that in a meeting you can open.</p>
+{% else %}
+{% if search_answer is defined and search_answer and moments %}
+<form method="post" action="/search/answer" class="card search-answer" id="search-answer-form" data-loading-panel="search-answer-wait">
+  <input type="hidden" name="q" value="{{ q }}">{% if team %}<input type="hidden" name="scope" value="team">{% endif %}
+  <div class="row between">
+    <span class="muted small">Dialo reads the top matches and answers “{{ q }}”, with the moments it used linked.</span>
+    <button class="btn" type="submit">Answer from {{ 'this moment' if moments == 1 else 'these ' ~ moments ~ ' moments' }}</button>
+  </div>
+  <div class="loading-panel" id="search-answer-wait" role="status" hidden><p>Dialo is reading {{ 'this moment' if moments == 1 else 'these ' ~ moments ~ ' moments' }}. This takes about 20 seconds.</p></div>
+  <div id="search-answer" aria-live="polite">{% if found is defined and found %}{% include "_search_answer.html" %}{% endif %}</div>
+</form>
+<script src="/static/search-answer.js?v={{ asset_v }}" defer></script>
+{% endif %}
+{% for r in results %}
+<div class="card search-result">
+  <div class="row between">
+    <h2 style="margin:0"><a href="/meetings/{{ r.meeting_id }}">{{ r.title }}</a></h2>
+    <span class="muted small">{{ r.platform|platform_name }}{% if r.when %} · {{ r.when|local("%d %b %Y, %H:%M") }}{% endif %}{% if r.recorded_by %} · <span class="pill">Recorded by {{ r.recorded_by }}</span>{% endif %}</span>
+  </div>
+  <ul class="hits">
+    {% for h in r.hits %}<li><a class="when" href="/meetings/{{ r.meeting_id }}?t={{ h.seconds }}#transcript" title="Play from here">{{ h.clock }}</a>
+      {% if h.speaker %}<strong class="small">{{ h.speaker }}</strong>{% endif %} <span>{{ h.excerpt }}</span></li>{% endfor %}
+  </ul>
+</div>
+{% endfor %}
+{% endif %}
+{% endblock %}

@@ -1,0 +1,42 @@
+/* The Dialo loader: the Voice D mark with its voice bars moving (templates/_loader.html, static/loader.js).
+   One component for every loading state. Sizes: sm 16 px (in a button or a line of text), md 32 px (a panel),
+   lg 64 px (a page or section). Colour is the brand red from the theme (lighter in dark mode); inside a button it follows
+   the button's text colour, so it shows on a red button too. Always travels with a label for screen readers. */
+.dialo-loader { --dl-color:var(--brand-red, #821719); display:inline-flex; align-items:center; gap:.5em; flex:none;
+  vertical-align:middle; color:var(--dl-color); line-height:1; }
+.dialo-loader .dl-mark { display:block; width:32px; height:32px; flex:none; overflow:visible; }
+.dialo-loader.dl-sm .dl-mark { width:16px; height:16px; }
+.dialo-loader.dl-md .dl-mark { width:32px; height:32px; }
+.dialo-loader.dl-lg .dl-mark { width:64px; height:64px; }
+.dialo-loader .dl-bar { fill:currentColor; transform-box:fill-box; transform-origin:center;
+  animation:dl-talk 1.1s ease-in-out infinite; }
+.dialo-loader .dl-bar:nth-child(2) { animation-delay:.09s; } .dialo-loader .dl-bar:nth-child(3) { animation-delay:.18s; }
+.dialo-loader .dl-bar:nth-child(4) { animation-delay:.27s; } .dialo-loader .dl-bar:nth-child(5) { animation-delay:.36s; }
+.dialo-loader .dl-bar:nth-child(6) { animation-delay:.45s; } .dialo-loader .dl-bar:nth-child(7) { animation-delay:.54s; }
+.dialo-loader .dl-bar:nth-child(8) { animation-delay:.63s; }
+@keyframes dl-talk { 0%, 100% { transform:scaleY(1); } 45% { transform:scaleY(.42); } }
+/* Said to screen readers, never shown */
+.dialo-loader .dl-sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden;
+  clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; border:0; }
+.dialo-loader .dl-text { color:var(--grey, inherit); font-size:14px; line-height:1.4; }
+.dialo-loader.dl-lg.dl-with-text, .dialo-loader.dl-md.dl-with-text.dl-stack { flex-direction:column; gap:12px; }
+
+/* Inside a button or a menu item: the button's own text colour, next to its text (the text stays) */
+button .dialo-loader, .btn .dialo-loader, summary .dialo-loader { --dl-color:currentColor; }
+.btn[aria-busy="true"]::before { content:none; display:none; animation:none; }      /* the old ring spinner, replaced */
+.btn[aria-busy="true"] > .dialo-loader { margin-right:.1em; }
+
+/* A panel or page that is loading: the mark, centred, with its sentence */
+.loading-panel { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px;
+  padding:28px 16px; text-align:center; color:var(--grey); }
+.loading-panel[hidden] { display:none; }
+.loading-panel p { margin:0; max-width:52ch; }
+.dialo-loader.dl-before { margin-right:8px; }
+.loading-line { display:flex; align-items:center; gap:10px; min-height:28px; color:var(--grey); font-size:14px; }
+
+/* Reduce motion: no moving bars; the mark breathes slowly instead (opacity only) */
+@media (prefers-reduced-motion: reduce) {
+  .dialo-loader .dl-bar { animation:none; }
+  .dialo-loader .dl-mark { animation:dl-breathe 2.4s ease-in-out infinite; }
+}
+@keyframes dl-breathe { 0%, 100% { opacity:1; } 50% { opacity:.45; } }

@@ -21,8 +21,15 @@ PERMISSIONS = {
     "admin": frozenset({"meetings.own", "calendar.own", "team.read", "users.manage", "hubspot.setup"}),
 }
 USER_FIELDS = ("id", "email", "name", "role", "active", "engine_user_id", "engine_key", "engine_key_id",
-               "created_at", "last_login_at", "vouched")
+               "created_at", "last_login_at", "vouched", "entra_oid")
 UPDATABLE = frozenset({"name", "role", "active", "engine_key", "engine_key_id", "last_login_at", "vouched"})
+MIGRATIONS = (("vouched", "ALTER TABLE users ADD COLUMN vouched INTEGER NOT NULL DEFAULT 0"),
+              ("entra_oid", "ALTER TABLE users ADD COLUMN entra_oid TEXT"),
+              ("password_hash", "ALTER TABLE users ADD COLUMN password_hash TEXT"),
+              ("password_verified", "ALTER TABLE users ADD COLUMN password_verified INTEGER NOT NULL DEFAULT 0"),
+              # passwords already there: admin-added people set theirs with an admin's link (the first admin with
+              # the setup code); everyone else typed theirs at an open sign-up that never reached their mailbox
+              ("password_verified", "UPDATE users SET password_verified = 1 WHERE vouched = 1"))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -80,6 +87,7 @@ class User:
     created_at: str
     last_login_at: str | None
     vouched: bool = False         # an admin added this address (or it's the first admin): its invites count
+    entra_oid: str | None = None  # the Microsoft account this person signs in with, once they have
 
     @property
     def display_name(self) -> str:
@@ -106,9 +114,13 @@ class UserStore:
         self._lock = threading.Lock()
         self._db = sqlite3.connect(path, check_same_thread=False, timeout=10)
         self._db.executescript(SCHEMA)
-        if "vouched" not in {row[1] for row in self._db.execute("PRAGMA table_info(users)")}:
-            with self._db:
-                self._db.execute("ALTER TABLE users ADD COLUMN vouched INTEGER NOT NULL DEFAULT 0")
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(users)")}
+        with self._db:
+            for column, statement in MIGRATIONS:
+                if column not in columns:
+                    self._db.execute(statement)
+            self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_entra_oid ON users (entra_oid) "
+                             "WHERE entra_oid IS NOT NULL")
 
     def _one(self, sql: str, params: tuple = ()) -> tuple | None:
         with self._lock:
@@ -134,6 +146,44 @@ class UserStore:
     def by_engine_account(self, engine_user_id: int) -> User | None:
         return _user(self._one(f"SELECT {', '.join(USER_FIELDS)} FROM users WHERE engine_user_id = ? "
                                "ORDER BY id LIMIT 1", (int(engine_user_id),)))
+
+    def by_entra_oid(self, oid: str) -> User | None:
+        return _user(self._one(f"SELECT {', '.join(USER_FIELDS)} FROM users WHERE entra_oid = ?", (oid,)))
+
+    def bind_entra_oid(self, user_id: int, oid: str) -> bool:
+        """Link a Microsoft account, once: refused if this person already has one or another person has it."""
+        try:
+            return self._update_where("UPDATE users SET entra_oid = ? WHERE id = ? AND entra_oid IS NULL",
+                                      (oid, int(user_id)))
+        except sqlite3.IntegrityError:          # that Microsoft account already belongs to someone else
+            return False
+
+    # ---- passwords (only the argon2 hash is stored; it never leaves this class except to verify) ----
+    def password_hash(self, user_id: int) -> str | None:
+        row = self._one("SELECT password_hash FROM users WHERE id = ?", (int(user_id),))
+        return row[0] if row and row[0] else None
+
+    def set_password_hash(self, user_id: int, password_hash: str, verified: bool | None = None) -> None:
+        """`verified`: the password came through a set-password link (which proves the mailbox) or the setup code;
+        None keeps the current mark (a changed password is as proven as the one it replaces)."""
+        with self._lock, self._db:
+            if verified is None:
+                self._db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, int(user_id)))
+            else:
+                self._db.execute("UPDATE users SET password_hash = ?, password_verified = ? WHERE id = ?",
+                                 (password_hash, int(verified), int(user_id)))
+
+    def password_verified(self, user_id: int) -> bool:
+        row = self._one("SELECT password_verified FROM users WHERE id = ?", (int(user_id),))
+        return bool(row and row[0])
+
+    def clear_password(self, user_id: int) -> None:
+        with self._lock, self._db:
+            self._db.execute("UPDATE users SET password_hash = NULL, password_verified = 0 WHERE id = ?",
+                             (int(user_id),))
+
+    def has_password(self, user_id: int) -> bool:
+        return self.password_hash(user_id) is not None
 
     def all(self) -> list[User]:
         return [_user(r) for r in self._all(f"SELECT {', '.join(USER_FIELDS)} FROM users ORDER BY email")]
@@ -206,9 +256,11 @@ class UserStore:
         with self._lock, self._db:
             self._db.execute("DELETE FROM sessions WHERE token_hash = ?", (_hash(token),))
 
-    def delete_sessions_for(self, user_id: int) -> None:
+    def delete_sessions_for(self, user_id: int, keep: str = "") -> None:
+        """Sign a person out everywhere, except the session `keep` (the browser making the change)."""
         with self._lock, self._db:
-            self._db.execute("DELETE FROM sessions WHERE user_id = ?", (int(user_id),))
+            self._db.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?",
+                             (int(user_id), _hash(keep) if keep else ""))
 
     # ---- audit -------------------------------------------------------------------------------
     def log(self, actor: str, action: str, target: str, detail: str = "") -> None:

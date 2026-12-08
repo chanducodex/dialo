@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "_account.html" import prospect_cell, follow_up %}
+{% block title %}Accounts{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <div>
+    <h1>Accounts</h1>
+    <p class="muted small" style="margin:0">Every customer company you've met, built from the meetings you can see.
+      {% if user.can('team.read') %}That's the whole team's.{% else %}That's yours, plus colleagues' recordings of meetings you were in.{% endif %}</p>
+  </div>
+</div>
+
+<div class="card">
+  <form method="get" action="/accounts" class="filters" role="search">
+    <input type="search" name="q" value="{{ q }}" placeholder="Search accounts by name or domain" aria-label="Search accounts">
+    <button class="btn ghost" type="submit">Search</button>
+    {% if q %}<a class="small" href="/accounts">Clear</a>{% endif %}
+  </form>
+  {% if not accounts %}<p class="muted">{% if total %}No accounts match.{% else %}No accounts yet. When a meeting with people from outside the company is analysed, its company shows up here.{% endif %}</p>{% else %}
+  <table class="accounts">
+    <tr><th>Account</th><th>Health</th><th class="num">Meetings</th><th>Last met</th><th class="num">Lead score</th><th>Prospect sentiment</th><th>Follow-up</th><th>MEDDICC</th><th>Top risk</th><th>Owner</th></tr>
+    {% for a in accounts %}
+    <tr data-href="/accounts/{{ a.domain }}">
+      <td><a class="meeting-title" href="/accounts/{{ a.domain }}">{{ a.name }}</a><br>
+        <span class="muted small">{{ a.domain }}{% for d in a.deal_ids %} · HubSpot deal {{ d }}{% endfor %}</span></td>
+      <td><span class="pill {{ a.health.tone }}">{{ a.health.label }}</span></td>
+      <td class="num">{{ a.meetings|length }}</td>
+      <td class="small nowrap">{{ a.last_met|local("%d %b") }}<br><span class="muted">{{ a.last_met|ago }}</span></td>
+      <td class="nowrap num"><span class="pill {{ 'hot' if a.trend[-1].lead >= 70 else ('warn' if a.trend[-1].lead >= 40 else 'bad') }}">{{ a.trend[-1].lead }}</span>
+        {% if a.lead_change %}<span class="acct-trend {{ 'up' if a.lead_change > 0 else 'down' }}">{{ '▲' if a.lead_change > 0 else '▼' }} {{ a.lead_change|abs }}</span>{% endif %}</td>
+      <td class="small">{{ prospect_cell(a) }}</td>
+      <td class="small">{{ follow_up(a) }}</td>
+      <td><span class="acct-coverage">{{ a.coverage }}/7</span></td>
+      <td class="small">{{ a.top_risk or "—" }}</td>
+      <td class="small">{{ a.owners|join(", ") }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+</div>
+{% endblock %}

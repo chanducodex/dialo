@@ -1,0 +1,13 @@
+{% macro prospect_cell(a) -%}
+  {%- if a.prospect.total -%}
+  <span class="pill {{ {'positive': 'good', 'negative': 'bad'}.get(a.prospect.latest, '') }}">{{ a.prospect.latest }}</span>
+  {%- if a.prospect.dropped %} <span class="acct-trend down" title="Dropped since the previous meeting">▼ dropped</span>{% endif %}
+  <br><span class="muted small">{{ a.prospect.positive }}% positive of {{ a.prospect.total }}</span>
+  {%- else %}<span class="muted small">No prospect voices yet</span>{% endif %}
+{%- endmacro %}
+
+{% macro follow_up(a) -%}
+  {%- if a.awaiting_follow_up %}<span class="pill warn">No follow-up · {{ a.awaiting_follow_up }} days</span>
+  {%- elif a.follow_ups %}{{ a.follow_ups }} follow-up{{ '' if a.follow_ups == 1 else 's' }}<br><span class="muted small">first after {{ a.days_to_follow_up }} day{{ '' if a.days_to_follow_up == 1 else 's' }}</span>
+  {%- else %}<span class="muted small">First meeting</span>{% endif %}
+{%- endmacro %}

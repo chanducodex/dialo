@@ -68,3 +68,16 @@ def test_a_long_silence_ends_a_monologue_but_not_a_turn():
     stats = call_stats(lines, "whisper")
     assert stats.longest.ms == 4000 and stats.longest.seek_s in (0, 60)
     assert stats.switches == 1
+
+
+def test_shares_always_add_up_to_100():
+    lines = [line("A", 0, "one two three"), line("B", 10, "one two three"), line("C", 20, "one two three")]
+    shares = [s.share for s in call_stats(lines, "whisper").speakers]
+    assert sum(shares) == 100 and sorted(shares) == [33, 33, 34]
+
+
+def test_caption_times_count_from_the_first_line_like_the_transcript():
+    lines = [line("Asha", 100, WORDS_10), line("Sam", 90, WORDS_10)]       # captions can arrive out of order
+    stats = call_stats(lines, "teams-captions")
+    rows = {r.speaker.speaker: r for r in stats.rows}
+    assert rows["Asha"].spans[0].seek_s == 0

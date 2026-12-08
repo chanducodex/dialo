@@ -1,0 +1,5 @@
+/* The real-time transcript: drafts are grey until the engine confirms them; a new block fades in. */
+.seg p.draft { color:var(--grey); font-style:italic; }
+.seg.live-new { animation:live-in .35s ease-out; }
+@keyframes live-in { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
+@media (prefers-reduced-motion: reduce) { .seg.live-new { animation:none; } }

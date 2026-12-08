@@ -106,8 +106,20 @@ def _spans(runs, speaker: str, origin: int, total: int) -> tuple[Span, ...]:
             merged[-1] = (merged[-1][0], end)
         else:
             merged.append((start, end))
-    return tuple(Span(start_pct=(start - origin) / total * 100, width_pct=max(end - start, 1) / total * 100,
-                      seek_s=(start - origin) / 1000) for start, end in merged)
+    return tuple(Span(start_pct=max(0, start - origin) / total * 100, width_pct=max(end - start, 1) / total * 100,
+                      seek_s=max(0, start - origin) / 1000) for start, end in merged)
+
+
+def _shares(talk: dict[str, int]) -> dict[str, int]:
+    """Whole percentages that always add up to 100 (largest remainder)."""
+    total = sum(talk.values())
+    if total <= 0:
+        return {s: 0 for s in talk}
+    exact = {s: t * 100 / total for s, t in talk.items()}
+    shares = {s: int(v) for s, v in exact.items()}
+    for s in sorted(exact, key=lambda k: (-(exact[k] - shares[k]), k))[:100 - sum(shares.values())]:
+        shares[s] += 1
+    return shares
 
 
 def call_stats(lines: list[Line], source: str) -> CallStats | None:
@@ -115,7 +127,7 @@ def call_stats(lines: list[Line], source: str) -> CallStats | None:
         return None
     timed = _timed(lines)
     # Whisper times count from the start of the recording; Teams caption times from the first caption
-    origin = 0 if source == "whisper" else timed[0][1]
+    origin = 0 if source == "whisper" else lines[0].start_ms        # the transcript counts from its first line
     total = max(1, max(end for _line, _start, end in timed) - origin)
     colours = speaker_colours(lines)
     talk: dict[str, int] = {}
@@ -125,13 +137,13 @@ def call_stats(lines: list[Line], source: str) -> CallStats | None:
         talk[line.speaker] = talk.get(line.speaker, 0) + (end - start)
         words[line.speaker] = words.get(line.speaker, 0) + len(line.text.split())
         asked[line.speaker] = asked.get(line.speaker, 0) + _questions(line.text)
-    all_talk = max(1, sum(talk.values()))
-    speakers = tuple(sorted((SpeakerStats(s, colours[s], talk[s], round(talk[s] * 100 / all_talk), words[s], asked[s])
+    shares = _shares(talk)
+    speakers = tuple(sorted((SpeakerStats(s, colours[s], talk[s], shares[s], words[s], asked[s])
                              for s in talk), key=lambda s: (-s.talk_ms, s.speaker)))
     runs = _runs(timed)
     who, start, end = max(runs, key=lambda run: run[2] - run[1])
     switches = sum(1 for before, after in zip(timed, timed[1:]) if before[0].speaker != after[0].speaker)
     return CallStats(total_ms=total, speakers=speakers,
                      rows=tuple(TimelineRow(s, _spans(runs, s.speaker, origin, total)) for s in speakers),
-                     longest=Monologue(who, end - start, (start - origin) / 1000),
+                     longest=Monologue(who, end - start, max(0, start - origin) / 1000),
                      questions=sum(asked.values()), switches=switches)

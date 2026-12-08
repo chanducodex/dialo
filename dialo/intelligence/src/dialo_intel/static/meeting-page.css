@@ -1,0 +1,74 @@
+/* meeting page: the AI notes (At a glance, section index, folds), the suggested questions and the side column.
+   Linked only from templates/meeting.html. Loaded after dialo.css, so it also uses the more specific selectors. */
+
+/* ---- side column: it scrolls with the page; it stays in view only when it fits in the window (meeting-page.js) -- */
+.split > aside.meeting-aside { position:static; max-height:none; overflow:visible; padding:0; margin:0; }
+.split > aside.meeting-aside.fits { position:sticky; top:calc(var(--top) + 16px); }
+
+/* ---- At a glance ------------------------------------------------------------------------------------------ */
+.glance { border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:12px; background:var(--card, transparent);
+  padding:16px 20px; margin-bottom:16px; }
+.glance h2 { font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--grey); margin:0 0 6px; }
+.glance-outcome { font-size:18px; font-weight:600; line-height:1.35; margin:0 0 14px; }
+.glance-tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px 20px; margin:0; }
+.glance-tiles .tile { min-width:0; }
+.glance-tiles .tile.wide { grid-column:span 2; }
+.glance-tiles dt { font-size:12px; color:var(--grey); margin:0 0 2px; }
+.glance-tiles dt a { color:inherit; text-decoration:none; }
+.glance-tiles dt a:hover { color:var(--accent); text-decoration:underline; }
+.glance-tiles dd { margin:0; font-size:14px; overflow-wrap:anywhere; }
+.glance-tiles .score { font-size:28px; }
+.glance-tiles .tile.risk dd { color:var(--bad); }
+.glance-tiles .tile.risk dd .muted { color:var(--grey); }
+.meter { display:block; height:4px; border-radius:2px; background:var(--pill); margin-top:6px; overflow:hidden; }
+.meter i { display:block; height:100%; background:var(--accent); }
+@media (max-width:640px) { .glance-tiles .tile.wide { grid-column:1 / -1; } }
+
+/* ---- section index: one sticky row of jump links ---------------------------------------------------------- */
+.notes-index { position:sticky; top:calc(var(--top) + var(--player-h, 0px) + 8px); z-index:4; display:flex; gap:6px;
+  overflow-x:auto; scrollbar-width:thin; padding:8px 4px; margin:0 0 12px; background:var(--bg, var(--card, #fff));
+  border-bottom:1px solid var(--line); }
+.notes-index a { flex:none; padding:4px 11px; border-radius:999px; border:1px solid transparent; color:var(--grey);
+  font-size:13px; text-decoration:none; white-space:nowrap; }
+.notes-index a:hover { color:var(--ink); border-color:var(--line); }
+.notes-index a[aria-current="true"] { color:var(--accent); background:var(--accent-soft); border-color:var(--accent); font-weight:600; }
+
+/* ---- foldable sections ------------------------------------------------------------------------------------ */
+main details.nsec[id] { scroll-margin-top:calc(var(--top) + var(--player-h, 0px) + 72px); padding:0; }
+.nsec > summary { display:flex; align-items:baseline; gap:10px; padding:14px 20px; list-style:none; cursor:pointer; }
+.nsec > summary::-webkit-details-marker { display:none; }
+.nsec > summary::before { content:"\25B8"; color:var(--grey); font-size:12px; width:10px; flex:none; transition:transform .12s; }
+.nsec[open] > summary::before { transform:rotate(90deg); }
+.nsec > summary h2 { margin:0; font-size:16px; }
+.nsec-count { margin-left:auto; }
+.nsec-body { padding:0 20px 18px 40px; }
+.nsec-body > :first-child { margin-top:0; }
+.nsec-body h3 { font-size:14px; margin:14px 0 6px; }
+.nsec-body ul { margin:0; padding-left:18px; }
+.nsec-body li { margin:0 0 6px; }
+.notes-sections { display:block; }
+.rec-actions { list-style:none; padding:0; }
+.rec-actions li { display:flex; gap:10px; align-items:baseline; justify-content:space-between; flex-wrap:wrap; padding:6px 0;
+  border-bottom:1px solid var(--line); margin:0; }
+.rec-actions li:last-child { border-bottom:0; }
+
+/* ---- suggested questions under the Dialo AI box ------------------------------------------------------------ */
+.ask-suggest { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0 4px; }
+.ask-suggest .chip { white-space:normal; text-align:left; border-radius:12px; line-height:1.35; }
+
+/* a recommended action with somewhere to go is a link; one without is only a label, so it must not look pressable */
+.rec-actions span.chip { background:none; border:0; box-shadow:none; color:var(--grey); padding:2px 0; font-weight:400; }
+.rec-actions a.chip::after { content:"\2192"; margin-left:6px; }
+
+/* ---- live notes: "Still to cover" --------------------------------------------------------------------------- */
+.ln-cover { margin:8px 0 12px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; }
+.ln-cover h3 { margin:0; }
+.ln-topics { list-style:none; margin:6px 0 0; padding:0; }
+.ln-topic { display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; padding:6px 0;
+  border-bottom:1px solid var(--line); margin:0; }
+.ln-topic:last-child { border-bottom:0; }
+.ln-topic-text { flex:1 1 220px; min-width:0; }
+.ln-topic.auto .ln-topic-text, .ln-topic.ticked .ln-topic-text { opacity:.75; }
+.ln-topic-form .ln-check { min-width:32px; }
+.ln-hidden { margin-top:6px; }
+.ln-hidden summary { cursor:pointer; }

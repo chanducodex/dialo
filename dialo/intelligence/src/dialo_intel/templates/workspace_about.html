@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}About this workspace{% endblock %}
+{% block content %}
+<p class="small"><a href="/workspace{{ '?slug=' ~ key if key else '' }}">← Open the files</a> · <a href="/workspace/manage">All workspaces</a></p>
+<h1>{{ key or "Your personal workspace" }}</h1>
+{% if problem %}<div class="banner err">{{ problem }}</div>{% endif %}
+
+{% if new_invite %}
+<div class="invite-once" role="status">
+  <strong>Invite ready.</strong> This code is shown only now: copy it and send it to {{ new_invite.emails|join(", ") if new_invite.emails else "the people you're inviting" }}.
+  <pre id="invite-text">Join my Dialo workspace "{{ key }}": open {{ new_invite.join }} and paste this invite code:
+{{ new_invite.code }}</pre>
+  <button type="button" class="btn small" data-copy="invite-text">{{ icon("copy") }}Copy</button>
+  <span class="muted small">Works {{ new_invite.uses }} time{{ '' if new_invite.uses == 1 else 's' }}, until {{ new_invite.expires }}.{% if new_invite.emails %} Only for the addresses listed.{% endif %}</span>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Purpose</h2>
+  <form method="post" action="/workspace/purpose" class="row">
+    <input type="hidden" name="ws" value="{{ key }}">
+    <input type="text" name="purpose" value="{{ purpose }}" maxlength="300" placeholder="What this workspace is for, in one line" aria-label="Purpose" style="flex:1">
+    <button class="btn ghost">Save</button>
+  </form>
+  <p class="muted small">The meeting agent reads this line whenever it works in this workspace.</p>
+</div>
+
+{% if role in ('owner', 'contributor') %}
+<div class="grid">
+  <div class="card">
+    <h2>Members <span class="muted small">{{ members|length }}</span></h2>
+    <table>
+      {% for m in members %}<tr>
+        <td>{{ m.email or m.subject }}<br><span class="muted small">{{ labels.get(m.role, m.role) }}</span></td>
+        <td class="small">{% if role == 'owner' %}
+          <form method="post" action="/workspace/members/role" class="inline"><input type="hidden" name="ws" value="{{ key }}"><input type="hidden" name="subject" value="{{ m.subject }}">
+            <select name="role" aria-label="Role for {{ m.email or m.subject }}">{% for r in roles %}<option value="{{ r }}" {{ 'selected' if r == m.role }}>{{ labels[r] }}</option>{% endfor %}</select>
+            <button class="btn ghost small">Change</button></form>
+          <form method="post" action="/workspace/members/remove" class="inline" data-confirm="{{ m.email or m.subject }} loses access to this workspace and its files. You can invite them again." data-confirm-title="Remove this member?" data-confirm-action="Remove member"><input type="hidden" name="ws" value="{{ key }}"><input type="hidden" name="subject" value="{{ m.subject }}">
+            <button class="linkbtn small">Remove</button></form>{% endif %}</td>
+      </tr>{% else %}<tr><td class="muted">No members yet.</td></tr>{% endfor %}
+    </table>
+  </div>
+  <div class="card">
+    <h2>Invites</h2>
+    <form method="post" action="/workspace/invites/new">
+      <input type="hidden" name="ws" value="{{ key }}">
+      <textarea name="emails" rows="2" placeholder="Only these emails can use it (optional)" aria-label="Allowed emails" style="width:100%"></textarea>
+      <div class="row" style="margin-top:6px">
+        <label class="small">Expires in <input type="number" name="days" min="1" max="30" value="7" style="width:64px"> days</label>
+        <label class="small">Uses <input type="number" name="uses" min="1" max="50" value="1" style="width:64px"></label>
+        <button class="btn small">Create invite</button>
+      </div>
+    </form>
+    <ul class="small plain" style="margin-top:10px">
+      {% for i in invites %}<li>{{ labels.get(i.role, i.role) }} · {{ i.uses or 0 }}/{{ i.max_uses }} used · until {{ when(i.expires_at) }}
+        {% if i.allowed_emails %}<br><span class="muted">{{ i.allowed_emails|join(", ") }}</span>{% else %}<span class="muted"> · anyone with the code</span>{% endif %}
+        <form method="post" action="/workspace/invites/revoke" class="inline" data-confirm="This invite code stops working. People who already joined with it stay members." data-confirm-title="Revoke this invite?" data-confirm-action="Revoke invite"><input type="hidden" name="ws" value="{{ key }}"><input type="hidden" name="invite_id" value="{{ i.id }}">
+          <button class="linkbtn small">Revoke</button></form></li>
+      {% else %}<li class="muted">No open invites.</li>{% endfor %}
+    </ul>
+  </div>
+</div>
+{% elif key and role is none %}
+<div class="card small">This workspace is private.
+  <form method="post" action="/workspace/share" class="inline"><input type="hidden" name="slug" value="{{ key }}"><button class="linkbtn">Share it with colleagues</button></form></div>
+{% endif %}
+
+<article class="card doc">
+  <div class="muted small crumbs">README.md</div>
+  {% if readme %}<div class="md">{{ readme }}</div>{% else %}<p class="muted">This workspace has no README yet.</p>{% endif %}
+</article>
+{% endblock %}

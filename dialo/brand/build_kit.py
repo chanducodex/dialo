@@ -29,7 +29,8 @@ XC, R = 122, 78                            # D bowl: centre x, radius (D spans y
 STEM_X, STEM_W = 60, 22
 BAR_W, PITCH, N_BARS = 12, 17, 7
 CORNER = 6
-MIN_UNDER_H = 80
+BEHIND = {1, 2, 3, 4, 5}                   # bar indexes that pass behind the band; the stem and the last two pass in front
+CENTRE_R = 109                             # the white centre fills the inner ring and fades out toward it
 
 
 def f(v: float) -> str:
@@ -76,30 +77,47 @@ def voice_bars() -> list[tuple[float, float, float, float]]:
 
 
 def emblem_paths() -> dict[str, list[str]]:
-    """Paths grouped by colour role: ink, maroon, grey."""
+    """Paths grouped by colour role: ink (rings), band (the band's two edge lines), grey (joints), maroon (bars).
+
+    The weave: the stem (bar 1) and the two shortest bars (7 and 8) pass in front of the band; bars 2-6 pass behind
+    it, split at the band, with grey joints where the edge lines cross."""
     ink = [ring(C, C, *RINGS[0]), ring(C, C, *RINGS[1])]
     chord = RINGS[1][1] + 0.5                       # line ends tuck into the inner ring
-    ink += [rect(C - chord, BAND_TOP - LINE / 2, 2 * chord, LINE),
+    band = [rect(C - chord, BAND_TOP - LINE / 2, 2 * chord, LINE),
             rect(C - chord, BAND_BOTTOM - LINE / 2, 2 * chord, LINE)]
     maroon, grey = [], []
     for i, (x, y, w, h) in enumerate(voice_bars()):
-        if i % 2 == 0 and h >= MIN_UNDER_H:          # passes UNDER the band: split, with joints
+        if i in BEHIND:
             maroon.append(round_rect(x, y, w, BAND_TOP - JOINT - y, CORNER, top=True, bottom=False))
             maroon.append(round_rect(x, BAND_BOTTOM + JOINT, w, y + h - BAND_BOTTOM - JOINT, CORNER, top=False, bottom=True))
             grey += [rect(x, BAND_TOP - JOINT, w, JOINT), rect(x, BAND_BOTTOM, w, JOINT)]
-    over = [round_rect(x, y, w, h, CORNER) for i, (x, y, w, h) in enumerate(voice_bars())
-            if not (i % 2 == 0 and h >= MIN_UNDER_H)]
-    return {"ink": ink, "grey": grey, "maroon": maroon, "over": over}
+        else:
+            maroon.append(round_rect(x, y, w, h, CORNER))
+    return {"ink": ink, "band": band, "grey": grey, "maroon": maroon}
+
+
+CENTRE_DEFS = ('<defs><radialGradient id="dialo-centre" cx="128" cy="128" r="109" gradientUnits="userSpaceOnUse">'
+               '<stop offset="0" stop-color="#FFFFFF"/><stop offset=".6" stop-color="#FFFFFF"/>'
+               '<stop offset=".95" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient></defs>')
 
 
 def emblem_group(colours: dict[str, str], dx: float = 0, dy: float = 0, scale: float = 1) -> str:
+    """The emblem. colours: ink, grey, maroon; optional band (edge lines, else ink) and centre (True: a white centre
+    that fades out toward the inner ring, so the bars read as a D; one-colour marks leave it out)."""
     p = emblem_paths()
     t = f' transform="translate({f(dx)} {f(dy)}) scale({f(scale)})"' if (dx or dy or scale != 1) else ""
-    return (f'<g{t}>'
-            f'<path fill="{colours["ink"]}" fill-rule="evenodd" d="{" ".join(p["ink"])}"/>'
-            f'<path fill="{colours["grey"]}" d="{" ".join(p["grey"])}"/>'
-            f'<path fill="{colours["maroon"]}" d="{" ".join(p["maroon"] + p["over"])}"/>'
-            "</g>")
+    band_colour = colours.get("band", colours["ink"])
+    centre = colours.get("centre")
+    lines = (f'<path fill="{colours["ink"]}" fill-rule="evenodd" d="{" ".join(p["ink"] + p["band"])}"/>'
+             if band_colour == colours["ink"] else
+             f'<path fill="{colours["ink"]}" fill-rule="evenodd" d="{" ".join(p["ink"])}"/>'
+             f'<path fill="{band_colour}" d="{" ".join(p["band"])}"/>')
+    return ((CENTRE_DEFS + "\n  " if centre else "") + f'<g{t}>'
+            + (f'<circle cx="{C}" cy="{C}" r="{CENTRE_R}" fill="url(#dialo-centre)"/>' if centre else "")
+            + lines
+            + f'<path fill="{colours["grey"]}" d="{" ".join(p["grey"])}"/>'
+            + f'<path fill="{colours["maroon"]}" d="{" ".join(p["maroon"])}"/>'
+            + "</g>")
 
 
 def small_bars_path() -> str:
@@ -232,6 +250,101 @@ def word(text: str, cap: float, stroke_ratio: float, tracking: float, x: float, 
     return "".join(parts), (cursor - tracking) * s
 
 
+def side_bearings(ch: str, w: float) -> tuple[float, float]:
+    """Blank space inside a glyph's advance, left and right (cap-100 units). Only the S has any: its two rings are
+    narrower than its advance. Lines of text line up on their ink edges, not on their advances."""
+    if ch == "S":
+        bearing = glyph("S", w)[1] / 2 - (100 + w) / 4
+        return bearing, bearing
+    return 0.0, 0.0
+
+
+def ink_span(text: str, cap: float, stroke_ratio: float, tracking: float, x: float) -> tuple[float, float]:
+    """Left and right ink edges of word(text, ...) laid out from x."""
+    w, s = 100.0 * stroke_ratio, cap / 100.0
+    advances = sum(glyph(ch, w)[1] for ch in text) + tracking * (len(text) - 1)
+    return x + s * side_bearings(text[0], w)[0], x + s * (advances - side_bearings(text[-1], w)[1])
+
+
+def fitted_word(text: str, cap: float, stroke_ratio: float, left: float, right: float, y: float) -> str:
+    """Lay out text so its ink runs exactly from left to right. Only the tracking is solved for: the letters keep
+    their shape and size."""
+    w, s = 100.0 * stroke_ratio, cap / 100.0
+    lb, rb = side_bearings(text[0], w)[0], side_bearings(text[-1], w)[1]
+    advances = sum(glyph(ch, w)[1] for ch in text)
+    tracking = ((right - left) / s + lb + rb - advances) / (len(text) - 1)
+    return word(text, cap, stroke_ratio, tracking, left - s * lb, y)[0]
+
+
+# The name and the tagline: DIALO (cap 82) over BY ATLAS SYSTEMS (cap 25, 22 below), the tagline as wide as DIALO
+NAME, TAG = "DIALO", "BY ATLAS SYSTEMS"
+NAME_CAP, NAME_STROKE, NAME_TRACKING = 82, 0.10, 34
+TAG_CAP, TAG_GAP = 25, 22
+TAG_STROKE, UI_TAG_STROKE = 0.13, 0.16        # the app's lockup is shown small, so its tagline strokes are heavier
+
+
+def name_and_tag(x: float, y: float, tag_stroke: float = TAG_STROKE) -> tuple[str, str, float]:
+    """DIALO with its top-left ink at (x, y), and the tagline under it spanning the same ink width."""
+    name, name_w = word(NAME, NAME_CAP, NAME_STROKE, NAME_TRACKING, x, y)
+    left, right = ink_span(NAME, NAME_CAP, NAME_STROKE, NAME_TRACKING, x)
+    tag = fitted_word(TAG, TAG_CAP, tag_stroke, left, right, y + NAME_CAP + TAG_GAP)
+    return name, tag, name_w
+
+
+# ── the app-chrome lockup: a heavier badge for 40 px, then DIALO over the tagline ─────────────────────────────
+UI_BARS = [(60, 22, 50, 206), (87, 12, 50, 206), (104, 12, 50, 206), (121, 12, 50, 206),
+           (138, 12, 53, 203), (155, 12, 60, 195), (172, 12, 74, 183), (189, 12, 101, 156)]
+UI_LINES, UI_CUT, UI_JOINT = ((108, 114), (142, 148)), (110, 146), 8
+UI_MARGIN = 4                                  # around the name-and-tagline block
+UI_BLOCK_H = UI_MARGIN + NAME_CAP + TAG_GAP + TAG_CAP + UI_MARGIN
+
+
+def ui_badge_shapes(gradient_id: str) -> dict[str, list[str] | str]:
+    """The small-size badge as path data by role, in drawing order: centre, ink (rings), red_behind (bars 2-6, split
+    at the band), joint, band (its two edge lines), red_front (bars 1, 7 and 8)."""
+    behind = [bar for i, bar in enumerate(UI_BARS) if i in BEHIND]
+    front = [bar for i, bar in enumerate(UI_BARS) if i not in BEHIND]
+    red_behind = []
+    for x, w, t, b in behind:
+        red_behind += [round_rect(x, t, w, UI_CUT[0] - t, CORNER, bottom=False),
+                       round_rect(x, UI_CUT[1], w, b - UI_CUT[1], CORNER, top=False)]
+    return {
+        "defs": (f'<radialGradient id="{gradient_id}" cx="128" cy="128" r="99" gradientUnits="userSpaceOnUse">'
+                 '<stop offset="0" stop-color="#fff"/><stop offset=".6" stop-color="#fff"/>'
+                 '<stop offset=".95" stop-color="#fff" stop-opacity="0"/></radialGradient>'),
+        "centre": f'<circle cx="128" cy="128" r="99" fill="url(#{gradient_id})"/>',
+        "ink": [ring(C, C, 126, 114), ring(C, C, 106, 99)],
+        "red_behind": red_behind,
+        "joint": [p for x, w, _t, _b in behind for p in (rect(x, UI_LINES[0][0] - 6, w, UI_JOINT), rect(x, UI_CUT[1], w, UI_JOINT))],
+        "band": [rect(31, a, 194, b - a) for a, b in UI_LINES],
+        "red_front": [round_rect(x, t, w, b - t, CORNER) for x, w, t, b in front],
+    }
+
+
+def ui_word_block() -> tuple[str, str, float]:
+    """DIALO and the fitted tagline in a (width x UI_BLOCK_H) box: (name markup, tagline markup, width)."""
+    name, tag, name_w = name_and_tag(UI_MARGIN, UI_MARGIN, UI_TAG_STROKE)
+    return name, tag, name_w + 2 * UI_MARGIN
+
+
+def ui_lockup(ink: str, band: str, red: str, tag_colour: str, title: str) -> str:
+    """dialo-lockup-ui*.svg: the lockup the app chrome draws inline (templates/_brand.html), as a file."""
+    b = ui_badge_shapes("dialo-ui-centre")
+    name, tag, block_w = ui_word_block()
+    k = 234 / UI_BLOCK_H                       # the word block is 234 high next to the 256 badge
+    width = 256 + 64 + block_w * k
+
+    def paths(fill: str, role: str, evenodd: bool = False) -> str:
+        rule = ' fill-rule="evenodd"' if evenodd else ""
+        return f'<path fill="{fill}"{rule} d="{" ".join(b[role])}"/>'
+
+    body = (f'<defs>{b["defs"]}</defs>{b["centre"]}' + paths(ink, "ink", True) + paths(red, "red_behind")
+            + paths(GREY, "joint") + paths(band, "band") + paths(red, "red_front")
+            + f'<g transform="translate(320 {f((256 - 234) / 2)}) scale({f(k)})">'
+            + f'<g fill="{red}">{name}</g><g fill="{tag_colour}">{tag}</g></g>')
+    return svg(f"0 0 {f(width)} 256", body, title)
+
+
 def svg(view: str, body: str, title: str) -> str:
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{view}">\n'
             f"  <title>{title}</title>\n  {body}\n</svg>\n")
@@ -240,17 +353,15 @@ def svg(view: str, body: str, title: str) -> str:
 def lockup(colours: dict[str, str], word_colour: str, desc_colour: str, stacked: bool) -> tuple[str, str]:
     em = emblem_group(colours)
     if not stacked:
-        name, name_w = word("DIALO", 82, 0.10, 34, 300, 72)
-        desc, desc_w = word("BY ATLAS SYSTEMS", 25, 0.13, 46, 302, 176)
-        width = 300 + max(name_w, desc_w) + 12
+        name, desc, name_w = name_and_tag(300, 72)
+        width = 300 + name_w + 12
         body = (em + f'<g fill="{word_colour}">{name}</g>' + f'<g fill="{desc_colour}">{desc}</g>')
         return f"0 0 {f(width)} 256", body
-    name, name_w = word("DIALO", 82, 0.10, 34, 0, 300)
-    desc, desc_w = word("BY ATLAS SYSTEMS", 25, 0.13, 46, 0, 410)
-    width = max(256, name_w, desc_w) + 8
+    width = max(256, word(NAME, NAME_CAP, NAME_STROKE, NAME_TRACKING, 0, 0)[1]) + 8
+    name, desc, name_w = name_and_tag(0, 300)
     em = emblem_group(colours, dx=(width - 256) / 2)
-    body = (em + f'<g fill="{word_colour}" transform="translate({f((width - name_w) / 2)} 0)">{name}</g>'
-            + f'<g fill="{desc_colour}" transform="translate({f((width - desc_w) / 2)} 0)">{desc}</g>')
+    shift = f' transform="translate({f((width - name_w) / 2)} 0)"'
+    body = (em + f'<g fill="{word_colour}"{shift}>{name}</g>' + f'<g fill="{desc_colour}"{shift}>{desc}</g>')
     return f"0 0 {f(width)} 446", body
 
 
@@ -284,8 +395,8 @@ def loader(fg: str, badge: str | None) -> str:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    light = {"ink": INK, "grey": GREY, "maroon": MAROON}
-    dark = {"ink": WHITE, "grey": GREY, "maroon": "#C8383C"}
+    light = {"ink": INK, "grey": GREY, "maroon": MAROON, "centre": True}
+    dark = {"ink": WHITE, "band": "#6B6D72", "grey": GREY, "maroon": "#C8383C", "centre": True}
     mono_black = {"ink": INK, "grey": INK, "maroon": INK}
     mono_white = {"ink": WHITE, "grey": WHITE, "maroon": WHITE}
     files = {
@@ -302,11 +413,14 @@ def main() -> None:
         files[f"dialo-lockup-{label}-on-dark.svg"] = svg(view, body, f"Dialo by Atlas Systems, {label} lockup for dark backgrounds")
     name, name_w = word("DIALO", 82, 0.10, 34, 4, 4)
     files["dialo-wordmark.svg"] = svg(f"0 0 {f(name_w + 8)} 90", f'<g fill="{MAROON}">{name}</g>', "Dialo wordmark")
-    name2, name2_w = word("DIALO", 82, 0.10, 34, 0, 0)
-    desc2, desc2_w = word("BY ATLAS SYSTEMS", 25, 0.13, 46, 2, 104)
+    name2, desc2, name2_w = name_and_tag(0, 0)
     files["dialo-wordmark-2line.svg"] = svg(
-        f"0 0 {f(max(name2_w, desc2_w) + 4)} 130",
+        f"0 0 {f(name2_w + 4)} 130",
         f'<g fill="{MAROON}">{name2}</g><g fill="{INK}">{desc2}</g>', "Dialo wordmark, two lines (for 3D)")
+    files["dialo-lockup-ui.svg"] = ui_lockup(INK, INK, MAROON, "#58595B",
+                                             "Dialo by Atlas Systems, compact lockup for app chrome on light backgrounds")
+    files["dialo-lockup-ui-on-dark.svg"] = ui_lockup("#ECEAE6", "#6B6D72", "#C8383C", "#C9CACC",
+                                                     "Dialo by Atlas Systems, compact lockup for app chrome on dark backgrounds")
     files["dialo-app-icon.svg"] = svg("0 0 256 256", app_icon(MAROON, WHITE, False), "Dialo app icon")
     files["dialo-app-icon-maskable.svg"] = svg("0 0 256 256", app_icon(MAROON, WHITE, True), "Dialo app icon, maskable")
     files["dialo-loader.svg"] = loader(MAROON, None)

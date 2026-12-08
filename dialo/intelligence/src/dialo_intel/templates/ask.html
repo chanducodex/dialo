@@ -1,23 +1,26 @@
 {% extends "base.html" %}
-{% block title %}Ask AI{% endblock %}
+{% from "_loader.html" import loader %}
+{% from "_answer.html" import answer %}
+{% block title %}Quick ask · Dialo AI{% endblock %}
 {% block content %}
-<h1>Ask AI</h1>
-<p class="muted">Ask across the {{ meeting_count }} analysed meeting{{ '' if meeting_count == 1 else 's' }} you can see.
-  {% if user.can('team.read') %}That's the whole team's.{% else %}That's yours, plus colleagues' recordings of meetings you were in.{% endif %}</p>
+{% include "_ai_switch.html" %}
+<h1>Quick ask</h1>
+<p class="muted">One question across the {{ meeting_count }} analysed meeting{{ '' if meeting_count == 1 else 's' }} you can see.
+  {% if user.can('team.read') %}That's the whole team's.{% else %}That's yours, plus colleagues' recordings of meetings you were in.{% endif %}
+  For a back-and-forth, or to add files, use <a href="/chat">Chat</a>.</p>
 <div class="card">
-  <form method="post" action="/ask" class="row">
-    <input type="text" name="question" maxlength="500" placeholder="e.g. Which prospects raised CAQH concerns this month?" required autofocus style="flex:1; min-width:320px">
-    <button class="btn">Ask Claude</button>
+  <form method="post" action="/ask" class="row" data-loading-panel="ask-waiting">
+    <input type="text" name="question" maxlength="500" placeholder="e.g. Which prospects raised CAQH concerns this month? Or type / for a skill" required autofocus style="flex:1; min-width:320px" aria-label="Your question"{% if skills_for is defined %} data-skills='{{ skills_for(user)|tojson }}'{% endif %}>
+    <button class="btn">Ask</button>
   </form>
-  <p class="muted small">Claude answers from the meeting reports (summaries, decisions, action items, risks and signals) and says which meeting each point comes from. It takes about 30 seconds.</p>
+  <div class="loading-panel" id="ask-waiting" hidden>{{ loader("lg", "Dialo is reading your meetings…", text=True) }}</div>
+  <p class="muted small">Answers come from the meeting reports (summaries, decisions, action items, risks and signals), each point linked to its meeting. About 30 seconds.</p>
 </div>
+{% if not history %}<p class="muted small">Your questions and their answers are kept here.</p>{% endif %}
 {% for q in history %}
 <div class="card">
   <div class="small muted">{{ q.question }} · {{ q.asked_at[:16].replace('T', ' ') }} UTC</div>
-  <p style="margin:6px 0">{{ q.answer.answer }}</p>
-  {% for c in q.answer.citations %}{% set id = (q.answer.meeting_ids or [])[loop.index0] if (q.answer.meeting_ids or [])|length > loop.index0 else none %}
-  <blockquote>{% if id %}<a href="/meetings/{{ id }}">{{ c.where }}</a>{% else %}{{ c.where }}{% endif %} "{{ c.quote }}"</blockquote>
-  {% endfor %}
+  {{ answer(q.answer.answer, q.answer.citations, q.answer.meeting_ids or []) }}
 </div>
 {% endfor %}
 {% endblock %}

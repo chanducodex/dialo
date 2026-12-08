@@ -27,6 +27,23 @@ def test_structured_output_is_returned_and_input_goes_through_stdin():
     assert "TRANSCRIPT" not in " ".join(args)  # meeting text never lands on the command line
 
 
+SECRETS = ("DIALO_MS_CLIENT_SECRET", "DIALO_GRAPH_CLIENT_SECRET", "DIALO_ENGINE_ADMIN_KEY", "ANTHROPIC_API_KEY",
+           "HUBSPOT_TOKEN", "DIALO_ENGINE_KEY", "SOME_FUTURE_SECRET")
+
+
+def test_the_cli_gets_only_what_it_needs_to_run_and_sign_in(monkeypatch):
+    for name in SECRETS:
+        monkeypatch.setenv(name, f"value-of-{name}")
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/home/dialo/.claude")         # the CLI's own sign-in
+    fake = FakeRun(json.dumps({"is_error": False, "structured_output": {"ok": 1}}))
+    ClaudeCliBackend(runner=fake, executable="claude").complete_json(system="s", prompt="p", stdin_text="t", schema={})
+    env = fake.calls[0][1]["env"]
+    assert env["PATH"] == "/usr/bin" and env["CLAUDE_CONFIG_DIR"] == "/home/dialo/.claude"
+    assert not any(name in env for name in SECRETS)
+    assert not any(value.startswith("value-of-") for value in env.values())
+
+
 def test_cli_failure_raises_a_clear_error():
     with pytest.raises(LlmError, match="exit 1"):
         ClaudeCliBackend(runner=FakeRun(returncode=1, stderr="boom")).complete_json(

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Finish setting up Dialo{% endblock %}
+{% block content %}
+{% include "_auth_style.html" %}
+<div class="card narrow">
+  <h1>Finish setting up Dialo</h1>
+  <p class="muted">You signed in with Microsoft as <strong>{{ email }}</strong>. You're the first to sign in, so you'll be
+    Dialo's admin. Enter the one-time setup code from <code>{{ setup_code_path }}</code> on the server.</p>
+  <form method="post" action="/auth/microsoft/setup" class="signin-form">
+    <input type="text" name="setup_code" placeholder="Setup code, e.g. 1A2B-3C4D-5E6F" autocomplete="off" required autofocus aria-label="Setup code">
+    <button class="btn" type="submit">Continue</button>
+  </form>
+  <p class="muted small"><a href="/login">Start again</a></p>
+</div>
+{% endblock %}

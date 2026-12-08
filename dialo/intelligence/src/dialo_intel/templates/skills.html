@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Skills{% endblock %}
+{#- Skills: yours, the team's and the built-in ones, one compact row each with the same icon actions. New skill, Edit
+    and Customize open one drawer (a <dialog> styled as a sheet); Delete asks first in a small modal (static/skills.js).
+    Each of those buttons also submits the "skill-open" form, which asks the server for this page with the drawer or
+    the question already open (?new, ?edit, ?customize, ?delete), so all of it works without script too. -#}
+{% macro sheet_title(mode, subject) -%}
+{%- if mode == "edit" -%}Edit /{{ subject }}{%- elif mode == "customize" -%}Customize /{{ subject }}{%- else -%}New skill{%- endif -%}
+{%- endmacro %}
+{#- What a button that opens the drawer carries, so skills.js fills the drawer in place without asking the server -#}
+{% macro opens(mode, action, s=none) -%}
+data-skill-open="{{ mode }}" data-action="{{ action }}" data-title="{{ sheet_title(mode, s.command if s else '') }}"
+{%- if s %} data-name="{{ s.name }}" data-command="{{ s.command }}" data-body="{{ s.body }}"{% endif %} aria-haspopup="dialog" aria-controls="skill-sheet"
+{%- endmacro %}
+{#- The field a refused save was about is marked invalid and described by the message -#}
+{% macro described(draft, field, hint="") -%}
+{%- set wrong = draft.field == field -%}
+{%- set ids = ((["skill-error"] if wrong else []) + ([hint] if hint else []))|join(" ") -%}
+{%- if ids %} aria-describedby="{{ ids }}"{% endif %}{% if wrong %} aria-invalid="true"{% endif -%}
+{%- endmacro %}
+{#- Row actions: small quiet icon buttons, named for screen readers and shown in a tooltip -#}
+{% macro edit_button(s) -%}
+<button class="btn quiet icon small" type="submit" form="skill-open" name="edit" value="{{ s.id }}" aria-label="Edit /{{ s.command }}" data-tooltip="Edit" data-align="end" {{ opens("edit", "/skills/" ~ s.id ~ "/edit", s) }}>{{ icon("edit") }}</button>
+{%- endmacro %}
+{% macro delete_button(s) -%}
+<button class="btn quiet icon small skill-danger" type="submit" form="skill-open" name="delete" value="{{ s.id }}" aria-label="Delete /{{ s.command }}" data-tooltip="Delete" data-align="end"
+  data-skill-delete data-action="/skills/{{ s.id }}/delete" data-name="{{ s.name }}" data-command="{{ s.command }}" data-scope="{{ s.scope }}" aria-haspopup="dialog" aria-controls="skill-delete">{{ icon("trash") }}</button>
+{%- endmacro %}
+{% macro share_button(s) -%}
+<form method="post" action="/skills/{{ s.id }}/publish" class="inline"><button class="btn quiet icon small" type="submit" aria-label="Share /{{ s.command }} with the team" data-tooltip="Share with the team" data-align="end">{{ icon("users") }}</button></form>
+{%- endmacro %}
+{% macro customize_button(s) -%}
+<button class="btn quiet icon small" type="submit" form="skill-open" name="customize" value="{{ s.command }}" aria-label="Customize /{{ s.command }}" data-tooltip="Customize" data-align="end" {{ opens("customize", "/skills", s) }}>{{ icon("copy") }}</button>
+{%- endmacro %}
+{% macro skill_row(s, note="") -%}
+<li class="skill-row">
+  <div class="skill-main">
+    <div class="skill-title"><code class="skill-cmd">/{{ s.command }}</code><span class="skill-name">{{ s.name }}</span>{% if note %}<span class="pill">{{ note }}</span>{% endif %}</div>
+    <p class="skill-body muted small" title="{{ s.body }}">{{ s.body }}</p>
+  </div>
+  <div class="skill-acts">{{ caller() }}</div>
+</li>
+{%- endmacro %}
+{% block content %}
+{% set own_commands = own|map(attribute="command")|list %}
+{% set team_commands = team|map(attribute="command")|list %}
+<div class="pagehead skills-head">
+  <h1>Skills</h1>
+  <div class="row page-actions">
+    <button class="btn small skill-new" type="submit" form="skill-open" name="new" value="1" {{ opens("new", "/skills") }}>{{ icon("plus") }}<span>New skill</span></button>
+  </div>
+  <p class="muted small skills-intro">Save the way you like a question asked, then run it with a slash: type <code>/</code> in Chat or any Ask box and pick a skill. You can edit the prompt before you send it. Your own skills win over the team's, and the team's over the built-in ones with the same command.</p>
+</div>
+<form id="skill-open" method="get" action="/skills" hidden></form>
+
+<dialog id="skill-sheet" class="sheet" aria-labelledby="skill-sheet-title" data-skill-sheet{{ ' open' if draft.open }}>
+  <div class="sheet-head">
+    <h2 id="skill-sheet-title" data-skill-title>{{ sheet_title(draft.mode, draft.subject) }}</h2>
+    <button class="btn quiet icon small sheet-close" type="submit" form="skill-sheet-dismiss" aria-label="Close">{{ icon("close") }}</button>
+  </div>
+  <form method="post" action="{{ draft.action }}" class="field-form skill-form sheet-form" data-skill-form>
+    <div class="sheet-body">
+      <div class="banner err" role="alert" id="skill-error" data-skill-error{{ ' hidden' if not draft.error }}>{{ draft.error }}</div>
+      <div class="skill-field">
+        <label for="skill-name">Name<input type="text" id="skill-name" name="name" maxlength="60" required autocomplete="off" value="{{ draft.name }}" placeholder="e.g. Pricing objections"{{ described(draft, "name") }}></label>
+      </div>
+      <div class="skill-field">
+        <label for="skill-command">Command<span class="input-group slash-input"><span class="addon" aria-hidden="true">/</span><input type="text" id="skill-command" name="command" maxlength="30" required pattern="[a-z0-9-]{1,30}" autocomplete="off" autocapitalize="none" spellcheck="false" value="{{ draft.command }}" placeholder="e.g. pricing"{{ described(draft, "command", "skill-command-hint") }}></span></label>
+        <p class="muted small" id="skill-command-hint">Lowercase letters, digits and dashes, like <code>deal-risk</code>. Type <code>/</code> and the command in any Ask box to run it.</p>
+      </div>
+      <div class="skill-field">
+        <label for="skill-body">Prompt<textarea id="skill-body" name="body" rows="8" maxlength="{{ max_body }}" required data-ai-assist="skill" placeholder="e.g. List every pricing objection in {period}, with a quote and a suggested answer."{{ described(draft, "body", "skill-body-hint") }}>{{ draft.body }}</textarea></label>
+        <p class="muted small" id="skill-body-hint">Up to {{ max_body }} characters. <code>{meeting}</code>, <code>{account}</code> and <code>{period}</code> are filled in from where you run it; anywhere else they become "{{ defaults.meeting }}", "{{ defaults.account }}" and "{{ defaults.period }}".</p>
+      </div>
+      {% if can_publish %}<label class="skill-switch" data-skill-share{{ ' hidden' if draft.mode == 'edit' }}>
+        <input type="checkbox" role="switch" name="team" aria-labelledby="skill-share-label" aria-describedby="skill-share-hint"{{ ' checked' if draft.team }}>
+        <span class="skill-switch-text"><span id="skill-share-label">Share with the team</span>
+          <span class="muted small" id="skill-share-hint">Everyone can run it; admins can change it.</span></span></label>{% endif %}
+    </div>
+    <div class="sheet-foot">
+      <button class="btn ghost" type="submit" form="skill-sheet-dismiss">Cancel</button>
+      <button class="btn" type="submit">Save</button>
+    </div>
+  </form>
+  <form method="dialog" id="skill-sheet-dismiss"></form>
+</dialog>
+
+<dialog id="skill-delete" class="modal" role="alertdialog" aria-labelledby="skill-delete-title" aria-describedby="skill-delete-text" data-skill-delete-modal{{ ' open' if deleting }}>
+  <form method="post"{% if deleting %} action="/skills/{{ deleting.id }}/delete"{% endif %} data-skill-delete-form>
+    <div class="modal-body">
+      <h2 id="skill-delete-title">Delete <code data-skill-delete-command>/{{ deleting.command if deleting }}</code>?</h2>
+      <p id="skill-delete-text"><strong data-skill-delete-name>{{ deleting.name if deleting }}</strong> will be deleted<span data-skill-delete-team{{ '' if deleting and deleting.scope == 'team' else ' hidden' }}> for everyone on the team</span>. This can't be undone.</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" type="submit" form="skill-delete-dismiss" data-skill-delete-cancel>Cancel</button>
+      <button class="btn danger" type="submit">Delete</button>
+    </div>
+  </form>
+  <form method="dialog" id="skill-delete-dismiss"></form>
+</dialog>
+
+<section class="card skill-group" aria-labelledby="own-title">
+  <div class="skill-group-head"><h2 id="own-title">Your skills</h2>{% if own %}<span class="muted small">{{ own|length }} of {{ max_own }}</span>{% endif %}</div>
+  {% if own %}<ul class="skill-list">
+    {% for s in own %}{% call skill_row(s) %}{{ edit_button(s) }}{% if can_publish and s.command not in team_commands %}{{ share_button(s) }}{% endif %}{{ delete_button(s) }}{% endcall %}
+    {% endfor %}</ul>
+  {% else %}<div class="skill-empty">
+    <p><strong>No skills yet.</strong> <span class="muted">Save a question you ask often, then run it with a slash.</span></p>
+    <button class="btn small skill-new" type="submit" form="skill-open" name="new" value="1" {{ opens("new", "/skills") }}>{{ icon("plus") }}<span>Create your first skill</span></button>
+  </div>{% endif %}
+</section>
+<section class="card skill-group" aria-labelledby="team-title">
+  <div class="skill-group-head"><h2 id="team-title">Team skills</h2><span class="muted small">Everyone can run these{{ "; admins like you can change them" if can_publish }}.</span></div>
+  {% if team %}<ul class="skill-list">
+    {% for s in team %}{% call skill_row(s, "Replaced by yours" if s.command in own_commands else "") %}{% if can_publish %}{{ edit_button(s) }}{{ delete_button(s) }}{% endif %}{% endcall %}
+    {% endfor %}</ul>
+  {% elif can_publish %}<div class="skill-empty">
+    <p><strong>No team skills yet.</strong> <span class="muted">Share one of yours, or create one everyone can run.</span></p>
+    <button class="btn small ghost skill-new" type="submit" form="skill-open" name="new" value="team" {{ opens("new", "/skills") }} data-team="on">{{ icon("plus") }}<span>Create a team skill</span></button>
+  </div>
+  {% else %}<p class="muted small">Your admins haven't shared any yet.</p>{% endif %}
+</section>
+<section class="card skill-group" aria-labelledby="builtin-title">
+  <div class="skill-group-head"><h2 id="builtin-title">Built in</h2><span class="muted small">Customize one to save your own version.</span></div>
+  <ul class="skill-list">
+    {% for s in builtins %}{% call skill_row(s, "Replaced by yours" if s.command in own_commands else ("Replaced by the team's" if s.command in team_commands else "")) %}{{ customize_button(s) }}{% endcall %}
+    {% endfor %}</ul>
+</section>
+{% endblock %}

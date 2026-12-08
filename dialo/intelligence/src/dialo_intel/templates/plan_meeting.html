@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ "Edit the plan" if plan else "Plan a meeting" }}{% endblock %}
+{% block content %}
+<script src="/static/extras.js?v={{ asset_v }}" defer></script>
+<h1>{{ "Edit the planned meeting" if plan else "Plan a meeting" }}</h1>
+<p class="muted">{{ bot_name }} joins at the time you pick and records it, like a meeting from your calendar. Use this for
+  calls that aren't in your calendar.</p>
+<div class="card plan-card">
+  <form method="post" action="{{ '/meetings/%d/plan' % plan.id if plan else '/plan' }}" data-plan>
+    <label class="stack">Title
+      <input type="text" name="title" value="{{ plan.title if plan else '' }}" maxlength="200" required></label>
+    <label class="stack">Date and time (your local time)
+      <input type="datetime-local" name="when" required
+        {% if plan and plan.at %}value="{{ plan.at|local('%Y-%m-%dT%H:%M') }}" data-utc="{{ plan.at.isoformat() }}"{% endif %}></label>
+    <label class="stack">Meeting link
+      <input type="url" name="meeting_url" value="{{ plan.meeting_url if plan else '' }}" placeholder="https://teams.microsoft.com/…" required></label>
+    <input type="hidden" name="tz_offset" value="">
+    <div class="row" style="margin-top:12px">
+      <button class="btn" type="submit">{{ "Save" if plan else "Plan it" }}</button>
+      <a class="small" href="/">Back to meetings</a>
+    </div>
+  </form>
+  {% if plan %}
+  <form method="post" action="/meetings/{{ plan.id }}/plan/cancel" style="margin-top:14px" data-confirm="The notetaker will not join this meeting and the planned meeting is removed. You can plan it again." data-confirm-title="Cancel this planned meeting?" data-confirm-action="Cancel meeting">
+    <button class="linkbtn" style="color:var(--bad)" type="submit">Cancel this meeting</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

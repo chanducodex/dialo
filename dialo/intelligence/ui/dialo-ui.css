@@ -1,0 +1,620 @@
+/* Dialo's controls, built from Basecoat UI 1.4.3 (MIT, shadcn/ui for plain HTML; "vega" style) and compiled by
+   Tailwind CSS 4.3.5 into src/dialo_intel/static/vendor/basecoat/basecoat-dialo.css. Rebuild with `npm run build`.
+
+   Basecoat's recipes (the utility lists in node_modules/basecoat-css/dist/styles/vega.css) are applied to the class
+   names Dialo's pages already use, so markup did not have to change: .btn .ghost .danger .small, .iconbtn, .pill,
+   .banner, .card, .tabs, details.drop, bare form fields. Several Basecoat class names mean something else in Dialo
+   (.card .tabs .item .badge .bubble .empty .label .avatar), so Basecoat's own stylesheet is not loaded as-is. Each
+   block below names the Basecoat selector its recipe comes from; Basecoat's attribute API (data-variant, data-size)
+   works too, for new markup.
+
+   Everything lands in cascade layers (theme, base, components, utilities). Dialo's own stylesheets are unlayered, so
+   a page's own rule always wins over these defaults. Colours come from Dialo's tokens in dialo.css (both themes). */
+
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);   /* only what the recipes @apply */
+/* Basecoat's own structure for the scripted components (static/components.js): imported unchanged */
+@import "./node_modules/basecoat-css/dist/components/popover.css";
+@import "./node_modules/basecoat-css/dist/components/dropdown-menu.css";
+@import "./node_modules/basecoat-css/dist/components/select.css";
+
+/* Dialo's dark theme is <html data-theme="dark"> (theme.js), not Basecoat's html.dark */
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+/* Basecoat's colour names, pointed at Dialo's --ui-* tokens (a separate namespace: Dialo's own --accent is the brand
+   maroon, where shadcn's --accent is a hover grey). */
+@theme inline {
+  --font-sans: Inter, "Segoe UI", Arial, sans-serif;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-4xl: 2rem;
+  --color-background: var(--ui-background);
+  --color-foreground: var(--ui-foreground);
+  --color-card: var(--ui-card);
+  --color-card-foreground: var(--ui-foreground);
+  --color-popover: var(--ui-popover);
+  --color-popover-foreground: var(--ui-foreground);
+  --color-primary: var(--ui-primary);
+  --color-primary-foreground: var(--ui-primary-foreground);
+  --color-secondary: var(--ui-secondary);
+  --color-secondary-foreground: var(--ui-foreground);
+  --color-muted: var(--ui-muted);
+  --color-muted-foreground: var(--ui-muted-foreground);
+  --color-accent: var(--ui-accent);
+  --color-accent-foreground: var(--ui-foreground);
+  --color-destructive: var(--ui-destructive);
+  --color-success: var(--ui-success);
+  --color-warning: var(--ui-warning);
+  --color-border: var(--ui-border);
+  --color-input: var(--ui-input);
+  --color-ring: var(--ui-ring);
+}
+
+/* ---- tokens: Dialo's palette (dialo.css) in Basecoat's roles ------------------------------------------------------ */
+@layer theme {
+  :root {
+    --ui-background: var(--card);
+    --ui-foreground: var(--ink);
+    --ui-card: var(--card);
+    --ui-popover: var(--card);
+    --ui-primary: var(--maroon);             /* the brand maroon */
+    --ui-primary-foreground: #fff;
+    --ui-secondary: var(--pill);
+    --ui-muted: var(--hover);
+    --ui-muted-foreground: var(--grey);
+    --ui-accent: var(--hover);
+    --ui-destructive: var(--bad);
+    --ui-success: var(--ok);
+    --ui-warning: var(--warn);
+    --ui-border: var(--line);
+    --ui-input: #918C85;                     /* field and checkbox edges: 3:1 on cards and on the page */
+    --ui-ring: var(--accent);                /* focus rings: the brand colour, 2 px */
+    --ui-shadow-xs: 0 1px 2px 0 rgb(35 31 32 / 0.05);
+    --ui-shadow-md: 0 4px 6px -1px rgb(35 31 32 / 0.08), 0 2px 4px -2px rgb(35 31 32 / 0.06);
+    --ui-shadow-lg: 0 12px 32px -4px rgb(35 31 32 / 0.16), 0 4px 8px -4px rgb(35 31 32 / 0.08);
+    --ui-ease: cubic-bezier(0.2, 0, 0, 1);
+    --ui-fast: 150ms;
+    /* Lucide icons (ISC) used by the styles themselves: masks, so they take the text colour */
+    --ui-icon-chevron: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>');
+    --ui-icon-check: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>');
+    --ui-icon-search: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>');
+    --ui-icon-spinner: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>');
+    --ui-icon-ok: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>');
+    --ui-icon-alert: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>');
+    --ui-icon-warn: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>');
+    --ui-icon-info: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>');
+    --ui-icon-chevron-right: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>');
+    --check-icon: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%23821719" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>');
+    --ui-icon-x: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>');
+    /* drawn in a field's background, so in a fixed colour per theme (--grey) */
+    --ui-select-chevron: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%236D6E71" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>');
+    --ui-search-glyph: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%236D6E71" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>');
+  }
+  :root[data-theme="dark"] {
+    --ui-primary: #A8292D;                   /* the maroon, lifted so a filled button stands off the dark page */
+    --ui-input: #6E6A66;
+    --ui-shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+    --ui-shadow-md: 0 4px 8px -2px rgb(0 0 0 / 0.45);
+    --ui-shadow-lg: 0 16px 40px -6px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.04);
+    --ui-select-chevron: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%23A3A1A0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>');
+    --check-icon: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%23E0787A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>');
+    --ui-search-glyph: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%23A3A1A0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>');
+  }
+}
+
+/* ---- base: what Tailwind's preflight would give controls, and nothing else (Dialo keeps its own element styles) ---- */
+@layer base {
+  button, input, select, textarea, optgroup { font: inherit; letter-spacing: inherit; color: inherit; }
+  ::placeholder { color: var(--ui-muted-foreground); opacity: 1; }
+  :disabled { cursor: not-allowed; }
+  [role="button"]:not(:disabled), button:not(:disabled), summary { cursor: pointer; }
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  }
+}
+
+@layer components {
+  /* ---- Button: Basecoat .btn ------------------------------------------------------------------------------------
+     Dialo's names: .btn (primary), .btn.ghost (Basecoat "outline"), .btn.danger ("destructive"), .btn.small ("sm").
+     New ones: .btn.secondary, .btn.quiet ("ghost": no border until hovered), .btn.icon (square), .btn.link.
+     Busy: aria-busy="true" shows a spinner (ui.js sets it while a form submits). */
+  .btn {
+    @apply relative inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-transparent
+           bg-clip-padding px-3 text-[13px] leading-none font-semibold whitespace-nowrap no-underline select-none
+           transition-[color,background-color,border-color,box-shadow,opacity,translate] duration-150
+           has-[>svg:first-child]:ps-2.5 has-[>svg:last-child]:pe-2.5
+           active:not-aria-[haspopup]:translate-y-px
+           disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50
+           [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4;
+    transition-timing-function: var(--ui-ease);
+    cursor: pointer;
+  }
+  .btn:where(:not(.ghost, .danger, .secondary, .quiet, .link, [data-variant])),
+  .btn[data-variant='primary'] {
+    @apply bg-primary text-primary-foreground shadow-[var(--ui-shadow-xs)] hover:bg-primary/88 active:bg-primary/80;
+  }
+  .btn:is(.ghost, [data-variant='outline']) {
+    @apply border-border bg-background text-foreground shadow-[var(--ui-shadow-xs)] hover:bg-muted hover:border-input/50
+           active:bg-[color-mix(in_oklab,var(--ui-muted),var(--ui-foreground)_6%)]
+           aria-expanded:bg-muted dark:bg-input/10 dark:hover:bg-input/25;
+  }
+  .btn:is(.secondary, [data-variant='secondary']) {
+    @apply bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklab,var(--ui-secondary),var(--ui-foreground)_6%)]
+           aria-expanded:bg-secondary;
+  }
+  .btn:is(.quiet, [data-variant='ghost']) {
+    @apply bg-transparent text-foreground hover:bg-muted aria-expanded:bg-muted dark:hover:bg-muted/70;
+  }
+  .btn:is(.danger, [data-variant='destructive']) {
+    @apply bg-destructive/10 text-destructive hover:bg-destructive/18 active:bg-destructive/24
+           focus-visible:outline-destructive dark:bg-destructive/20 dark:hover:bg-destructive/30;
+  }
+  .btn:is(.danger.solid, [data-variant='destructive'][data-solid]) {
+    @apply bg-destructive text-white hover:bg-destructive/90;
+  }
+  .btn:is(.link, [data-variant='link']) {
+    @apply h-auto bg-transparent px-0 text-primary underline-offset-4 hover:underline dark:text-[var(--accent)];
+  }
+  .btn:is(.small, [data-size='sm']) {
+    @apply h-7 gap-1 rounded-[6px] px-2.5 text-xs has-[>svg:first-child]:ps-2 has-[>svg:last-child]:pe-2
+           [&_svg:not([class*='size-'])]:size-3.5;
+  }
+  .btn[data-size='xs'] {
+    @apply h-6 gap-1 rounded-sm px-2 text-xs [&_svg:not([class*='size-'])]:size-3;
+  }
+  .btn[data-size='lg'] {
+    @apply h-9 px-4 text-sm;
+  }
+  .btn:is(.icon, [data-size='icon']) { @apply size-8 px-0; }
+  .btn:is(.icon.small, [data-size='icon-sm']) { @apply size-7 px-0; }
+
+  /* the busy state: a spinner before the label, the button keeps its size and stops taking clicks */
+  .btn[aria-busy='true'] {
+    @apply pointer-events-none;
+    cursor: progress;
+  }
+  .btn[aria-busy='true']::before {
+    content: "";
+    width: 1rem; height: 1rem; flex: none;
+    background: currentColor;
+    -webkit-mask: var(--ui-icon-spinner) center / contain no-repeat;
+    mask: var(--ui-icon-spinner) center / contain no-repeat;
+    animation: ui-spin 0.7s linear infinite;
+  }
+  .btn[aria-busy='true'] > svg { display: none; }
+  [aria-busy='true']:not(.btn):is(button, summary) { cursor: progress; opacity: 0.6; }
+
+  /* Dialo's square icon button (header, menus): Basecoat .btn[data-variant=outline][data-size=icon] */
+  .iconbtn {
+    @apply relative inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-border bg-background
+           text-foreground shadow-[var(--ui-shadow-xs)] transition-[color,background-color,border-color,translate] duration-150
+           hover:bg-muted active:translate-y-px dark:bg-input/10 dark:hover:bg-input/25 [&_svg]:pointer-events-none;
+    cursor: pointer;
+    text-decoration: none;
+  }
+
+  /* An inline action that reads as a link */
+  .linkbtn {
+    @apply inline bg-transparent p-0 font-medium text-[var(--accent)] underline decoration-[color-mix(in_oklab,currentColor,transparent_55%)]
+           underline-offset-2 transition-colors duration-150 hover:decoration-current disabled:opacity-50;
+    border: 0;
+    cursor: pointer;
+  }
+
+  /* ---- Fields: Basecoat .input, .textarea, select.select ------------------------------------------------------- */
+  :where(input:not([type]), input[type='text'], input[type='email'], input[type='password'], input[type='number'],
+         input[type='search'], input[type='url'], input[type='tel'], input[type='date'], input[type='time'],
+         input[type='datetime-local'], input[type='month'], input[type='week']),
+  :where(textarea), :where(select:not([multiple], [size])), :where(input[type='file']) {
+    @apply min-w-0 rounded-md border border-input bg-background px-3 text-base text-foreground
+           transition-[color,border-color,box-shadow,background-color] duration-150 outline-none md:text-sm
+           hover:border-[color-mix(in_oklab,var(--ui-input),var(--ui-foreground)_35%)]
+           focus-visible:border-ring
+           disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-60
+           aria-invalid:border-destructive dark:bg-input/10;
+  }
+  :where(input:not([type]), input[type='text'], input[type='email'], input[type='password'], input[type='number'],
+         input[type='search'], input[type='url'], input[type='tel'], input[type='date'], input[type='time'],
+         input[type='datetime-local'], input[type='month'], input[type='week']),
+  :where(select:not([multiple], [size])) {
+    @apply h-8 py-0;
+  }
+  :where(textarea) {
+    @apply min-h-20 py-2 leading-normal;
+    resize: vertical;
+  }
+  :where(input, textarea)[readonly] { background-color: color-mix(in oklab, var(--ui-muted), transparent 40%); }
+  /* a field the person has tried to fill wrongly (HTML required / pattern / type), or that the server refused */
+  :where(input, textarea, select):user-invalid { border-color: var(--ui-destructive); }
+  :where(input, textarea, select):is(:user-invalid, [aria-invalid='true']):focus-visible {
+    outline-color: var(--ui-destructive);
+  }
+
+  /* Native select: Basecoat select.select (appearance none, Lucide chevron) */
+  :where(select:not([multiple], [size])) {
+    @apply appearance-none pe-9;
+    background-image: var(--ui-select-chevron);
+    background-repeat: no-repeat;
+    background-position: right 0.625rem center;
+    background-size: 1rem;
+    cursor: pointer;
+  }
+  select:not([multiple], [size]) option, select optgroup { background: Canvas; color: CanvasText; }
+
+  /* Search boxes: a Lucide magnifier inside the field */
+  :where(input[type='search']) {
+    padding-inline-start: 2.25rem;
+    background-image: var(--ui-search-glyph);
+    background-repeat: no-repeat;
+    background-position: 0.75rem center;
+    background-size: 1rem;
+  }
+  :where(input[type='search'])::-webkit-search-cancel-button { cursor: pointer; }
+
+  /* File inputs: Basecoat .input[type=file] with the button drawn as a small secondary button */
+  :where(input[type='file']) {
+    @apply h-auto py-1 ps-1 text-sm text-muted-foreground;
+    max-width: 100%;
+    cursor: pointer;
+  }
+  :where(input[type='file'])::file-selector-button {
+    @apply me-3 h-6 rounded-sm border-0 bg-secondary px-3 text-[13px] font-semibold text-foreground
+           transition-colors duration-150;
+    cursor: pointer;
+  }
+  :where(input[type='file']):hover::file-selector-button {
+    background: color-mix(in oklab, var(--ui-secondary), var(--ui-foreground) 7%);
+  }
+
+  /* Checkbox: Basecoat .input[type=checkbox] */
+  :where(input[type='checkbox']:not([role='switch'])) {
+    @apply relative inline-grid size-4 shrink-0 appearance-none place-content-center rounded-[4px] border border-input
+           bg-background align-[-0.2em] transition-[background-color,border-color,box-shadow] duration-150
+           checked:border-primary checked:bg-primary checked:text-primary-foreground
+           hover:not-checked:border-[color-mix(in_oklab,var(--ui-input),var(--ui-foreground)_35%)]
+           disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/10 dark:checked:bg-primary;
+    margin: 0 0.125rem 0 0;
+    cursor: pointer;
+  }
+  :where(input[type='checkbox']:not([role='switch'])):checked::after {
+    content: "";
+    width: 0.75rem; height: 0.75rem;
+    background: currentColor;
+    -webkit-mask: var(--ui-icon-check) center / contain no-repeat;
+    mask: var(--ui-icon-check) center / contain no-repeat;
+  }
+  :where(input[type='checkbox']:not([role='switch'])):indeterminate {
+    @apply border-primary bg-primary text-primary-foreground;
+  }
+  :where(input[type='checkbox']:not([role='switch'])):indeterminate::after {
+    content: ""; width: 0.5rem; height: 2px; background: currentColor; border-radius: 1px;
+  }
+
+  /* Radio: Basecoat .input[type=radio] */
+  :where(input[type='radio']) {
+    @apply relative inline-grid size-4 shrink-0 appearance-none place-content-center rounded-full border border-input
+           bg-background align-[-0.2em] transition-[background-color,border-color] duration-150
+           checked:border-primary checked:bg-primary disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/10
+           dark:checked:bg-primary;
+    margin: 0 0.125rem 0 0;
+    cursor: pointer;
+  }
+  :where(input[type='radio']):checked::before {
+    content: ""; width: 0.375rem; height: 0.375rem; border-radius: 9999px; background: var(--ui-primary-foreground);
+  }
+
+  /* Switch: Basecoat .input[type=checkbox][role=switch] */
+  :where(input[type='checkbox'][role='switch']) {
+    @apply relative inline-flex h-5 w-9 shrink-0 appearance-none items-center rounded-full border border-transparent
+           bg-input p-0.5 align-middle transition-colors duration-150 checked:bg-primary
+           disabled:cursor-not-allowed disabled:opacity-50;
+    cursor: pointer;
+  }
+  :where(input[type='checkbox'][role='switch'])::before {
+    content: "";
+    @apply block size-4 rounded-full bg-white shadow-[0_1px_2px_rgb(0_0_0/0.25)] transition-transform duration-150;
+  }
+  :where(input[type='checkbox'][role='switch']):checked::before { @apply translate-x-4; }
+
+  /* Labels, help and errors: Basecoat .label (as .field-label: Dialo's .label is its own), .field [role=alert] */
+  .field-label { @apply text-sm leading-snug font-semibold text-foreground; }
+  .help, .field-help { @apply mt-1.5 block text-[13px] leading-snug font-normal text-muted-foreground; }
+  .field-error { @apply mt-1.5 flex items-start gap-1.5 text-[13px] leading-snug font-medium text-destructive; }
+  .field-error::before {
+    content: ""; width: 0.875rem; height: 0.875rem; flex: none; margin-top: 0.125rem; background: currentColor;
+    -webkit-mask: var(--ui-icon-alert) center / contain no-repeat;
+    mask: var(--ui-icon-alert) center / contain no-repeat;
+  }
+  .field-error[hidden] { display: none; }
+
+  /* Input group: Basecoat .input-group (a field and its button in one frame) */
+  .input-group {
+    @apply flex h-8 w-full min-w-0 items-center rounded-md border border-input bg-background
+           transition-[border-color,box-shadow] duration-150 focus-within:border-ring dark:bg-input/10;
+  }
+  .input-group:focus-within { outline: 2px solid var(--ui-ring); outline-offset: 0; }
+  .input-group > :is(input, select) {
+    @apply h-full min-w-0 flex-1 rounded-none border-0 bg-transparent shadow-none outline-none;
+    outline: none !important;
+  }
+  .input-group > .addon { @apply flex h-full items-center ps-3 text-sm text-muted-foreground; }
+  .input-group > .addon + input { @apply ps-1; }
+  .input-group > .btn { @apply me-[3px] h-6 rounded-[5px] px-2.5 shadow-none; }
+
+  /* ---- Segmented control: Basecoat .tabs > [role=tablist] (default variant) ------------------------------------ */
+  .segmented, .seg-switch, .ws-switch {
+    @apply inline-flex h-8 items-center gap-0.5 rounded-lg bg-muted p-[3px] align-middle;
+  }
+  .segmented > :is(a, button, label), .seg-switch > a, .ws-switch > a {
+    @apply inline-flex h-full items-center justify-center gap-1.5 rounded-md border border-transparent bg-transparent px-2.5 text-[13px]
+           font-semibold whitespace-nowrap text-muted-foreground no-underline transition-[color,background-color,box-shadow]
+           duration-150 hover:text-foreground;
+    cursor: pointer;
+  }
+  .segmented > :is(a, button, label):is(.on, [aria-current], [aria-pressed='true'], [aria-selected='true'], :has(:checked)),
+  .seg-switch > a.on, .ws-switch > a.on {
+    @apply bg-background text-foreground shadow-[var(--ui-shadow-xs)] dark:border-input/40 dark:bg-input/25;
+  }
+  .segmented > label > input { @apply sr-only; }
+  :is(.segmented, .seg-switch, .ws-switch).small { @apply h-7; }
+  :is(.segmented, .seg-switch, .ws-switch).small > :is(a, button, label) { @apply px-2 text-xs; }
+
+  /* ---- Tabs: Basecoat .tabs > [role=tablist][data-variant=line] ------------------------------------------------- */
+  .tabs > button, .tabs > [role='tab'] {
+    @apply relative inline-flex items-center gap-1.5 border-0 bg-transparent px-3 py-2 text-[13px] font-semibold
+           whitespace-nowrap text-muted-foreground transition-colors duration-150 hover:text-foreground;
+    cursor: pointer;
+  }
+  .tabs > :is(button, [role='tab'])::after {
+    content: ""; position: absolute; inset-inline: 0.5rem; bottom: -1px; height: 2px; border-radius: 2px;
+    background: var(--ui-primary); opacity: 0; transition: opacity var(--ui-fast) var(--ui-ease);
+  }
+  .tabs > :is(button, [role='tab'])[aria-selected='true'] { @apply text-foreground; }
+  .tabs > :is(button, [role='tab'])[aria-selected='true']::after { opacity: 1; }
+  [data-theme='dark'] .tabs > :is(button, [role='tab'])::after { background: var(--accent); }
+  .tabs > :is(button, [role='tab']):focus-visible { outline-offset: -2px; border-radius: var(--radius-md); }
+
+  /* ---- Menus: details.drop > .panel, Basecoat .dropdown-menu > [data-popover] [role=menuitem] ------------------ */
+  .drop > .panel {
+    @apply bg-popover text-popover-foreground rounded-lg border border-border p-1 text-sm shadow-[var(--ui-shadow-lg)];
+    transform-origin: top right;
+  }
+  .drop > .panel.panel-left { transform-origin: top left; }
+  .drop[open] > .panel { animation: ui-pop var(--ui-fast) var(--ui-ease); }
+  .drop > .panel :is(a, button.item) {
+    @apply flex w-full items-center gap-2 rounded-sm bg-transparent px-2 py-1.5 text-start text-[13px] font-normal text-foreground
+           no-underline transition-colors duration-100 hover:bg-accent focus-visible:bg-accent
+           [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground;
+    border: 0;
+    background-clip: padding-box;
+    cursor: pointer;
+  }
+  .drop > .panel :is(a, button.item):focus-visible { outline-offset: -2px; }
+  .drop > .panel :is(a, button.item):is(:disabled, [aria-disabled='true']) { @apply pointer-events-none opacity-50; }
+  .drop > .panel :is(.danger-item, [data-variant='destructive']) {
+    @apply text-destructive hover:bg-destructive/10 focus-visible:bg-destructive/10 dark:hover:bg-destructive/20
+           [&_svg]:text-destructive;
+  }
+  .drop > .panel .menu-label { @apply px-2 pt-2 pb-1 text-xs font-semibold text-muted-foreground; }
+  .drop > .panel hr, .drop > .panel [role='separator'] { @apply -mx-1 my-1 h-px border-0 bg-border; }
+
+  /* ---- Popover, Dropdown Menu, Select: Basecoat [data-popover], .dropdown-menu, .select (vega recipes) -------------
+     The scripted versions of Dialo's <details> menus and <select>s (static/components.js). */
+  [data-popover] {
+    @apply bg-popover text-popover-foreground rounded-lg border border-border p-1 text-sm shadow-[var(--ui-shadow-lg)];
+    transform-origin: top right;
+  }
+  [data-popover]:not([data-align='end']) { transform-origin: top left; }
+  .dropdown-menu > [data-popover] { @apply gap-0 overflow-x-hidden overflow-y-auto p-1; }
+  .dropdown-menu [role='menu'] { @apply flex flex-col outline-none; }
+  .dropdown-menu [role='menu'] :is([role='group'], form) { @apply flex flex-col; }
+  .dropdown-menu [role^='menuitem'] {
+    @apply flex w-full items-center gap-2 rounded-sm bg-transparent px-2 py-1.5 text-start text-[13px] font-normal text-foreground
+           no-underline [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground;
+    border: 0;
+    cursor: default;
+  }
+  .dropdown-menu [role^='menuitem'].active { @apply bg-accent text-accent-foreground; }
+  .dropdown-menu :is(.danger-item, [data-variant='destructive'])[role^='menuitem'] { @apply text-destructive [&_svg]:text-destructive; }
+  .dropdown-menu :is(.danger-item, [data-variant='destructive'])[role^='menuitem'].active { @apply bg-destructive/10 dark:bg-destructive/20; }
+  .dropdown-menu [role='heading'] { @apply px-2 pt-2 pb-1 text-xs font-semibold text-muted-foreground; }
+  .dropdown-menu [role='separator'] { @apply -mx-1 my-1 h-px border-0 bg-border; }
+  .popover > [data-popover] { @apply p-3.5; }
+
+  .select:not(select) { @apply max-w-full align-middle; }
+  .select.fill { @apply flex w-full; }
+  .select.fill > button { @apply w-full; }
+  .select:not(select) > button {
+    @apply h-8 max-w-full min-w-0 gap-1.5 rounded-md border border-input bg-background ps-3 pe-2 text-base text-foreground
+           transition-[color,border-color,box-shadow,background-color] duration-150 md:text-sm
+           hover:border-[color-mix(in_oklab,var(--ui-input),var(--ui-foreground)_35%)] aria-expanded:border-ring
+           aria-invalid:border-destructive dark:bg-input/10;
+    cursor: pointer;
+  }
+  .select:not(select) > button > svg { @apply size-4 text-muted-foreground transition-transform duration-150; }
+  .select:not(select) > button[aria-expanded='true'] > svg { @apply rotate-180; }
+  .select:not(select) [data-popover] { @apply max-h-72 p-1; }
+  .select:not(select) [role='listbox'] { @apply scroll-py-1; }
+  .select:not(select) [role='option'] { @apply gap-2 rounded-sm py-1.5 ps-2 pe-8 text-[13px]; cursor: default; }
+  .select:not(select) [role='option'].active { @apply bg-accent text-accent-foreground; }
+  .select:not(select) [role='option'][aria-selected='true'] { @apply font-semibold; }
+  .select:not(select) [role='heading'] { @apply px-2 py-1.5 text-xs font-semibold text-muted-foreground; }
+  .select:not(select) [role='group'] { @apply scroll-my-1; }
+
+  /* ---- Dialogs: Basecoat .dialog > * ----------------------------------------------------------------------------- */
+  dialog.palette > .palette-box, .dialog-box {
+    @apply bg-popover text-popover-foreground rounded-xl border border-border shadow-[var(--ui-shadow-lg)];
+  }
+  dialog.palette[open] > .palette-box { animation: ui-dialog-in 160ms var(--ui-ease); }
+  dialog.palette::backdrop { background: rgb(15 12 12 / 0.45); backdrop-filter: blur(2px); }
+  dialog.palette[open]::backdrop { animation: ui-fade-in 160ms var(--ui-ease); }
+
+  /* ---- Table: Basecoat .table ------------------------------------------------------------------------------------ */
+  :where(table) { @apply w-full border-collapse text-sm; font-variant-numeric: tabular-nums; }
+  :where(th) {
+    @apply h-10 border-b border-border px-3 text-start align-middle text-[13px] font-semibold whitespace-nowrap
+           text-muted-foreground;
+  }
+  :where(td) { @apply border-b border-border px-3 py-2.5 align-middle; }
+  :where(tbody tr) { @apply transition-colors duration-100; }
+  :where(tbody tr):hover > td { background: color-mix(in oklab, var(--ui-muted), transparent 35%); }
+  :where(tbody tr:last-child) > td { border-bottom-color: transparent; }
+  /* Header rows stay in view while a long table scrolls with the page (frame.js marks the boxes that fit: data-fits) */
+  :where(.table-scroll[data-fits]) > table > :is(thead > tr:first-child, tbody:first-child > tr:first-child) > th {
+    position: sticky; top: var(--top, 0px); z-index: 2; background: var(--ui-card);
+    box-shadow: inset 0 -1px 0 var(--ui-border);
+  }
+  :where(th, td):is(.num, [data-num]) { text-align: end; font-variant-numeric: tabular-nums; }
+
+  /* ---- Badge: Basecoat .badge on Dialo's .pill -------------------------------------------------------------------- */
+  .pill {
+    /* inline-block, not flex: a long pill keeps its start and ends in "…" (responsive.css) */
+    @apply inline-block h-5 max-w-full rounded-4xl border border-transparent px-2 align-middle text-xs leading-[18px]
+           font-semibold whitespace-nowrap no-underline transition-colors duration-150
+           [&>svg]:me-0.5 [&>svg]:inline-block [&>svg]:size-3 [&>svg]:align-[-2px];
+    background: var(--ui-secondary);
+    color: var(--ui-foreground);
+  }
+  .pill.hot { @apply bg-primary text-primary-foreground; }
+  .pill.good { background: color-mix(in oklab, var(--ui-success) 13%, transparent); color: var(--ui-success); }
+  .pill.warn { background: color-mix(in oklab, var(--ui-warning) 15%, transparent);
+               color: color-mix(in oklab, var(--ui-warning) 78%, var(--ui-foreground)); }
+  .pill.bad { @apply bg-destructive/10 text-destructive dark:bg-destructive/20; }
+  .pill.outline { @apply border-border bg-transparent text-foreground; }
+  a.pill:hover { filter: brightness(0.96); }
+
+  /* ---- Alert: Basecoat .alert on Dialo's .banner ------------------------------------------------------------------
+     A block, not a flex row, so text with links in it flows as text. The icon is drawn by the style; ui.js adds the
+     close button (.dismissible). */
+  .banner {
+    @apply relative block rounded-lg border py-3 ps-10 pe-4 text-sm leading-normal;
+    border-color: color-mix(in oklab, currentColor 22%, transparent);
+    background: var(--ui-card);
+    color: var(--ui-foreground);
+    animation: ui-drop-in 220ms var(--ui-ease);
+  }
+  .banner::before {
+    content: ""; position: absolute; left: 0.875rem; top: 0.9375rem; width: 1rem; height: 1rem; background: currentColor;
+    -webkit-mask: var(--ui-icon-info) center / contain no-repeat;
+    mask: var(--ui-icon-info) center / contain no-repeat;
+  }
+  .banner.ok { color: var(--ui-success); background: color-mix(in oklab, var(--ui-success) 8%, var(--ui-card)); }
+  .banner.ok::before { -webkit-mask-image: var(--ui-icon-ok); mask-image: var(--ui-icon-ok); }
+  .banner:is(.err, .bad) { color: var(--ui-destructive); background: color-mix(in oklab, var(--ui-destructive) 7%, var(--ui-card)); }
+  .banner:is(.err, .bad)::before { -webkit-mask-image: var(--ui-icon-alert); mask-image: var(--ui-icon-alert); }
+  .banner.warn { color: color-mix(in oklab, var(--ui-warning) 78%, var(--ui-foreground));
+                 background: color-mix(in oklab, var(--ui-warning) 9%, var(--ui-card)); }
+  .banner.warn::before { -webkit-mask-image: var(--ui-icon-warn); mask-image: var(--ui-icon-warn); }
+  .banner.dismissible { @apply pe-11; }
+  .banner > .banner-close {
+    @apply absolute top-2 right-2 inline-flex size-7 items-center justify-center rounded-md border-0 bg-transparent
+           p-0 opacity-60 transition-[opacity,background-color] duration-150
+           hover:bg-[color-mix(in_oklab,currentColor_12%,transparent)] hover:opacity-100;
+    color: inherit;
+    cursor: pointer;
+  }
+  .banner > .banner-close::before {
+    content: ""; width: 0.875rem; height: 0.875rem; background: currentColor;
+    -webkit-mask: var(--ui-icon-x) center / contain no-repeat;
+    mask: var(--ui-icon-x) center / contain no-repeat;
+  }
+  .banner.leaving { animation: ui-fade-out 180ms var(--ui-ease) forwards; }
+
+  /* A success message after a form: Basecoat .toast, bottom right, gone after a few seconds (ui.js) */
+  .banner.flash {
+    position: fixed; z-index: 60; right: 1.25rem; bottom: 1.25rem; width: min(380px, calc(100vw - 2.5rem));
+    margin: 0;
+    @apply rounded-xl border-border bg-popover py-3.5 text-foreground shadow-[var(--ui-shadow-lg)];
+    animation: ui-toast-in 260ms var(--ui-ease);
+  }
+  .banner.flash::before { color: var(--ui-success); }
+  .banner.flash.leaving { animation: ui-toast-out 200ms var(--ui-ease) forwards; }
+
+  /* ---- Card: Basecoat .card (the look; Dialo's cards keep their own inner layout) ------------------------------ */
+  .card {
+    @apply rounded-xl border border-border bg-card text-card-foreground shadow-[var(--ui-shadow-xs)];
+  }
+
+  /* ---- Empty state: Basecoat .empty (as .empty-state, since Dialo's .empty is its own) ----------------------- */
+  .empty-state {
+    @apply flex flex-col items-center justify-center gap-1.5 px-6 py-10 text-center text-sm text-balance;
+  }
+  .empty-icon, .empty-state > figure {
+    @apply mx-auto mb-2 flex size-10 items-center justify-center rounded-lg bg-muted text-foreground [&_svg]:size-5;
+  }
+  .empty-state.compact { @apply py-5; }
+  .empty-state > :is(h2, h3, strong, .empty-title) { @apply m-0 text-base font-semibold text-foreground; }
+  .empty-state > p { @apply m-0 max-w-[62ch] text-muted-foreground; }
+  .empty-state > :is(.btn, .row, form) { @apply mt-3; }
+
+  /* ---- Folded sections: Basecoat .collapsible / .accordion summary, a Lucide chevron that turns (not where the
+     summary draws its own icon first) -------------------------------------------------------------------------- */
+  :where(details:not(.drop, .fold, .comment-actions details)) > summary:not(.btn, .iconbtn, :has(> svg:first-child)) { list-style: none; }
+  :where(details:not(.drop, .fold, .comment-actions details)) > summary:not(.btn, .iconbtn, :has(> svg:first-child))::-webkit-details-marker { display: none; }
+  :where(details:not(.drop, .fold, .comment-actions details)) > summary:not(.btn, .iconbtn, :has(> svg:first-child))::before {
+    content: ""; display: inline-block; width: 1rem; height: 1rem; margin-inline-end: 0.375rem; vertical-align: -0.2em;
+    background: currentColor; opacity: 0.65;
+    -webkit-mask: var(--ui-icon-chevron-right) center / contain no-repeat;
+    mask: var(--ui-icon-chevron-right) center / contain no-repeat;
+    transition: rotate var(--ui-fast) var(--ui-ease);
+  }
+  :where(details[open]:not(.drop, .fold, .comment-actions details)) > summary:not(.btn, .iconbtn, :has(> svg:first-child))::before { rotate: 90deg; }
+
+  /* ---- Kbd: Basecoat .kbd --------------------------------------------------------------------------------------- */
+  :where(kbd) {
+    @apply inline-flex h-5 min-w-5 items-center justify-center gap-1 rounded-sm border border-border bg-muted px-1
+           font-sans text-xs font-medium text-muted-foreground;
+    box-shadow: inset 0 -1px 0 var(--ui-border);
+  }
+
+  /* ---- Skeleton: Basecoat .skeleton ----------------------------------------------------------------------------- */
+  .skeleton {
+    @apply block rounded-md bg-muted;
+    animation: ui-pulse 1.6s ease-in-out infinite;
+  }
+
+  /* ---- Tooltip: Basecoat [data-tooltip] --------------------------------------------------------------------------
+     Drawn only while hovered or focused (so it never widens the page), after a short pause. */
+  [data-tooltip] { position: relative; }
+  [data-tooltip]::after {
+    content: attr(data-tooltip);
+    display: none; position: absolute; z-index: 70; left: 50%; bottom: calc(100% + 6px); translate: -50% 0;
+    @apply pointer-events-none w-max max-w-xs rounded-md bg-foreground px-2.5 py-1 text-xs leading-normal font-medium
+           whitespace-nowrap text-background shadow-[var(--ui-shadow-md)];
+    --ui-tip-from: 0 4px;
+  }
+  [data-tooltip][data-side='bottom']::after { bottom: auto; top: calc(100% + 6px); --ui-tip-from: 0 -4px; }
+  [data-tooltip][data-align='end']::after { left: auto; right: 0; translate: 0 0; }
+  [data-tooltip][data-align='start']::after { left: 0; translate: 0 0; }
+  [data-tooltip]:is(:hover, :focus-visible)::after {
+    display: block;
+    animation: ui-tip 120ms var(--ui-ease) 350ms both;
+  }
+  [data-tooltip][aria-expanded='true']::after, details[open] > [data-tooltip]::after { display: none; }
+  @media (hover: none) { [data-tooltip]:hover::after { display: none; } }
+
+  /* ---- Copy buttons: a short "Copied" state (dialo.js) -------------------------------------------------------- */
+  [data-copied='true'] { color: var(--ui-success) !important; }
+}
+
+@layer utilities {
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap; border-width: 0;
+  }
+}
+
+@keyframes ui-spin { to { rotate: 360deg; } }
+@keyframes ui-tip { from { opacity: 0; transform: translate(var(--ui-tip-from)) scale(0.97); } }
+@keyframes ui-pulse { 50% { opacity: 0.55; } }
+@keyframes ui-pop { from { opacity: 0; scale: 0.96; translate: 0 -4px; } }
+@keyframes ui-dialog-in { from { opacity: 0; scale: 0.97; translate: 0 6px; } }
+@keyframes ui-fade-in { from { opacity: 0; } }
+@keyframes ui-fade-out { to { opacity: 0; } }
+@keyframes ui-drop-in { from { opacity: 0; translate: 0 -6px; } }
+@keyframes ui-toast-in { from { opacity: 0; translate: 0 16px; scale: 0.98; } }
+@keyframes ui-toast-out { to { opacity: 0; translate: 0 12px; } }

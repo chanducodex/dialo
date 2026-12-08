@@ -49,6 +49,15 @@ class EngineAdmin:
             raise EngineAdminError("Dialo's account service returned an account without an id.")
         return account
 
+    def create_new_user(self, email: str) -> dict | None:
+        """A brand-new account, or None when the email already had one (the engine answers 201 only for a new
+        account). For an address nobody has proven yet: it must never be handed someone's existing meetings."""
+        response = self._call("POST", "/admin/users", json={"email": email})
+        account = self._json(response, "create the account")
+        if not isinstance(account.get("id"), int):
+            raise EngineAdminError("Dialo's account service returned an account without an id.")
+        return account if response.status_code == 201 else None
+
     def user(self, user_id: int) -> dict | None:
         response = self._call("GET", f"/admin/users/{int(user_id)}")
         return None if response.status_code == 404 else self._json(response, "read the account")

@@ -1,0 +1,15 @@
+/* notify: owned by the emails builder */
+.email-status { border-left:4px solid var(--warn); }
+.email-status.ok { border-left-color:var(--ok); }
+.email-kinds { margin:0; padding-left:18px; }
+.email-kinds li { margin:0 0 8px; }
+.email-frame { border-radius:12px; overflow:hidden; margin:16px 0; }
+.email-draft { white-space:pre-wrap; font-family:inherit; font-size:14px; line-height:1.5; margin:0 0 10px; }
+.style-form label { display:block; font-size:13px; font-weight:600; margin:0 0 10px; }
+.style-form input:not([type=checkbox]), .style-form textarea, .style-form select { display:block; width:100%; margin-top:4px; font-weight:400; }
+/* AI notes: the recap sections */
+span.chip { display:inline-block; font-size:10px; font-weight:700; letter-spacing:.4px; color:var(--accent); background:var(--accent-soft);
+        border-radius:999px; padding:1px 8px; margin-left:6px; vertical-align:middle; }
+.notes-sections .card ul { margin:0; padding-left:18px; }
+.notes-sections .card li { margin:0 0 6px; }
+.seller { color:var(--grey); font-weight:400; }

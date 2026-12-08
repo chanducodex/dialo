@@ -1,0 +1,5 @@
+/* "This week: what changed": the card at the top of the weekly digest and the dashboard. */
+.week-story h2 { margin:0; }
+.week-story-list { margin:8px 0 0; padding-left:20px; }
+.week-story-sentence { margin:4px 0; line-height:1.45; }
+.week-story [data-week-story-status] { margin:8px 0 0; }

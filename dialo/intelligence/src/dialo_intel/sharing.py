@@ -1,15 +1,21 @@
 """Who was in a meeting: everyone who was part of a meeting may open its recording and notes.
 
-The engine keeps one meeting row per account. A person was part of a colleague's recorded meeting
-when the calendar invite lists their email, or when one of their own rows (from their calendar, or
-because they sent the notetaker) has the same platform and meeting id at about the same time. The time matters: a recurring Teams meeting keeps the
-same join link for every occurrence, and being in one occurrence must not open all the others.
+The engine keeps one meeting row per account. A person was part of a colleague's recorded meeting only
+by facts the person doesn't control:
+- the recorder's own invite lists the person's email (`invited`), for accounts an admin added, or
+- the person's own notetaker was admitted to the same meeting (same platform and meeting id, about the
+  same time, and its history has an "active" step: `was_in`).
+
+The person's own calendar is never proof: anyone can save an event with any meeting link, time and guests.
+The time matters too: a recurring Teams meeting keeps the same join link for every occurrence, and being in
+one occurrence must not open all the others.
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 
 from dialo_intel.engine_client import parse_time
+from dialo_intel.recording_plan import TRUSTED_PLANS, got_in
 
 SAME_MEETING_WINDOW = timedelta(hours=3)
 
@@ -23,9 +29,6 @@ def meeting_time(row: dict) -> datetime | None:
 def meeting_key(row: dict) -> tuple[str, str] | None:
     platform, native = (row.get("platform") or "").lower(), str(row.get("native_meeting_id") or "")
     return (platform, native) if platform and native else None
-
-
-TRUSTED_PLANS = ("calendar_managed", "calendar_sources", "sources")
 
 
 def _engine_made(row: dict) -> bool:
@@ -52,6 +55,17 @@ def invited(theirs: dict, email: str) -> bool:
                                 and str(a.get("partstat") or "").lower() != "declined" for a in attendees)
 
 
+def bot_row(row: dict) -> bool:
+    """A row where the person's own notetaker was sent (not just planned)."""
+    return (row.get("status") or "").lower() not in {"scheduled", "idle", ""}
+
+
+def could_show(mine: dict, theirs: dict) -> bool:
+    """`mine` is a notetaker of the person's own at the same meeting: read it in full to see if it got in."""
+    return bot_row(mine) and same_meeting(mine, theirs)
+
+
 def was_in(my_rows: list[dict], theirs: dict) -> bool:
-    """The same meeting is in the person's own list at the same time (the invite rule is `invited`)."""
-    return any(same_meeting(row, theirs) for row in my_rows)
+    """The person's own notetaker was admitted to the meeting `theirs`. Rows need their history (the
+    engine's meeting list leaves it out), so pass rows read one by one."""
+    return any(could_show(row, theirs) and got_in(row) for row in my_rows)

@@ -1,0 +1,14 @@
+/* Routines: the list on the left, the chosen routine and its results on the right */
+.routines-layout { display:grid; grid-template-columns:300px 1fr; gap:16px; align-items:start; }
+@media (max-width: 1000px) { .routines-layout { grid-template-columns:1fr; } }
+.routines-layout ul.list a { color:var(--ink); text-decoration:none; }
+.routines-layout ul.list a.on strong { color:var(--accent); }
+.routine-form label { display:block; margin:0 0 10px; font-size:13px; font-weight:600; }
+.routine-form input[type=text], .routine-form textarea, .routine-form select, .routine-form input[type=time] {
+  display:block; width:100%; box-sizing:border-box; margin-top:4px; font:inherit; font-weight:400; }
+.routine-form label.small { font-weight:400; }
+.grid3 { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; }
+@media (max-width: 800px) { .grid3 { grid-template-columns:1fr; } }
+.run { padding:10px 0; border-bottom:1px solid var(--line); }
+.run:last-child { border-bottom:0; }
+.run .reply { margin:6px 0 0; }

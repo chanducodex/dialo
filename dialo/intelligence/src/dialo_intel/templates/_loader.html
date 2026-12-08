@@ -1,0 +1,22 @@
+{#- The Dialo loader: the Voice D mark with its voice bars moving. One component for every loading state.
+    Same eight bars as the loader in the logo kit (dialo-logo/kit/svg) (the bars step down on the right, which is what draws the D).
+      loader(size="md", label="Loading…", text=False)
+    size: "sm" 16 px (inside a button or a line of text), "md" 32 px (a panel), "lg" 64 px (a page or a whole section).
+    label: said to screen readers (role="status"); with text=True it is also shown beside the mark. An empty label makes
+    the mark decorative (aria-hidden), for a spot that already says what it is doing, such as a button with its own text.
+    Colour: the brand red from the theme (--brand-red, lighter in dark mode); inside a button it follows the text colour.
+    Motion lives in static/loader.css (staggered, looping, and a gentle pulse for "reduce motion"); never rely on it alone:
+    the label is always present. Scripts get the same markup from DialoLoader.node() in static/loader.js, which copies the
+    <template id="dialo-loader-template"> that base.html renders from this macro, so the drawing exists once. -#}
+{% set LOADER_BARS = (
+  "M66 50 H76 A6 6 0 0 1 82 56 V200 A6 6 0 0 1 76 206 H66 A6 6 0 0 1 60 200 V56 A6 6 0 0 1 66 50 Z",
+  "M93 50 H93 A6 6 0 0 1 99 56 V200 A6 6 0 0 1 93 206 H93 A6 6 0 0 1 87 200 V56 A6 6 0 0 1 93 50 Z",
+  "M110 50 H110 A6 6 0 0 1 116 56 V200 A6 6 0 0 1 110 206 H110 A6 6 0 0 1 104 200 V56 A6 6 0 0 1 110 50 Z",
+  "M127 50 H127 A6 6 0 0 1 133 56 V200 A6 6 0 0 1 127 206 H127 A6 6 0 0 1 121 200 V56 A6 6 0 0 1 127 50 Z",
+  "M144 53 H144 A6 6 0 0 1 150 59 V197 A6 6 0 0 1 144 203 H144 A6 6 0 0 1 138 197 V59 A6 6 0 0 1 144 53 Z",
+  "M161 60 H161 A6 6 0 0 1 167 66 V189 A6 6 0 0 1 161 195 H161 A6 6 0 0 1 155 189 V66 A6 6 0 0 1 161 60 Z",
+  "M178 74 H178 A6 6 0 0 1 184 80 V177 A6 6 0 0 1 178 183 H178 A6 6 0 0 1 172 177 V80 A6 6 0 0 1 178 74 Z",
+  "M195 101 H195 A6 6 0 0 1 201 107 V150 A6 6 0 0 1 195 156 H195 A6 6 0 0 1 189 150 V107 A6 6 0 0 1 195 101 Z") %}
+{% macro loader(size="md", label="Loading…", text=False, cls="") -%}
+<span class="dialo-loader dl-{{ size }}{{ (' ' ~ cls) if cls }}{{ ' dl-with-text' if text and label }}"{% if label %} role="status"{% else %} aria-hidden="true"{% endif %}><svg class="dl-mark" viewBox="0 0 256 256" aria-hidden="true" focusable="false">{% for d in LOADER_BARS %}<path class="dl-bar" d="{{ d }}"/>{% endfor %}</svg>{% if label %}<span class="{{ 'dl-text' if text else 'dl-sr' }}">{{ label }}</span>{% endif %}</span>
+{%- endmacro %}

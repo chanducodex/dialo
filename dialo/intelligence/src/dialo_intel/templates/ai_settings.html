@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}AI models{% endblock %}
+{% block content %}
+<h1>AI models</h1>
+<p class="muted">Dialo uses Claude through the Claude Code program on this computer. A change applies from the next
+  call; nothing restarts.</p>
+{% if not claude_found %}<div class="banner err">Claude Code wasn't found: {{ claude_problem }}</div>{% endif %}
+
+<div class="grid">
+{% for c in choices %}
+  <div class="card">
+    <h2>{{ c.label }}</h2>
+    <form method="post" action="/settings/ai" class="ai-form">
+      <input type="hidden" name="purpose" value="{{ c.purpose }}">
+      <label class="small">Model
+        <select name="model">
+          {% for m in models %}<option value="{{ m }}" {{ 'selected' if m == c.model }}>{{ m|capitalize }}</option>{% endfor %}
+          <option value="custom" {{ 'selected' if c.model not in models }}>Another Claude model id</option>
+        </select></label>
+      <label class="small">Model id (only for "another")
+        <input type="text" name="custom" value="{{ c.model if c.model not in models else '' }}" placeholder="claude-…" maxlength="64"></label>
+      <label class="small">Time limit, seconds ({{ c.low }}–{{ c.high }})
+        <input type="number" name="timeout_s" value="{{ c.timeout_s }}" min="{{ c.low }}" max="{{ c.high }}"></label>
+      <div class="row"><button class="btn ghost">Save</button></div>
+    </form>
+    <form method="post" action="/settings/ai/test" style="margin-top:8px"><input type="hidden" name="purpose" value="{{ c.purpose }}">
+      <button class="linkbtn small" type="submit">Test {{ c.model }}</button></form>
+  </div>
+{% endfor %}
+</div>
+
+<div class="card">
+  <h2>Transcription</h2>
+  <p class="muted small">The meeting engine turns speech into text. Its settings live in the engine; this is read-only.</p>
+  {% if stt.reachable %}
+  <table class="kvtable">
+    {% for cap in stt.capabilities %}<tr><td><code>{{ cap.name }}</code></td>
+      <td><span class="pill {{ 'good' if cap.state == 'configured' else 'bad' }}">{{ cap.state }}</span>
+        {% if cap.probe_ok is not none %}<span class="muted small">live check {{ 'passed' if cap.probe_ok else 'failed' }}</span>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<div class="banner err small">The engine's meeting service didn't answer ({{ stt.error or 'error' }}).</div>{% endif %}
+  <p class="small" style="margin:10px 0 0">Your account: {% if stt.override.url %}its own transcription service is set{% if stt.override.token_set %}, with a token{% endif %}.{% else %}uses the engine's default transcription service.{% endif %}</p>
+</div>
+{% endblock %}

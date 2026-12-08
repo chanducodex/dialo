@@ -14,8 +14,15 @@ import tempfile
 from pathlib import Path
 from typing import Callable, Protocol
 
-# Secrets the analysis never needs: kept out of the CLI's environment.
-SECRET_ENV = ("HUBSPOT_TOKEN", "DIALO_ENGINE_KEY", "ANTHROPIC_API_KEY_ATLAS")
+# The only variables the CLI gets: what a program needs to run (on Windows and Linux), a proxy, and the CLI's
+# own sign-in (its config folder, or a CLAUDE_CODE_OAUTH_TOKEN). Everything else stays out, so no Dialo secret
+# or API key (ANTHROPIC_API_KEY would also switch the CLI off the signed-in subscription) reaches it.
+CLI_ENV = frozenset({
+    "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "HOME", "USERPROFILE", "HOMEDRIVE",
+    "HOMEPATH", "APPDATA", "LOCALAPPDATA", "USER", "USERNAME", "LOGNAME", "TEMP", "TMP", "TMPDIR", "LANG",
+    "LC_ALL", "LC_CTYPE", "XDG_CONFIG_HOME", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS",
+    "SSL_CERT_FILE", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH",
+})
 
 
 class LlmError(RuntimeError):
@@ -52,7 +59,7 @@ def resolve_claude_executable() -> str:
 
 
 def _clean_env() -> dict[str, str]:
-    return {k: v for k, v in os.environ.items() if k not in SECRET_ENV}
+    return {k: v for k, v in os.environ.items() if k.upper() in CLI_ENV}
 
 
 class ClaudeCliBackend:

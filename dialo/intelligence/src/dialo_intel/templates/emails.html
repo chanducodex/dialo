@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Emails{% endblock %}
+{% block content %}
+<h1>Emails</h1>
+<p class="muted">The notes Dialo sends before and after each meeting, and the weekly summaries. Preview any of them here.</p>
+
+<div class="card email-status {{ 'ok' if configured else '' }}">
+  {% if configured %}<strong>Email is set up.</strong> Dialo sends as <code>{{ sender }}</code> through Microsoft 365.
+  {% else %}<strong>Preview only.</strong> Email isn't set up yet, so Dialo never sends anything.
+    {% if admin %}<span class="muted small">To send, set <code>DIALO_GRAPH_ENV_FILE</code> (or the <code>DIALO_GRAPH_*</code>
+    settings) to an Entra app with the Mail.Send permission, and <code>DIALO_MAIL_SENDER</code> to the mailbox Dialo sends as.</span>{% endif %}{% endif %}
+</div>
+
+{% if borrowed %}<div class="banner err">{{ borrowed }}</div>{% endif %}
+
+{% if unsettled %}<div class="card">
+  <h2>Needs a look</h2>
+  <table>
+    <tr><th>Email</th><th>To</th><th>Status</th><th></th></tr>
+    {% for u in unsettled %}<tr>
+      <td class="small">{{ u.subject }}</td>
+      <td class="small">{{ u.to|join(", ") }}</td>
+      <td class="small">{% if u.status == "sending" %}<span class="pill warn">Unknown: check the mailbox</span>
+        {% elif u.status == "gave_up" %}<span class="pill bad">Gave up</span>
+        {% else %}<span class="pill">Retrying {{ u.next_try_at[11:16] if u.next_try_at else "" }} UTC</span>{% endif %}
+        {% if u.error %}<br><span class="muted">{{ u.error }}</span>{% endif %}</td>
+      <td>{% if u.status in ("sending", "gave_up") %}<form method="post" action="/emails/retry" class="inline">
+        <input type="hidden" name="key" value="{{ u.key }}"><button class="btn ghost small">Send again</button></form>{% endif %}</td>
+    </tr>{% endfor %}
+  </table>
+  <p class="muted small" style="margin:8px 0 0">"Unknown" means Microsoft may have taken the email before the connection dropped: check the mailbox before sending again.</p>
+</div>{% endif %}
+
+<div class="card">
+    <h2>After each meeting</h2>
+    {% if recaps %}<table>
+      <tr><th>Meeting</th><th>Lead score</th><th></th></tr>
+      {% for r in recaps %}{% set s = r.stored %}<tr>
+        <td>{{ meeting_title(s) if meeting_title is defined else (s.meeting.title or (s.meeting.platform|platform_name ~ " meeting")) }}<br><span class="muted small">{{ s.analyzed_at|local("%d %b, %H:%M") }}{% if r.sent %} · recap sent{% endif %}</span></td>
+        <td><span class="pill">{{ s.analysis.lead_score.score }}</span></td>
+        <td class="nowrap small"><a href="/emails/recap/{{ s.meeting.meeting_id }}">Recap</a> · <a href="/emails/customer/{{ s.meeting.meeting_id }}">Customer draft</a></td>
+      </tr>{% endfor %}
+    </table>{% else %}<p class="muted">No meetings analysed in the last two weeks.</p>{% endif %}
+</div>
+<div class="grid">
+  <div class="card">
+    <h2>Before meetings</h2>
+    <p class="muted small">Pre-meeting notes for your calendar meetings with people from outside the company.</p>
+    {% if preps %}<table>
+      {% for m in preps %}<tr><td>{{ m.title }}<br><span class="muted small">{{ m.at|local("%a %d %b, %H:%M") }}</span></td>
+        <td class="nowrap small"><a href="/emails/prep/{{ m.id }}">Pre-meeting notes</a></td></tr>{% endfor %}
+    </table>{% else %}<p class="muted">No external meetings in your calendar in the next 7 days.</p>{% endif %}
+  </div>
+  <div class="card">
+    <h2>Weekly</h2>
+    <p class="muted small">Sent on Monday morning when automatic weekly emails are on.</p>
+    <ul class="email-kinds">
+      {% if "rep" in weekly %}<li><a href="/emails/weekly/rep">Your weekly summary</a> <span class="muted small">meetings, outcomes, open action items, deals moving or at risk</span></li>{% endif %}
+      {% if "manager" in weekly %}<li><a href="/emails/weekly/manager">Manager digest</a> <span class="muted small">the team by rep, next steps agreed, top risks</span></li>{% endif %}
+      {% if "leadership" in weekly %}<li><a href="/emails/weekly/leadership">Leadership digest</a> <span class="muted small">pipeline signals, products, competitors, objections</span></li>{% endif %}
+    </ul>
+  </div>
+</div>
+
+<div class="card" id="preferences">
+  <h2>What you receive</h2>
+  <form method="post" action="/emails/preferences">
+    <label class="choice"><input type="checkbox" name="recaps" {{ 'checked' if prefs.recaps }}> The recap after each of my meetings</label>
+    <label class="choice"><input type="checkbox" name="prep" {{ 'checked' if prefs.prep }}> Notes before my meetings with customers</label>
+    <label class="choice"><input type="checkbox" name="weekly" {{ 'checked' if prefs.weekly }}> My weekly email{{ 's' if weekly|length > 1 }} on Monday</label>
+    <button class="btn ghost" style="margin-top:8px">Save</button>
+  </form>
+</div>
+
+<h2 class="sr-only">Your follow-up email template</h2>
+<details class="card fold" id="style">
+  <summary><span class="fold-title">Your follow-up email template</span><span class="muted small">{{ 'set' if style else 'how the customer draft should sound' }}</span></summary>
+  <div class="fold-body">
+  <p class="muted small">Claude drafts the follow-up email to the customer after each of your meetings. Set how it should sound; it never sends it for you.</p>
+  <form method="post" action="/emails/style" class="style-form">
+    <label>Tone <select name="tone">{% for key, label in tones.items() %}<option value="{{ key }}" {{ 'selected' if style and style.tone == key }}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Opening <input name="greeting" maxlength="80" value="{{ style.greeting if style else '' }}" placeholder="Hi {first name}, thanks for your time today."></label>
+    <label class="choice"><input type="checkbox" name="next_steps" {{ 'checked' if not style or style.next_steps }}> Always list the agreed next steps, with owners and dates</label>
+    <label>Your booking link <input name="calendar_url" maxlength="300" value="{{ style.calendar_url if style else '' }}" placeholder="https://outlook.office.com/bookwithme/…"></label>
+    <label>Sign-off <textarea name="sign_off" rows="3" maxlength="300" placeholder="Best regards,&#10;Your name" data-ai-assist="email-template" data-ai-actions="improve grammar shorter professional friendly">{{ style.sign_off if style else '' }}</textarea></label>
+    <label>Anything else <input name="extra" maxlength="500" value="{{ style.extra if style else '' }}" placeholder="Keep it under 150 words; mention our case study if they asked for references."></label>
+    <div class="row"><button class="btn ghost" name="action" value="save">Save template</button>
+      {% if style %}<button class="linkbtn small" name="action" value="clear" data-confirm="Your tone, opening, booking link and sign-off are removed, and follow-up emails go back to the default style. Your other changes on this form are not saved." data-confirm-title="Clear your email template?" data-confirm-action="Clear template">Clear</button>{% endif %}</div>
+  </form>
+  </div>
+</details>
+
+{% if admin %}<h2 class="sr-only">Automatic sending</h2>
+<details class="card fold" id="automatic">
+  <summary><span class="fold-title">Automatic sending</span><span class="muted small">for everyone · {{ 'on' if settings.auto_recaps or settings.auto_weekly or settings.auto_prep else 'off' }}</span></summary>
+  <div class="fold-body">
+  <form method="post" action="/emails/settings">
+    <label class="choice"><input type="checkbox" name="auto_recaps" {{ 'checked' if settings.auto_recaps }}> Send the recap automatically after each meeting is analysed</label>
+    <label class="choice small" style="margin-left:24px">To
+      <select name="recap_audience">{% for key, label in audiences.items() %}<option value="{{ key }}" {{ 'selected' if key == settings.recap_audience }}>{{ label }}</option>{% endfor %}</select></label>
+    <label class="choice"><input type="checkbox" name="auto_weekly" {{ 'checked' if settings.auto_weekly }}> Send the weekly emails on Monday at 9:00</label>
+    <label class="choice"><input type="checkbox" name="auto_prep" {{ 'checked' if settings.auto_prep }}> Send pre-meeting notes before external meetings,
+      <select name="prep_hours">{% for h in prep_hours %}<option value="{{ h }}" {{ 'selected' if h == settings.prep_hours }}>{{ h }} hours</option>{% endfor %}</select> before</label>
+    <label class="choice small" style="margin-left:24px"><input type="checkbox" name="prep_half_hour" {{ 'checked' if settings.prep_half_hour }}> and again 30 minutes before</label>
+    <button class="btn ghost" style="margin-top:8px">Save</button>
+  </form>
+  <p class="muted small" style="margin:10px 0 0">Recaps go only to people at the company, never to customers. Each recap and weekly email is sent once.</p>
+  </div>
+</details>{% endif %}
+
+<h2 class="sr-only">Sent</h2>
+<details class="card fold" id="sent">
+  <summary><span class="fold-title">Sent</span><span class="muted small">{% if log %}{{ log|length }} email{{ '' if log|length == 1 else 's' }}{% else %}nothing yet{% endif %}</span></summary>
+  <div class="fold-body">
+  {% if log %}<table>
+    <tr><th>When</th><th>Email</th><th>To</th><th></th></tr>
+    {% for e in log %}<tr>
+      <td class="small nowrap">{{ e.sent_at[:16].replace('T', ' ') }} UTC</td>
+      <td class="small">{{ e.subject }}<br><span class="muted">{{ 'test, ' if e.key.startswith('test:') }}by {{ e.sent_by }}</span></td>
+      <td class="small">{{ e.to|join(", ") }}</td>
+      <td class="small">{% if e.ok %}<span class="pill good">Sent</span>{% else %}<span class="pill bad">Failed</span><br><span class="muted">{{ e.error }}</span>{% endif %}</td>
+    </tr>{% endfor %}
+  </table>{% else %}<p class="muted" style="margin:0">Nothing sent yet.</p>{% endif %}
+  </div>
+</details>
+{% endblock %}

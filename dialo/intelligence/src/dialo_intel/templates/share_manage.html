@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% from "_loader.html" import loader %}
+{% block title %}Share · {{ ref.title or ref.native_id }}{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <div>
+    <a class="back" href="/meetings/{{ ref.meeting_id }}">&larr; {{ ref.title or "Meeting" }}</a>
+    <h1>Share this meeting</h1>
+    <p class="muted small">Colleagues you add can open the whole meeting in Dialo. Links show only the title, the date,
+      the speaker timeline, the transcript and (if you allow it) the recording: never the AI notes, scores or invitees.</p>
+  </div>
+</div>
+
+{% if new_link %}
+<div class="card share-new" id="new-link">
+  <h2>Your new link</h2>
+  <p class="muted small">Copy it now: Dialo keeps only a fingerprint of it and can't show it again.</p>
+  <div class="row"><code id="new-link-value" class="share-url">{{ new_link }}</code>
+    <button type="button" class="btn" data-copy="new-link-value">{{ icon("copy") }}Copy link</button></div>
+</div>
+{% endif %}
+
+<div class="grid2 share-grid">
+  <section class="card">
+    <h2>Colleagues</h2>
+    {% if grants %}<table>
+      <tr><th>Person</th><th>Added</th><th></th></tr>
+      {% for g in grants %}<tr>
+        <td>{{ g.user.display_name if g.user else "Removed account" }}<br><span class="muted small">{{ g.user.email if g.user else "" }}</span></td>
+        <td class="small">{{ g.granted_at[:10] }}</td>
+        <td><form method="post" action="/meetings/{{ ref.meeting_id }}/share/grant/{{ g.user_id }}/revoke" data-confirm="{{ g.user.display_name if g.user else 'This person' }} can no longer open this meeting. You can add them again later." data-confirm-title="Remove their access?" data-confirm-action="Remove access">
+          <button class="linkbtn small">Remove</button></form></td>
+      </tr>{% endfor %}
+    </table>{% else %}<p class="muted small">Nobody else has been added. People who were in the meeting can already open it.</p>{% endif %}
+    {% if candidates %}<form method="post" action="/meetings/{{ ref.meeting_id }}/share/grant" class="row" style="margin-top:12px">
+      <select name="user_id" aria-label="Colleague" required>
+        {% for u in candidates %}<option value="{{ u.id }}">{{ u.display_name }} ({{ u.email }})</option>{% endfor %}
+      </select>
+      <button class="btn ghost">Add</button>
+    </form>{% endif %}
+  </section>
+
+  <section class="card">
+    <h2>New link</h2>
+    <form method="post" action="/meetings/{{ ref.meeting_id }}/share/link" class="share-form">
+      <label>Works for
+        <select name="days">{% for d in expiry_days %}<option value="{{ d }}" {{ 'selected' if d == 7 }}>{{ d }} day{{ '' if d == 1 else 's' }}</option>{% endfor %}</select></label>
+      {% if is_private is defined and is_private(ref.meeting_id) %}<label class="private-confirm"><input type="checkbox" name="confirm_private" value="yes">
+        Share this private meeting by link (anyone with the link and password can open it)</label>{% endif %}
+      <label><input type="checkbox" name="show_recording" checked> Include the recording</label>
+      <label><input type="checkbox" name="allow_download"> Allow downloads (recording and transcript; never for clips)</label>
+      <label>Password (optional, 8+ characters)
+        <input type="password" name="password" autocomplete="new-password" maxlength="200"></label>
+      <label>Only these people (optional): emails or domains, for example <em>acme.com</em>
+        <textarea name="restrict" rows="2" maxlength="5000" placeholder="sam@acme.com, globex.com"></textarea></label>
+      <p class="muted small" style="margin:0">With people listed, they must sign in to Dialo with one of those addresses.</p>
+      <details><summary class="small">Only part of the recording (a clip)</summary>
+        <div class="row"><label>From (seconds) <input type="number" name="clip_start" min="0" step="0.1"></label>
+          <label>To (seconds) <input type="number" name="clip_end" min="0" step="0.1"></label></div>
+        <p class="muted small" style="margin:0">Up to 10 minutes. With the recording included, Dialo cuts just this part
+          into its own file: the link can't play anything else.</p></details>
+      <button class="btn">Create link</button>
+    </form>
+  </section>
+</div>
+
+<section class="card">
+  <h2>Links</h2>
+  {% if links %}<table>
+    <tr><th>Link</th><th>Shows</th><th>Expires</th><th>Opened</th><th>Status</th><th></th></tr>
+    {% for l in links %}{% set state = l.status(now) %}<tr>
+      <td class="small">#{{ l.id }} · made {{ l.created_at[:10] }}{% if l.is_clip %}<br><span class="pill">Clip {{ clock(l.clip_start * 1000) }}–{{ clock(l.clip_end * 1000) }}</span>{% endif %}</td>
+      <td class="small">{{ "Recording and transcript" if l.show_recording else "Transcript" }}{% if l.allow_download and not l.is_clip %} · downloads{% endif %}
+        {% if l.has_password %} · password{% endif %}{% if l.restrict_to %}<br><span class="muted">Only {{ l.restrict_to|join(", ") }}</span>{% endif %}
+        {% if l.is_clip and l.show_recording and state == 'active' %}<br>{% if l.clip_state == 'ready' %}<span class="muted">Clip ready</span>
+        {% elif l.clip_state == 'preparing' %}<span class="muted">{{ loader("sm", "Preparing the clip…", text=True) }}</span>
+        {% else %}<div class="banner err clip-error">The clip couldn't be cut: {{ l.clip_error or "Dialo has no record of cutting it." }} The link shows the transcript part only.</div>{% endif %}{% endif %}</td>
+      <td class="small">{{ l.expires_at[:10] }}</td>
+      <td class="small">{{ l.uses }} open{{ '' if l.uses == 1 else 's' }}{% if l.last_opened_at %}<br><span class="muted">last {{ l.last_opened_at[:16].replace('T', ' ') }} UTC</span>{% endif %}</td>
+      <td><span class="pill {{ 'good' if state == 'active' else '' }}">{{ state|capitalize }}</span></td>
+      <td>{% if state == 'active' %}<form method="post" action="/meetings/{{ ref.meeting_id }}/share/link/{{ l.id }}/revoke" data-confirm="Anyone who has this link can no longer open the meeting. A turned-off link can't be turned on again; you would make a new one." data-confirm-title="Turn off this share link?" data-confirm-action="Turn off link">
+        <button class="linkbtn small">Turn off</button></form>{% endif %}</td>
+    </tr>{% endfor %}
+  </table>{% else %}<p class="muted small">No links yet.</p>{% endif %}
+</section>
+{% endblock %}

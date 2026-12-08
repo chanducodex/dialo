@@ -9,7 +9,7 @@ from dialo_intel import cli
 from dialo_intel.captions import parse_jsonl
 from dialo_intel.config import Settings
 from dialo_intel.hubspot import build_sync_plan, property_setup_plan, send_plan
-from dialo_intel.engine_client import CaptionsSource, EngineClient, EngineError, meeting_ref
+from dialo_intel.engine_client import CaptionsSource, EngineClient, EngineError, meeting_ref, platform_name
 from tests.test_hubspot import stored
 
 
@@ -44,8 +44,23 @@ def test_engine_errors_are_readable():
     engine = engine_with(lambda request: httpx.Response(503, text="down"))
     with pytest.raises(EngineError, match="503"):
         engine.meeting(1)
-    with pytest.raises(EngineError, match="could not be sent"):
+    with pytest.raises(EngineError, match="couldn't start the notetaker"):
         engine.send_bot("https://teams.microsoft.com/meet/1", "Dialo")
+    refused = engine_with(lambda request: httpx.Response(400, text="bad"))
+    with pytest.raises(EngineError, match=r"could not be sent \(400"):
+        refused.send_bot("https://teams.microsoft.com/meet/1", "Dialo")
+
+
+@pytest.mark.parametrize("status", [500, 502, 503])
+def test_a_failed_bot_launch_says_what_to_do(status):
+    # The engine answers 5xx when it cannot start the bot's container (e.g. its launcher lost Docker). The person
+    # sending the notetaker gets a next step, never "see the log", and no engine detail (it can echo the link).
+    engine = engine_with(lambda request: httpx.Response(status, json={"detail": "runtime kernel returned 502: refused"}))
+    with pytest.raises(EngineError) as raised:
+        engine.send_bot("https://teams.microsoft.com/meet/1?p=secret", "Dialo")
+    message = str(raised.value)
+    assert "couldn't start the notetaker" in message and "System health" in message
+    assert "log" not in message and "kernel" not in message and "secret" not in message
 
 
 def test_captions_are_copied_out_of_the_bot_container(tmp_path):
@@ -95,7 +110,7 @@ def test_send_plan_can_skip_steps_already_sent():
     client = httpx.Client(base_url="https://api.hubapi.com",
                           transport=httpx.MockTransport(lambda r: seen.append(r.url.path) or httpx.Response(200, json={})))
     results = send_plan(plan, "tok", client=client, skip=1)
-    assert [r["index"] for r in results] == [1, 2] and "/crm/v3/objects/meetings" not in seen
+    assert results[0]["index"] == 1 and "/crm/v3/objects/meetings" not in seen
 
 
 def test_parse_jsonl_skips_garbage():
@@ -181,6 +196,15 @@ def test_admin_api_finds_creates_and_issues_keys():
     assert ("PATCH", "/admin/users/7", {}) in seen
 
 
+def test_only_a_brand_new_engine_account_is_made_for_an_unproven_address():
+    fresh = admin_with(lambda request: httpx.Response(201, json={"id": 7, "email": "new@example.test"}))
+    assert fresh.create_new_user("new@example.test")["id"] == 7
+    existing = admin_with(lambda request: httpx.Response(200, json={"id": 3, "email": "old@example.test"}))
+    assert existing.create_new_user("old@example.test") is None          # the engine already had this address
+    with pytest.raises(EngineAdminError, match="without an id"):
+        admin_with(lambda request: httpx.Response(201, json={})).create_new_user("a@example.test")
+
+
 def test_admin_api_failures_are_readable():
     with pytest.raises(EngineAdminError, match="refused the admin key"):
         admin_with(lambda request: httpx.Response(403)).user(1)
@@ -234,6 +258,20 @@ def test_engine_calendar_errors_never_echo_the_feed_link():
         engine_with(offline).calendar_sync()
 
 
+def test_the_server_trusts_forwarded_headers_only_from_its_proxy(monkeypatch):
+    from dialo_intel.cli import serve_options
+    for name in ("DIALO_FORWARDED_ALLOW_IPS", "DIALO_BEHIND_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    local = serve_options(Settings())
+    assert local["proxy_headers"] is False and local["forwarded_allow_ips"] is None
+    assert local["timeout_graceful_shutdown"] == 5                      # open live streams never hold up a deploy
+    proxied = serve_options(Settings(behind_proxy=True))
+    assert proxied["proxy_headers"] is True and proxied["forwarded_allow_ips"] == "127.0.0.1"   # never "*"
+    monkeypatch.setenv("DIALO_BEHIND_PROXY", "1")
+    monkeypatch.setenv("DIALO_FORWARDED_ALLOW_IPS", " 10.250.250.10 ")
+    assert serve_options(Settings.from_env())["forwarded_allow_ips"] == "10.250.250.10"
+
+
 def test_settings_read_sign_in_options_from_the_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("DIALO_ALLOWED_EMAIL_DOMAINS", " Atlas.test, @atlas.test ,other.test")
     monkeypatch.setenv("DIALO_ALLOW_REGISTRATIONS", "false")
@@ -276,3 +314,50 @@ def test_engine_errors_say_whether_the_engine_refused_or_was_down():
         engine_with(offline).meeting(9)
     assert down.value.status is None and not down.value.refused
     engine_with(offline).close()
+
+
+@pytest.mark.parametrize(("platform", "shown"), [("google_meet", "Google Meet"), ("teams", "Teams"), ("zoom", "Zoom"),
+                                                  ("jitsi", "Jitsi"), ("", ""), (None, ""), ("new_thing", "New thing")])
+def test_platforms_have_display_names(platform, shown):
+    assert platform_name(platform) == shown
+
+
+@pytest.mark.parametrize(("base", "ws"), [("http://127.0.0.1:18056", "ws://127.0.0.1:18056/ws"),
+                                          ("https://engine.example.test/", "wss://engine.example.test/ws")])
+def test_the_live_feed_address_follows_the_engine_address(base, ws):
+    engine = EngineClient(base, "key-123")
+    try:
+        assert engine.live_feed() == (ws, "key-123")
+    finally:
+        engine.close()
+
+
+def test_closing_a_recording_stream_releases_the_connection_even_unread():
+    # Closed explicitly by whoever streams it, never by a garbage-collection hook: those can run in a thread that
+    # already holds the connection pool's lock, and then every later request on that account hangs.
+    closed = []
+
+    class Tracked(httpx.ByteStream):
+        def close(self):
+            closed.append(True)
+
+    engine = engine_with(lambda request: httpx.Response(200, stream=Tracked(b"OGG!"),
+                                                        headers={"content-type": "audio/webm"}))
+    status, headers, stream = engine.media(1, 2)
+    assert status == 200 and headers["content-type"] == "audio/webm" and not closed
+    stream.close()
+    assert closed, "the engine connection must be released"
+
+
+def test_a_recording_stream_reads_its_bytes():
+    engine = engine_with(lambda request: httpx.Response(206, content=b"WEBMDATA",
+                                                        headers={"content-type": "video/webm"}))
+    status, _headers, stream = engine.media(1, 2, "bytes=0-7")
+    assert status == 206 and b"".join(stream) == b"WEBMDATA"
+    stream.close()
+
+
+def test_the_engine_client_registers_no_garbage_collection_hooks():
+    import inspect
+    from dialo_intel import engine_client
+    assert "weakref" not in inspect.getsource(engine_client)

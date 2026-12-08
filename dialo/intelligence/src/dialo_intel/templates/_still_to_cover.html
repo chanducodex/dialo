@@ -1,0 +1,28 @@
+{# Live notes' "Still to cover". Needs: todo (live_checklist.Checklist), meeting_id, live. Shown inside the live-notes
+   part (swapped in place by live.js) and alone, as the answer to a tick (live.js puts it back where it was). #}
+<div class="ln-cover" id="ln-cover" data-meeting="{{ meeting_id }}">
+  <div class="row between"><h3>Still to cover</h3>{% if todo.shown %}<span class="muted small">{{ todo.done }} of {{ todo.total }} covered</span>{% endif %}</div>
+  {% if todo.shown %}<p class="muted small" style="margin:2px 0 0">Not yet answered in earlier meetings with {{ todo.account }}.</p>
+  <ul class="ln-topics">
+    {% for t in todo.shown %}<li class="ln-topic {{ t.state }}" data-topic="{{ t.key }}">
+      {% if t.state == "auto" or (t.state == "ticked" and not live) %}<input type="checkbox" checked disabled aria-label="Covered">{% endif %}
+      <span class="ln-topic-text"><strong>{{ t.label }}</strong> <span class="muted small">{{ t.question }}</span>{% if t.state == "auto" %} <span class="muted small">Heard in the meeting.</span>{% endif %}</span>
+      {% if live %}<form method="post" action="/meetings/{{ meeting_id }}/live-notes/checklist" class="inline ln-topic-form" data-checklist>
+        <input type="hidden" name="topic" value="{{ t.key }}">
+        {% if t.state != "auto" %}<button class="btn ghost small ln-check" name="action" value="{{ 'untick' if t.state == 'ticked' else 'tick' }}" role="checkbox" aria-checked="{{ 'true' if t.state == 'ticked' else 'false' }}" aria-label="{{ t.label }}: covered" title="{{ 'Not covered after all' if t.state == 'ticked' else 'Mark as covered' }}"><span aria-hidden="true">{{ '&#9745;'|safe if t.state == 'ticked' else '&#9744;'|safe }}</span></button>{% endif %}
+        <button class="btn ghost small" name="action" value="hide" title="Hide this for this meeting">Hide</button>
+      </form>{% endif %}
+    </li>{% endfor %}
+  </ul>
+  {% elif todo.hidden %}<p class="muted small">Everything on the list is hidden.</p>
+  {% else %}<p class="muted small">{{ todo.message }}</p>{% endif %}
+  {% if todo.hidden %}<details class="ln-hidden"><summary class="muted small">Hidden ({{ todo.hidden|length }})</summary>
+    <ul class="ln-topics">{% for t in todo.hidden %}<li class="ln-topic hidden" data-topic="{{ t.key }}">
+      <span class="ln-topic-text">{{ t.label }}</span>
+      {% if live %}<form method="post" action="/meetings/{{ meeting_id }}/live-notes/checklist" class="inline ln-topic-form" data-checklist>
+        <input type="hidden" name="topic" value="{{ t.key }}">
+        <button class="btn ghost small" name="action" value="show">Show</button>
+      </form>{% endif %}
+    </li>{% endfor %}</ul>
+  </details>{% endif %}
+</div><!--/ln-cover-->

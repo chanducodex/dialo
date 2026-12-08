@@ -1,0 +1,8 @@
+# Build context is dialo/: send only what the image needs.
+*
+!intelligence/pyproject.toml
+!intelligence/uv.lock
+!intelligence/src
+!brand/svg
+**/__pycache__
+**/*.pyc

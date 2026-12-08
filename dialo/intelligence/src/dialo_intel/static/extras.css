@@ -1,0 +1,25 @@
+/* Meeting extras: transcript search, my notes, meeting chat, planning, repeat runs */
+.search-result h2 { font-size:16px; }
+ul.hits { list-style:none; margin:10px 0 0; padding:0; }
+ul.hits li { padding:7px 0; border-bottom:1px solid var(--line); }
+ul.hits li:last-child { border-bottom:0; }
+ul.hits .when { display:inline-block; min-width:52px; font-size:12px; color:var(--grey); text-decoration:none; }
+ul.hits .when::before { content:"\25B6\00A0"; font-size:9px; }
+ul.hits .when:hover { color:var(--accent); }
+ul.hits mark, .search-transcripts mark { background:var(--warn-soft); color:inherit; border-radius:3px; padding:0 1px; }
+.search-transcripts { margin-top:10px; }
+.search-transcripts input { flex:1; min-width:260px; }
+.my-note textarea { width:100%; box-sizing:border-box; font:inherit; font-size:14px; resize:vertical; }
+.chat-lines { list-style:none; margin:0; padding:0; }
+.chat-lines li { padding:8px 0; border-bottom:1px solid var(--line); }
+.chat-lines li:last-child { border-bottom:0; }
+.chat-lines li p { margin:2px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.chat-lines li.from-bot { opacity:.75; }
+.plan-card { max-width:560px; }
+label.stack { display:block; margin:0 0 12px; font-size:13px; font-weight:600; }
+label.stack input { display:block; width:100%; box-sizing:border-box; margin-top:4px; font-weight:400; }
+.runs-pill { margin-left:4px; }
+.row-actions { display:inline-flex; gap:6px; align-items:center; flex-wrap:wrap; }
+
+/* Mine / Team on the Meetings list */
+.seg-switch { margin-left:10px; }                     /* a segmented control: vendor/basecoat */

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Join a workspace{% endblock %}
+{% block content %}
+<p class="small"><a href="/workspace">← Workspace</a></p>
+<h1>Join a workspace</h1>
+{% if problem %}<div class="banner err">{{ problem }}</div>{% endif %}
+
+{% if preview %}
+<div class="card consent">
+  <h2>{{ preview.name or preview.workspace_id }}</h2>
+  <dl class="kv">
+    <dt>Shared by</dt><dd>{{ preview.shared_by or "a colleague" }}</dd>
+    <dt>What it's for</dt><dd>{{ preview.purpose or "No purpose given" }}</dd>
+    <dt>You'd be able to</dt><dd>{{ labels.get(preview.role, preview.role) }}</dd>
+    {% if expires %}<dt>Invite valid until</dt><dd>{{ expires }}</dd>{% endif %}
+  </dl>
+  {% if code %}
+  <p class="small">Joining adds its notes to your workspaces and lets the meeting agent read and write them for you.</p>
+  <form method="post" action="/workspace/join/accept" class="row">
+    <input type="hidden" name="code" value="{{ code }}">
+    <button class="btn">Accept and join</button>
+    <a class="small" href="/workspace">Not now</a>
+  </form>
+  {% endif %}
+</div>
+{% else %}
+<div class="card">
+  <p>Paste the invite code a colleague sent you.</p>
+  <form method="post" action="/workspace/join" class="row">
+    <input type="text" name="code" autocomplete="off" required maxlength="200" placeholder="Invite code" aria-label="Invite code" style="flex:1">
+    <button class="btn">Continue</button>
+  </form>
+  <p class="muted small">You'll see who shared it and what it's for before you join.</p>
+</div>
+{% endif %}
+{% endblock %}

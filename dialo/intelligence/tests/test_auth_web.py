@@ -30,28 +30,29 @@ def test_pages_need_a_session(world):
 
 def test_sign_in_sets_a_safe_cookie_and_returns_to_the_page(world):
     browser = world.client()
-    response = browser.post("/login", data={"email": ADMIN, "next": "/digest", "setup_code": world.code()},
-                            headers=ORIGIN, follow_redirects=False)
+    response = browser.post("/login", data={"email": ADMIN, "password": world.PASSWORD, "next": "/digest",
+                                            "setup_code": world.code()}, headers=ORIGIN, follow_redirects=False)
     cookie = response.headers["set-cookie"].lower()
     assert response.headers["location"] == "/digest"
     assert "httponly" in cookie and "samesite=lax" in cookie and "max-age=604800" in cookie
     assert "Admin" in browser.get("/").text
-    assert browser.get("/login", follow_redirects=False).headers["location"] == "/"
+    assert browser.get("/login", follow_redirects=False).headers["location"] == "/home"
 
 
 @pytest.mark.parametrize("target", ["//evil.example/x", "https://evil.example", "/\\evil.example", "/a b", ""])
 def test_sign_in_never_redirects_off_site(target):
-    assert safe_next(target) == "/"
+    assert safe_next(target) == "/home"
 
 
 def test_sign_in_errors_show_on_the_form(world):
     browser = world.client()
-    bad = browser.post("/login", data={"email": "nope"}, headers=ORIGIN)
+    bad = browser.post("/login", data={"email": "nope", "password": world.PASSWORD}, headers=ORIGIN)
     assert bad.status_code == 400 and "valid work email" in bad.text
-    first = browser.post("/login", data={"email": ADMIN}, headers=ORIGIN)
+    first = browser.post("/login", data={"email": ADMIN, "password": world.PASSWORD}, headers=ORIGIN)
     assert first.status_code == 400 and "setup code" in first.text and "Setup code" in first.text
     world.admin.fail = True
-    down = browser.post("/login", data={"email": ADMIN, "setup_code": world.code()}, headers=ORIGIN)
+    down = browser.post("/login", data={"email": ADMIN, "password": world.PASSWORD, "setup_code": world.code()},
+                        headers=ORIGIN)
     assert down.status_code == 503 and "account service" in down.text
 
 
@@ -61,10 +62,43 @@ def test_sign_in_is_rate_limited():
     assert limiter.allow("b", now=2) and limiter.allow("a", now=62)
 
 
+def test_only_failures_count_against_a_bucket():
+    limiter = LoginLimiter(attempts=2, window_s=60)
+    assert not limiter.blocked("a", now=0)
+    limiter.failed("a", now=0)
+    limiter.failed("a", now=1)
+    assert limiter.blocked("a", now=2) and not limiter.blocked("b", now=2) and not limiter.blocked("a", now=62)
+
+
 def test_too_many_sign_ins_are_refused(world):
     browser = world.client()
     codes = [browser.post("/login", data={"email": "x"}, headers=ORIGIN).status_code for _ in range(11)]
     assert codes[-1] == 429 and set(codes[:-1]) == {400}
+
+
+def test_a_whole_office_behind_one_address_signs_in(world):
+    world.client(ADMIN)
+    for number in range(15):                                  # successes never use up the address's allowance
+        world.client(f"rep{number}@example.test")
+
+
+def test_wrong_passwords_lock_that_email_not_the_office(world):
+    world.client(ADMIN)
+    world.add_person(SAM)
+    browser = world.client()
+    codes = [browser.post("/login", data={"email": SAM, "password": "not-the-password-1"}, headers=ORIGIN).status_code
+             for _ in range(11)]
+    assert codes[-1] == 429 and set(codes[:-1]) == {400}
+    colleague = browser.post("/login", data={"email": ADMIN, "password": world.PASSWORD}, headers=ORIGIN,
+                             follow_redirects=False)
+    assert colleague.status_code == 303
+
+
+def test_an_address_is_refused_after_a_hundred_failures(world):
+    world.client(ADMIN)
+    browser = world.client()
+    codes = [browser.post("/login", data={"email": f"x{number}"}, headers=ORIGIN).status_code for number in range(101)]
+    assert set(codes[:100]) == {400} and codes[100] == 429
 
 
 def test_sign_out_ends_the_session(world):
@@ -170,12 +204,16 @@ def _sams_row(world, **changes):
     return {**row, **changes}
 
 
+ADMITTED = {"status": "completed", "start_time": "2026-12-07T10:26:00",
+            "data": {"status_transition": [{"to": "awaiting_admission"}, {"to": "active"}]}}
+
+
 def test_everyone_in_a_meeting_can_open_its_recording(world):
     world.client(ADMIN)
     world.service.analyze(world.operator_engine, 6)                   # the admin recorded and analysed it
     world.service.store.remember_meetings(world.operator_engine.rows)
     sam = world.client(SAM)
-    world.engine_of(SAM).rows = [_sams_row(world)]                    # the same Teams link, same time
+    world.engine_of(SAM).rows = [_sams_row(world, **ADMITTED)]        # Sam's own notetaker was let in too
     listing = sam.get("/").text
     assert "/meetings/6" in listing and "Recorded by admin" in listing
     page = sam.get("/meetings/6")
@@ -211,4 +249,6 @@ def test_a_hand_made_meeting_row_is_no_proof_of_being_there(world):
     world.engine_of(SAM).rows = [planted]
     assert sam.get("/meetings/6").status_code == 404
     world.engine_of(SAM).rows = [_sams_row(world, status="completed", start_time="2026-12-07T10:26:00", data={})]
+    assert sam.get("/meetings/6").status_code == 404                                   # no sign it was ever let in
+    world.engine_of(SAM).rows = [_sams_row(world, **ADMITTED)]
     assert sam.get("/meetings/6").status_code == 200                                   # his own notetaker was there

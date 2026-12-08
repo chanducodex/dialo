@@ -1,0 +1,28 @@
+{% macro tile_row(tiles, filters, link) -%}
+<div class="kpis">
+  {% for k in tiles %}{% set worse = (k.delta or 0) > 0 if k.key == "risk" else (k.delta or 0) < 0 %}
+  <a class="kpi" href="{{ link('/analytics/meetings', filters, metric=k.metric) }}" title="See the meetings behind this number">
+    <span class="label">{{ k.label }}</span>
+    <span class="value">{{ "—" if k.value is none else k.value }}{% if k.value is not none %}{{ k.unit }}{% endif %}</span>
+    {% if k.delta is not none %}<span class="delta {{ 'worse' if worse else ('better' if k.delta != 0 else '') }}">{{ "▲" if k.delta > 0 else ("▼" if k.delta < 0 else "■") }} {{ "+" if k.delta > 0 }}{{ k.delta }}{{ k.unit }} vs previous {{ filters.days }} days</span>
+    {% else %}<span class="delta muted">No earlier period to compare</span>{% endif %}
+  </a>{% endfor %}
+</div>
+{%- endmacro %}
+
+{% macro trend(row) -%}
+{% if row.trend == "up" %}<span class="trend better" title="Up {{ row.score_delta }} on the previous period">▲ {{ row.score_delta }}</span>
+{% elif row.trend == "down" %}<span class="trend worse" title="Down {{ -row.score_delta }} on the previous period">▼ {{ -row.score_delta }}</span>
+{% elif row.trend == "flat" %}<span class="trend muted" title="About the same as the previous period">■</span>
+{% else %}<span class="trend muted" title="No meetings in the previous period">new</span>{% endif %}
+{%- endmacro %}
+
+{% macro score_pill(score) -%}
+<span class="pill {{ 'hot' if score >= 70 else ('warn' if score >= 40 else 'bad') }}">{{ score }}</span>
+{%- endmacro %}
+
+{% macro sentiment_bar(row) -%}
+<span class="mood" title="{{ row.positive_pct }}% positive · {{ row.neutral_pct }}% neutral · {{ row.negative_pct }}% negative">
+  <span class="pos" style="width:{{ row.positive_pct }}%"></span><span class="neu" style="width:{{ row.neutral_pct }}%"></span><span class="neg" style="width:{{ row.negative_pct }}%"></span>
+</span>
+{%- endmacro %}

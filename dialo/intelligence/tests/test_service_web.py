@@ -36,10 +36,36 @@ def test_store_round_trip_sync_log_and_unloadable_rows(tmp_path):
     assert store.keys() == {"7"}
     store.log_sync(7, "preview", None, {"steps": []}, None)
     assert store.last_sync(7)["mode"] == "preview" and store.last_live_sync(7) is None
-    store._db.execute("INSERT INTO analyses VALUES ('8', '2026-12-08', '{\"broken\": true}', NULL)")
+    store._db.execute("INSERT INTO analyses (meeting_key, analyzed_at, payload, owner_id) VALUES ('8', '2026-12-08', '{\"broken\": true}', NULL)")
     assert [s.meeting.meeting_id for s in store.all()] == [7]       # old/bad rows don't break pages
     assert store.all(owner_id=1) == [] and store.adopt_unowned(1) == 2
     assert [s.meeting.meeting_id for s in store.all(owner_id=1)] == [7] and store.owner_of(7) == 1
+
+
+def test_store_reads_every_meeting_asked_for_however_many(tmp_path):
+    import sqlite3
+    store = Store(tmp_path / "s.db")
+    store._db.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)  # all SQLite before 3.32 allows in one statement
+    ids = list(range(1, 1203))                                   # well past one IN (...) batch
+    store.remember_meetings([{"id": i, "user_id": 1, "platform": "teams", "native_meeting_id": str(i)} for i in ids])
+    with store._db:                                              # thousands of rows: one transaction, not one each
+        store._db.executemany("INSERT INTO analyses (meeting_key, analyzed_at, payload, owner_id) VALUES (?, ?, ?, 1)", [
+            (str(i), "2026-12-07", StoredAnalysis(meeting=MeetingRef(platform="teams", native_id=str(i), meeting_id=i),
+                                                  transcript_source="whisper", analysis=Analysis.model_validate(SAMPLE),
+                                                  analyzed_at=datetime(2026, 12, 7, tzinfo=timezone.utc)).model_dump_json())
+            for i in ids])
+        store._db.executemany("INSERT INTO hubspot_syncs (meeting_key, mode, deal_id, plan, created_at) "
+                              "VALUES (?, 'live', ?, '{}', '2026-12-07')", [(str(i), f"d{i}") for i in ids])
+        store._db.execute("INSERT INTO hubspot_syncs (meeting_key, mode, deal_id, plan, created_at) "
+                          "VALUES ('3', 'live', 'moved', '{}', '2026-12-08')")
+    asked = ids + ids[:10]                                       # repeats are read once
+    rows = store.meeting_rows(asked)
+    assert len(rows) == len(ids) and rows[1]["id"] == 1 and rows[1202]["native_meeting_id"] == "1202"
+    reports = store.get_many(asked)
+    assert len(reports) == len(ids) and reports["1202"].meeting.meeting_id == 1202
+    deals = store.deal_ids(asked)
+    assert len(deals) == len(ids) and deals["1"] == "d1" and deals["1202"] == "d1202"
+    assert deals["3"] == "moved"                                 # the deal it was last sent to
 
 
 def test_store_upgrades_a_database_from_before_sign_in(tmp_path):
@@ -192,11 +218,11 @@ def test_recording_plays_through_dialo(setup):
     assert client.get("/meetings/6").text.count('src="/meetings/6/recording"') == 1
 
 
-def test_a_live_meeting_page_refreshes_and_offers_stop(tmp_path):
+def test_a_live_meeting_page_updates_itself_and_offers_stop(tmp_path):
     live = dict(ROW, status="active", end_time=None)
     *_, client = make(tmp_path, rows=[live])
     page = client.get("/meetings/6").text
-    assert 'http-equiv="refresh"' in page and "/meetings/6/stop" in page
+    assert 'data-live-poll="10"' in page and 'http-equiv="refresh"' not in page and "/meetings/6/stop" in page
 
 
 def test_no_page_shows_the_upstream_name(setup):
@@ -207,3 +233,12 @@ def test_no_page_shows_the_upstream_name(setup):
     pages.append(client.post("/join", data={"meeting_url": "x"}, headers=SAME_ORIGIN).text.lower())
     pages.append(client.post("/logout", headers=SAME_ORIGIN).text.lower())        # lands on sign-in
     assert len(pages) == 8 and all("vexa" not in page for page in pages)
+
+
+def test_the_engine_agent_is_the_dialo_agent_in_git_history():
+    """The engine's agent commits as "vexa-agent" (or "vexa agent"); the workspace shows it as the Dialo agent."""
+    from dialo_intel.workspace_client import shown_author
+    for engine_name in ("vexa-agent", "vexa agent", "Vexa Agent", "vexa_agent", "vexa", " vexa-agent "):
+        assert shown_author(engine_name) == "Dialo agent", engine_name
+    assert shown_author("Priya Nair") == "Priya Nair" and shown_author("you") == "you" and shown_author(None) == ""
+    assert shown_author("vexa-agent-fork") == "Dialo"                    # only the agent's own name is the agent

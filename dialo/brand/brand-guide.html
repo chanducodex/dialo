@@ -34,7 +34,8 @@
   <h1>Dialo · logo usage</h1>
   <p class="lede">Dialo is Atlas Systems' meeting recorder and revenue-intelligence product. The mark is the Atlas
      woven emblem retold as a conversation: <strong>voice bars whose outline forms a D</strong>, woven over and under one band,
-     inside the Atlas double ring.</p>
+     inside the Atlas double ring. The wide first bar and the two shortest pass in front of the band; the five between pass
+     behind it. The centre is white, fading out toward the inner ring, so the bars read as a D on any background.</p>
 
   <img class="hero" src="3d/dialo-hero.png" alt="Dialo 3D hero render">
 
@@ -67,6 +68,8 @@
     <tr><td>Emblem (full detail)</td><td>48 px / 12 mm wide or larger.</td></tr>
     <tr><td>Below 48 px</td><td>Use <code>dialo-icon-small.svg</code> (bold bars on a maroon disc); the rings and band disappear at that size.</td></tr>
     <tr><td>Horizontal lockup</td><td>160 px / 40 mm wide or larger; below that, the descriptor "BY ATLAS SYSTEMS" becomes unreadable, so use the emblem plus the wordmark only.</td></tr>
+    <tr><td>Descriptor width</td><td>"BY ATLAS SYSTEMS" always runs exactly from the left edge of the D to the right edge of the O: only its letter spacing is set to fit, never the letters. <code>build_kit.py</code> fits it in every lockup.</td></tr>
+    <tr><td>App chrome</td><td><code>dialo-lockup-ui.svg</code> (and <code>-on-dark</code>): the badge with heavier rings for 40 px, as the app's side menu draws it.</td></tr>
     <tr><td>Bot name in meetings</td><td>"Dialo Notetaker" (or "Atlas Notetaker" for internal calls).</td></tr>
   </table>
 

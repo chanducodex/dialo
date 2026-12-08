@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Prep: {{ brief.title }}{% endblock %}
+{% block content %}
+<div class="pagehead">
+  <div>
+    <a class="back" href="/">&larr; Meetings</a>
+    <h1>Prep: {{ brief.title }}</h1>
+    <div class="muted small">{{ brief.when|local("%A %d %b, %H:%M") if brief.when else "No time set" }}
+      {% if brief.account %} · <a href="/accounts/{{ brief.account.domain }}">{{ brief.account.name }}</a> · {{ brief.account.meetings|length }} earlier meeting{{ '' if brief.account.meetings|length == 1 else 's' }}{% endif %}</div>
+  </div>
+</div>
+
+{% if brief.internal %}
+<div class="card"><p class="muted" style="margin:0">Nobody from outside the company is on this invite, so there's no customer history to prepare from.</p></div>
+{% else %}
+{% if brief.first_meeting %}<div class="banner ok">First meeting with this company: Dialo has no earlier meetings with them. Here's a discovery plan.</div>{% endif %}
+
+<div class="split acct">
+  <div>
+    {% if brief.account %}<div class="card"><h2>Where things stand</h2>
+      <p>{{ brief.last_summary }}</p>
+      <div class="small"><span class="pill {{ brief.account.health.tone }}">{{ brief.account.health.label }}</span>
+        Lead score {{ brief.account.trend[-1].lead }} · MEDDICC {{ brief.account.coverage }}/7 · last met {{ brief.account.last_met|ago }}</div>
+    </div>{% endif %}
+
+    <div class="card"><h2>Suggested agenda</h2>
+      <ol>{% for step in brief.agenda %}<li>{{ step }}</li>{% endfor %}</ol>
+    </div>
+
+    <div class="card"><h2>Questions to ask</h2>
+      {% for g in brief.gaps %}<div class="acct-point"><span class="pill">{{ g.letter }} · {{ g.label }}</span> "{{ g.question }}"</div>
+      {% else %}<p class="muted">Every MEDDICC letter is known. Confirm nothing has changed.</p>{% endfor %}
+    </div>
+
+    {% if brief.risks %}<div class="card"><h2>Risks to address</h2>
+      {% for r in brief.risks %}<div class="acct-point"><span class="pill bad">{{ r.label }}</span>
+        <blockquote>"{{ r.quote }}" {% if r.meeting_id %}<a class="small" href="/meetings/{{ r.meeting_id }}">{{ r.title }}</a>{% endif %}</blockquote></div>{% endfor %}
+    </div>{% endif %}
+
+    {% if brief.action_items %}<div class="card"><h2>Open action items</h2>
+      <table><tr><th>Task</th><th>Owner</th><th>Due</th></tr>
+      {% for m, i in brief.action_items %}<tr><td>{{ i.task }}</td><td>{{ i.owner }}</td><td>{{ i.due or "—" }}</td></tr>{% endfor %}</table>
+    </div>{% endif %}
+  </div>
+
+  <aside>
+    <div class="card"><h2>Who's coming</h2>
+      {% for g in brief.guests %}<div class="acct-person">
+        <div><strong>{{ g.name or g.email.split('@')[0] }}</strong>{% if g.role %} <span class="pill hot">{{ g.role }}</span>{% endif %}</div>
+        <div class="muted small">{{ g.email }}</div>
+        <div class="muted small">{% if g.last_met %}Last met {{ g.last_met|ago }}{% else %}New to us{% endif %}</div>
+      </div>{% endfor %}
+    </div>
+  </aside>
+</div>
+{% endif %}
+{% endblock %}

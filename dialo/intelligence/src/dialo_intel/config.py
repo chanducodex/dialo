@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlparse
 
 
 def _env(name: str, default: str = "") -> str:
@@ -16,6 +18,44 @@ def _flag(name: str, default: bool) -> bool:
 
 def _domains(raw: str) -> tuple[str, ...]:
     return tuple(sorted({d.strip().lower().lstrip("@") for d in raw.split(",") if d.strip()}))
+
+
+# (Dialo's own name, the name after DIALO_MS_ENV_PREFIX + "_" in another app's env file)
+MS_NAMES = {"tenant": ("DIALO_MS_TENANT_ID", "TENANT_ID"),
+            "client": ("DIALO_MS_CLIENT_ID", "CLIENT_ID"),
+            "secret": ("DIALO_MS_CLIENT_SECRET", "CLIENT_SECRET")}
+GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+COOKIE_NAME = re.compile(r"^[A-Za-z0-9_]{1,40}$")
+
+
+def _env_file(path: str) -> dict[str, str]:
+    """KEY=VALUE lines of a .env file (comments and blanks skipped). Never logged."""
+    if not path:
+        return {}
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    pairs = (line.split("=", 1) for line in lines if "=" in line and not line.lstrip().startswith("#"))
+    return {k.strip(): v.strip().strip('"').strip("'") for k, v in pairs}
+
+
+def _microsoft() -> tuple[str, str, str]:
+    """(tenant id, client id, secret) from DIALO_MS_* variables, else from the DIALO_MS_ENV_FILE file, which
+    may name them another app's way: DIALO_MS_ENV_PREFIX=OTHER reads OTHER_TENANT_ID and so on (no default)."""
+    from_file = _env_file(_env("DIALO_MS_ENV_FILE"))
+    prefix = _env("DIALO_MS_ENV_PREFIX").rstrip("_")
+
+    def pick(kind: str) -> str:
+        own, suffix = MS_NAMES[kind]
+        borrowed = from_file.get(f"{prefix}_{suffix}", "") if prefix else ""
+        return _env(own) or from_file.get(own, "") or borrowed
+
+    return pick("tenant"), pick("client"), pick("secret")
+
+
+def _cookie_name(raw: str) -> str:
+    return raw if COOKIE_NAME.fullmatch(raw) else "dialo_session"
 
 
 def _read_secret(env_name: str, path: Path, what: str) -> str:
@@ -38,6 +78,7 @@ class Settings:
     data_dir: Path = Path.home() / ".dialo" / "data"
     claude_model: str = "sonnet"
     docker_bin: str = "docker"
+    ffmpeg_bin: str = "ffmpeg"                    # cuts clip links' recordings; a name on PATH or a full path
     hubspot_token: str = field(default="", repr=False)   # empty -> preview only
     bot_name: str = "Dialo Notetaker"
     host: str = "127.0.0.1"
@@ -51,6 +92,15 @@ class Settings:
     allow_registrations: bool = False             # invite-only unless switched on
     allowed_email_domains: tuple[str, ...] = ()   # empty -> any domain
     secure_cookies: bool = False                  # set when Dialo is served over https
+    behind_proxy: bool = False                    # Caddy in front: trust X-Forwarded-* (Dialo's port is never published)
+    forwarded_allow_ips: str = "127.0.0.1"        # behind the proxy: X-Forwarded-* only from these addresses/networks
+    public_mcp_url: str = ""                      # the engine's MCP address as people's apps reach it; empty: ask an admin
+    captions: bool = True                        # Teams captions via `docker cp` on the engine host; off on a server
+    public_url: str = "http://dialo.localhost:3220"     # where people open Dialo (Microsoft sign-in returns here)
+    session_cookie: str = "dialo_session"          # one name per instance, so live and staging never mix
+    ms_tenant_id: str = ""                         # Microsoft Entra sign-in; all three empty -> not offered
+    ms_client_id: str = ""
+    ms_client_secret: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -64,6 +114,7 @@ class Settings:
             data_dir=Path(_env("DIALO_DATA_DIR", str(base.data_dir))),
             claude_model=_env("DIALO_CLAUDE_MODEL", base.claude_model),
             docker_bin=_env("DIALO_DOCKER_BIN", base.docker_bin),
+            ffmpeg_bin=_env("DIALO_FFMPEG") or base.ffmpeg_bin,
             hubspot_token=_env("HUBSPOT_TOKEN"),
             bot_name=_env("DIALO_BOT_NAME", base.bot_name),
             port=int(_env("DIALO_PORT", str(base.port))),
@@ -74,7 +125,33 @@ class Settings:
             allow_registrations=_flag("DIALO_ALLOW_REGISTRATIONS", base.allow_registrations),
             allowed_email_domains=_domains(_env("DIALO_ALLOWED_EMAIL_DOMAINS")),
             secure_cookies=_flag("DIALO_SECURE_COOKIES", base.secure_cookies),
+            host=_env("DIALO_HOST", base.host),
+            behind_proxy=_flag("DIALO_BEHIND_PROXY", base.behind_proxy),
+            forwarded_allow_ips=_env("DIALO_FORWARDED_ALLOW_IPS") or base.forwarded_allow_ips,
+            public_mcp_url=_env("DIALO_PUBLIC_MCP_URL").rstrip("/"),
+            captions=_flag("DIALO_CAPTIONS", base.captions),
+            public_url=_env("DIALO_PUBLIC_URL", base.public_url).rstrip("/"),
+            session_cookie=_cookie_name(_env("DIALO_SESSION_COOKIE", base.session_cookie)),
+            **dict(zip(("ms_tenant_id", "ms_client_id", "ms_client_secret"), _microsoft())),
         )
+
+    @property
+    def microsoft_configured(self) -> bool:
+        return bool(GUID.fullmatch(self.ms_tenant_id) and GUID.fullmatch(self.ms_client_id) and self.ms_client_secret)
+
+    @property
+    def cookie_secure(self) -> bool:
+        """Secure cookies whenever people reach Dialo over https (or when switched on)."""
+        return self.secure_cookies or self.public_url.lower().startswith("https://")
+
+    @property
+    def public_host(self) -> str:
+        return (urlparse(self.public_url).hostname or "").lower()
+
+    @property
+    def public_origin(self) -> str:
+        """host[:port] of the public URL, as browsers send it in Origin headers."""
+        return urlparse(self.public_url).netloc.lower()
 
     def engine_api_key(self) -> str:
         """The operator's engine key (command line and the meetings recorded before sign-in)."""

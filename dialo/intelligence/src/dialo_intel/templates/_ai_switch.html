@@ -1,0 +1,7 @@
+{#- Dialo AI is one menu entry with two ways in: Chat (a conversation with memory and files) and Quick ask (one
+    question across the meeting reports, kept as a history). This switch sits at the top of both. -#}
+{% set on_ask = request.url.path == "/ask" %}
+<nav class="ai-switch" aria-label="Dialo AI">
+  <a href="/chat" class="{{ '' if on_ask else 'on' }}"{{ '' if on_ask else ' aria-current="page"'|safe }}>Chat</a>
+  <a href="/ask" class="{{ 'on' if on_ask else '' }}"{{ ' aria-current="page"'|safe if on_ask else '' }}>Quick ask</a>
+</nav>

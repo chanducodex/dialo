@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}System health{% endblock %}
+{% block content %}
+<div class="row between"><h1 style="margin:0">System health</h1><a class="small" href="/admin/health">Check again</a></div>
+<p class="muted small">Checked {{ checked_at|local("%d %b, %H:%M:%S") }}. Every check is read-only.</p>
+
+<div class="card">
+  <h2>Meeting engine</h2>
+  <table class="kvtable">
+    {% for s in services %}<tr><td>{{ s.label }}</td>
+      <td>{% if s.probe.ok %}<span class="pill good">up</span>{% else %}<span class="pill bad">down</span>{% endif %}
+        <span class="muted small">{{ s.probe.ms }} ms{% if s.probe.status %} · {{ s.probe.status }}{% endif %}{% if s.probe.error %} · {{ s.probe.error }}{% endif %}</span></td></tr>
+    {% endfor %}
+    {% for cap in capabilities %}<tr><td>Capability <code>{{ cap.name }}</code></td>
+      <td><span class="pill {{ 'good' if cap.state == 'configured' else 'bad' }}">{{ cap.state }}</span>
+        {% if cap.probe_ok is not none %}<span class="muted small">live check {{ 'passed' if cap.probe_ok else 'failed' }}</span>{% endif %}</td></tr>
+    {% endfor %}
+    {% if pipeline %}<tr><td>Transcript pipeline</td><td class="small">queue lag {{ pipeline.consumer_lag if pipeline.consumer_lag is not none else '—' }},
+      pending {{ pipeline.pending_depth if pipeline.pending_depth is not none else '—' }},
+      Redis {{ 'reachable' if pipeline.redis_reachable else 'unreachable' }}</td></tr>{% endif %}
+    {#- The version only: the image's repository name is the engine's own -#}
+    {% set tail = (bot_image or '').split('/')[-1] %}
+    {% set version = tail.split('@', 1)[1][:19] if '@' in tail else (tail.split(':', 1)[1] if ':' in tail else 'latest') %}
+    <tr><td>Notetaker version</td><td>{% if bot_image %}<code>{{ version }}</code>{% elif env_configured %}<span class="muted small">not set in the engine's settings</span>{% else %}<span class="muted small">Set <code>DIALO_ENGINE_ENV_FILE</code> to the engine's compose .env to show it (only this line and the video flag are read).</span>{% endif %}</td></tr>
+    {% if video is not none %}<tr><td>Video recording</td><td><span class="pill {{ 'good' if video not in ('0', 'false', 'no') else '' }}">{{ 'on' if video not in ('0', 'false', 'no') else 'off' }}</span></td></tr>{% endif %}
+  </table>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>Dialo's background work</h2>
+    <table class="kvtable">
+      <tr><td>Recording planner</td><td class="small">{% if background.planner_on %}<span class="pill good">on</span> every {{ background.planner_every_s }} s
+        {% if background.planner_when %}· last pass {{ background.planner_when|ago }}{% endif %}
+        {% if background.planner_run %}· armed {{ background.planner_run.armed }}, disarmed {{ background.planner_run.disarmed }}, accounts unreadable {{ background.planner_run.failed }}{% endif %}
+        {% else %}<span class="pill">off</span> the engine's own auto-join decides{% endif %}</td></tr>
+      <tr><td>Automatic analysis</td><td class="small">{% if background.analysis_on %}<span class="pill good">on</span> every {{ background.analysis_every_s }} s{% else %}<span class="pill">off</span>{% endif %}
+        {% if background.analysis_busy is not none %}· {{ background.analysis_busy }} running{% endif %}
+        · {{ background.analysis_failed }} recent failure{{ '' if background.analysis_failed == 1 else 's' }}</td></tr>
+      <tr><td>Email sending</td><td class="small">{% if background.mail.configured %}<span class="pill good">set up</span>{% elif background.mail.configured is none %}<span class="pill">unknown</span> {{ background.mail.error }}{% else %}<span class="pill">not set up</span> previews only{% endif %}
+        · <a href="/emails">Emails</a></td></tr>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Disk</h2>
+    {% if disk %}<p style="margin:0"><span class="pill {{ 'bad' if disk.low else 'good' }}">{{ disk.free_gb }} GB free</span>
+      <span class="muted small">of {{ disk.total_gb }} GB ({{ disk.used_pct }}% used) where Dialo keeps its data</span></p>
+    {% if disk.low %}<p class="small" style="margin:8px 0 0">Under 5 GB free: recordings and the engine's database may stop growing.</p>{% endif %}
+    {% else %}<p class="muted small">Couldn't read the disk.</p>{% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <h2>Calendar sync</h2>
+  {% if calendars %}<table>
+    <tr><th>Person</th><th>Calendar</th><th>Last read</th><th>Problem</th></tr>
+    {% for c in calendars %}<tr>
+      <td>{{ c.user.display_name }}<br><span class="muted small">{{ c.user.email }}</span></td>
+      <td>{% if c.connected %}{{ c.calendar }} {% if c.paused %}<span class="pill">paused</span>{% else %}<span class="pill good">connected</span>{% endif %}{% elif c.connected is none %}<span class="pill bad">unknown</span>{% else %}<span class="pill">not connected</span>{% endif %}</td>
+      <td class="small">{{ c.last_sync|ago if c.last_sync else '—' }}</td>
+      <td class="small">{{ c.error or '—' }}</td>
+    </tr>{% endfor %}
+  </table>{% else %}<p class="muted small">Nobody is active yet.</p>{% endif %}
+</div>
+{% endblock %}

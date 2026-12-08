@@ -1,0 +1,48 @@
+/* Brand: the Dialo lockup drawn inline from templates/_brand.html (badge, DIALO, BY ATLAS SYSTEMS), so it is crisp
+   at any size and follows the theme through these variables. The tagline is outlined in the same SVG as DIALO and
+   spans exactly its width at every zoom. The sign-in page shows the Blender render as well. */
+:root { --brand-ink:#231F20; --brand-red:#821719; --brand-band:#231F20; --brand-joint:#8C8D90; --brand-tag:#58595B; }
+:root[data-theme="dark"] { --brand-ink:#ECEAE6; --brand-red:#C8383C; --brand-band:#6B6D72; --brand-joint:#8C8D90;
+  --brand-tag:#C9CACC; }
+
+.brand { display:flex; align-items:center; gap:10px; min-width:0; color:var(--brand-ink); text-decoration:none; }
+.brand:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:6px; }
+.brand-badge { display:block; flex:none; width:40px; height:40px; }
+.brand-badge .ink { fill:var(--brand-ink); }
+.brand-badge .band { fill:var(--brand-band); }
+.brand-badge .joint { fill:var(--brand-joint); }
+.brand-badge .red, .brand-word .red { fill:var(--brand-red); }
+.brand-word .tag { fill:var(--brand-tag); }
+.brand-text { display:flex; min-width:0; }
+.brand-word { display:block; width:103px; height:36.56px; }   /* the viewBox is 386.02 x 137 */
+
+/* The side menu shows the whole lockup; collapsed, just the badge */
+.side .brand { padding:0 18px; }
+.side-collapsed .side .brand { justify-content:center; padding:0 12px; }
+.side-collapsed .side .brand-text { display:none; }
+
+/* Signed-out pages: the lockup in the header bar */
+.bare header .brand { height:100%; }
+
+/* Sign-in: the 3D render, one per theme. Both images are lazy, so the one hidden by the theme is never fetched.
+   The renders have wide transparent margins top and bottom; the frame's aspect ratio trims them. */
+.login-hero { margin:-4px -8px 14px; }
+.login-hero img { display:block; width:100%; height:auto; aspect-ratio:2400 / 880; object-fit:cover; }
+.logo-dark { display:none !important; }
+:root[data-theme="dark"] .logo-light { display:none !important; }
+:root[data-theme="dark"] .logo-dark { display:block !important; }
+
+/* The side menu scrolls on its own when it is taller than the window; the logo, Search and Collapse stay put */
+.side nav { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+.side .brand, .side .palette-open, .side .foot { flex:none; }
+
+/* Collapse / expand */
+.side .foot { margin-top:0; padding:10px 12px; display:flex; }
+.side-toggle { display:flex; align-items:center; gap:10px; width:100%; min-height:40px; padding:8px 12px; border:0;
+  border-radius:9px; background:none; color:var(--grey); font:inherit; font-size:13px; cursor:pointer; }
+.side-toggle:hover { background:var(--hover); color:var(--ink); }
+.side-toggle .chev { font-size:16px; line-height:1; width:19px; text-align:center; }
+.side-collapsed .side .foot { display:flex; padding:10px; }
+.side-collapsed .side-toggle { justify-content:center; padding:8px 0; }
+.side-collapsed .side-toggle .txt { display:none; }
+.side-collapsed .side-toggle .chev { transform:rotate(180deg); }

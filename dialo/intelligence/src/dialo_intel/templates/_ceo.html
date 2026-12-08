@@ -1,0 +1,93 @@
+{# The CEO's numbers: how calls, follow-ups and prospects are going. `ceo` comes from web_analytics.ceo_numbers. #}
+{% macro ceo_strip(ceo, filters, link) -%}
+<div class="ceo-strip" role="list" aria-label="Summary for the last {{ filters.days }} days">
+  {% for t in ceo.tiles %}
+  {% set href = link('/analytics/meetings', filters, metric=t.link.split(':')[1]) if t.link.startswith('meetings:') else t.link %}
+  {% set better = t.delta is not none and t.delta != 0 and ((t.delta > 0) == t.up_is_good) %}
+  <a class="ceo-tile" role="listitem" href="{{ href }}">
+    <span class="ceo-label">{{ t.label }}</span>
+    <span class="ceo-value">{% if t.value is none %}—{% else %}{{ t.value }}{{ t.unit }}{% endif %}</span>
+    <span class="ceo-note">{{ t.note or ("no prospect voices yet" if t.key == "prospect" else "") }}</span>
+    {% if t.delta is not none %}<span class="ceo-delta {{ 'ceo-better' if better else ('ceo-worse' if t.delta != 0 else '') }}">{{ "▲" if t.delta > 0 else ("▼" if t.delta < 0 else "■") }} {{ "+" if t.delta > 0 }}{{ t.delta }}{{ t.unit }} vs previous {{ filters.days }} days</span>
+    {% else %}<span class="ceo-delta muted">No earlier period to compare</span>{% endif %}
+  </a>{% endfor %}
+</div>
+{%- endmacro %}
+
+{% macro ceo_mood(score, label) -%}
+{% if score is none %}<span class="muted">—</span>{% else %}<span class="ceo-mood ceo-mood-{{ label }}">{{ score }}</span> <span class="small">{{ label }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro ceo_lists(ceo, team) -%}
+<div class="grid">
+  <div class="card" id="ceo-waiting"><h2>Accounts with no follow-up</h2>
+    {% if ceo.waiting %}<div class="scroll"><table class="ceo-table">
+      <tr><th>Account</th>{% if team %}<th>Rep</th>{% endif %}<th>Only meeting</th></tr>
+      {% for w in ceo.waiting %}<tr><td><a href="/accounts/{{ w.domain }}">{{ w.name }}</a> <span class="muted small">{{ w.domain }}</span></td>
+        {% if team %}<td>{{ w.owner }}</td>{% endif %}
+        <td class="nowrap">{% if w.meeting_id is not none %}<a href="/meetings/{{ w.meeting_id }}">{{ w.days }} days ago</a>{% else %}{{ w.days }} days ago{% endif %}</td></tr>{% endfor %}
+    </table></div>{% else %}<p class="muted">Every account met in the last 90 days has had a follow-up, or its meeting is less than a week old.</p>{% endif %}
+  </div>
+  <div class="card" id="ceo-drops"><h2>Prospects cooling</h2>
+    {% if ceo.drops %}<div class="scroll"><table class="ceo-table">
+      <tr><th>Account</th><th>Prospect mood</th>{% if team %}<th>Rep</th>{% endif %}<th>Latest meeting</th></tr>
+      {% for d in ceo.drops %}<tr><td><a href="/accounts/{{ d.domain }}">{{ d.name }}</a></td>
+        <td class="nowrap" title="0 is negative, 100 positive">{{ d.before }} {{ d.before_score }} → <span class="ceo-worse">{{ d.after }} {{ d.after_score }}</span></td>
+        {% if team %}<td>{{ d.owner }}</td>{% endif %}
+        <td>{% if d.meeting_id is not none %}<a href="/meetings/{{ d.meeting_id }}">{{ d.title }}</a>{% else %}{{ d.title }}{% endif %}</td></tr>{% endfor %}
+    </table></div>{% else %}<p class="muted">No account's prospects sounded worse in their latest meeting than in the one before.</p>{% endif %}
+  </div>
+</div>
+{%- endmacro %}
+
+{% macro ceo_tables(ceo, filters, link, csort) -%}
+<div class="card" id="ceo-calls">
+  <div class="row" style="justify-content:space-between; margin-bottom:8px"><h2 style="margin:0">Calls and hours by rep</h2>
+    <span class="muted small">Customer calls have someone from outside the company on the invite.</span></div>
+  {% if ceo.calls %}<div class="scroll"><table class="ceo-table">
+    <tr><th>Rep</th>{% for key, label in (("calls", "Calls"), ("customer", "Customer calls"), ("hours", "Customer hours"), ("length", "Average length")) %}
+      <th><a class="ceo-sort {{ 'ceo-on' if csort == key }}" href="{{ link('/analytics', filters, csort=key) }}#ceo-calls">{{ label }}</a></th>{% endfor %}<th>All hours</th></tr>
+    {% for r in ceo.calls %}<tr>
+      <td><a class="ceo-rep" href="{{ link('/analytics/rep/' ~ r.user_id, filters, rep='') }}">{{ r.name }}</a></td>
+      <td><a href="{{ link('/analytics/meetings', filters, rep=r.user_id) }}">{{ r.calls }}</a></td>
+      <td><a href="{{ link('/analytics/meetings', filters, rep=r.user_id, metric='customer') }}">{{ r.customer_calls }}</a></td>
+      <td>{{ r.customer_hours }} h</td>
+      <td>{{ "—" if r.avg_minutes is none else r.avg_minutes ~ " min" }}</td>
+      <td class="muted">{{ r.hours }} h</td></tr>{% endfor %}
+  </table></div>{% else %}<p class="muted">No calls in this period.</p>{% endif %}
+</div>
+
+<div class="card" id="ceo-follow-ups">
+  <div class="row" style="justify-content:space-between; margin-bottom:8px"><h2 style="margin:0">Follow-ups by rep</h2>
+    <span class="muted small">A follow-up is a later meeting with the same customer company.</span></div>
+  {% if ceo.follow_ups %}<div class="scroll"><table class="ceo-table">
+    <tr><th>Rep</th><th>Follow-up calls</th><th>Followed up within 14 days</th><th>Median days to follow-up</th><th>Accounts waiting</th></tr>
+    {% for r in ceo.follow_ups %}<tr>
+      <td><a class="ceo-rep" href="{{ link('/analytics/rep/' ~ r.user_id, filters, rep='') }}">{{ r.name }}</a></td>
+      <td><a href="{{ link('/analytics/meetings', filters, rep=r.user_id, metric='follow_up') }}">{{ r.follow_up_calls }}</a></td>
+      <td>{% if r.rate is none %}<span class="muted" title="No customer call is two weeks old yet">—</span>{% else %}<span class="ceo-meter"><span style="width:{{ r.rate }}%"></span></span> {{ r.rate }}%{% endif %}</td>
+      <td>{{ "—" if r.median_days is none else r.median_days }}</td>
+      <td>{% if r.waiting %}<a class="ceo-worse" href="#ceo-waiting">{{ r.waiting }}</a>{% else %}0{% endif %}</td></tr>{% endfor %}
+  </table></div>
+  <p class="muted small" style="margin:8px 0 0">The rate counts customer calls whose two weeks are up.</p>
+  {% else %}<p class="muted">No calls in this period.</p>{% endif %}
+</div>
+
+<div class="card" id="ceo-prospects">
+  <div class="row" style="justify-content:space-between; margin-bottom:8px"><h2 style="margin:0">How prospects responded</h2>
+    <span class="muted small">Only the customer's speakers count; colleagues are left out.</span></div>
+  {% if ceo.prospects %}<div class="scroll"><table class="ceo-table">
+    <tr><th>Rep</th><th>Prospect sentiment</th><th>Mix</th><th>Prospect talk share</th><th>Prospect questions per call</th><th>Accounts cooling</th></tr>
+    {% for r in ceo.prospects %}<tr>
+      <td><a class="ceo-rep" href="{{ link('/analytics/rep/' ~ r.user_id, filters, rep='') }}">{{ r.name }}</a></td>
+      <td class="nowrap">{{ ceo_mood(r.score, r.label) }}</td>
+      <td><span class="ceo-mix" title="{{ r.positive }}% positive · {{ r.neutral }}% neutral · {{ r.negative }}% negative">
+        <span class="ceo-pos" style="width:{{ r.positive }}%"></span><span class="ceo-neu" style="width:{{ r.neutral }}%"></span><span class="ceo-neg" style="width:{{ r.negative }}%"></span></span></td>
+      <td>{{ "—" if r.share is none else r.share ~ "%" }}</td>
+      <td>{{ "—" if r.questions is none else r.questions }}</td>
+      <td>{% if r.drops %}<a class="ceo-worse" href="#ceo-drops">{{ r.drops }}</a>{% else %}0{% endif %}</td></tr>{% endfor %}
+  </table></div>
+  <p class="muted small" style="margin:8px 0 0">Sentiment is 0 (negative) to 100 (positive), averaged over the calls where a prospect spoke. Talk share and questions come from the transcript.</p>
+  {% else %}<p class="muted">No calls in this period.</p>{% endif %}
+</div>
+{%- endmacro %}

@@ -13,13 +13,14 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
+from dialo_intel.fields_store import DEFAULT_FIELDS, FieldDef
+from dialo_intel.hubspot_fields import (FIELD_KINDS, NEEDS_CURRENT, PROPERTY_GROUP, field_writes, merge_with_current,
+                                        missing_property, property_step_bodies)
 from dialo_intel.models import StoredAnalysis
 
 API = "https://api.hubapi.com"
 ASSOC_MEETING_TO_DEAL = 212   # HubSpot-defined association type ids
 ASSOC_TASK_TO_DEAL = 216
-PROPERTY_GROUP = "dialo_meeting_ai"
-CUSTOM_PREFIX = "dialo_cf_"
 TASK_DUE_DAYS = 3
 DEAL_ID = re.compile(r"[0-9]{1,20}")
 
@@ -32,19 +33,6 @@ DEAL_PROPERTIES = {           # name -> (label, type, fieldType)
     "dialo_next_step": ("Dialo next step", "string", "textarea"),
     "dialo_meeting_type": ("Dialo last meeting type", "string", "text"),
     "dialo_last_meeting_date": ("Dialo last meeting date", "date", "date"),
-}
-
-# Product fields Dialo may write (scope doc MAP-05). Anything else the model returns is shown in
-# Dialo but not sent, because HubSpot rejects a whole update that names an unknown property.
-CUSTOM_FIELDS = {
-    "payer_type": "Payer type (PRIME)",
-    "number_of_providers": "Number of providers (PRIME)",
-    "number_of_vendors": "Number of vendors (ComplyScore)",
-    "frameworks_in_scope": "Frameworks in scope (ComplyScore)",
-    "current_system": "Current system",
-    "competitor": "Competitor mentioned",
-    "decision_date": "Decision date",
-    "budget": "Budget stated",
 }
 
 
@@ -60,6 +48,7 @@ class SyncStep:
 class SyncPlan:
     steps: list[SyncStep] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    field_writes: list[dict] = field(default_factory=list)   # per custom field: property, rule, value, status
 
 
 def valid_deal_id(value: str | None) -> bool:
@@ -103,10 +92,10 @@ def _meeting_time(stored: StoredAnalysis) -> datetime:
     return _utc(stored.meeting.started_at or stored.analyzed_at)
 
 
-def deal_properties(stored: StoredAnalysis) -> tuple[dict, list[str]]:
-    """Deal properties to write, plus warnings for custom fields Dialo won't send."""
+def score_properties(stored: StoredAnalysis) -> dict:
+    """Dialo's own deal properties: scores, risks, signals, next step, meeting type and date."""
     a = stored.analysis
-    props = {
+    return {
         "dialo_lead_score": a.lead_score.score,
         "dialo_sentiment": a.sentiment.overall,
         "dialo_sentiment_score": a.sentiment.score,
@@ -116,20 +105,9 @@ def deal_properties(stored: StoredAnalysis) -> tuple[dict, list[str]]:
         "dialo_meeting_type": a.meeting_type,
         "dialo_last_meeting_date": _meeting_time(stored).date().isoformat(),
     }
-    skipped = []
-    for key, value in a.custom_fields.items():
-        slug = re.sub(r"[^a-z0-9]+", "_", key.lower()).strip("_")
-        if not value or value.lower() == "not stated":
-            continue
-        if slug in CUSTOM_FIELDS:
-            props[CUSTOM_PREFIX + slug] = value[:500]
-        else:
-            skipped.append(key)
-    warnings = [f"Custom field '{k}' is shown in Dialo but not sent (not a Dialo HubSpot field)." for k in skipped]
-    return props, warnings
 
 
-def build_sync_plan(stored: StoredAnalysis, deal_id: str | None) -> SyncPlan:
+def build_sync_plan(stored: StoredAnalysis, deal_id: str | None, fields: list[FieldDef] | None = None) -> SyncPlan:
     if deal_id is not None and not valid_deal_id(deal_id):
         raise ValueError("The HubSpot deal id must be digits only.")
     a, plan = stored.analysis, SyncPlan()
@@ -147,28 +125,45 @@ def build_sync_plan(stored: StoredAnalysis, deal_id: str | None) -> SyncPlan:
             "properties": {"hs_timestamp": due, "hs_task_subject": item.task[:250], "hs_task_body": body,
                            "hs_task_status": "NOT_STARTED", "hs_task_priority": "MEDIUM"},
             "associations": _assoc(deal_id, ASSOC_TASK_TO_DEAL)}))
-    if deal_id:
-        props, warnings = deal_properties(stored)
-        plan.steps.append(SyncStep("update-deal", "PATCH", f"/crm/v3/objects/deals/{deal_id}", {"properties": props}))
-        plan.warnings += warnings
-    else:
+    _add_deal_steps(plan, stored, deal_id, list(DEFAULT_FIELDS) if fields is None else fields)
+    if not deal_id:
         plan.warnings.append("No deal chosen: the meeting and tasks will be logged without a deal, "
                              "and no deal properties will be written.")
     return plan
 
 
-def property_setup_plan() -> SyncPlan:
+def _add_deal_steps(plan: SyncPlan, stored: StoredAnalysis, deal_id: str | None, fields: list[FieldDef]) -> None:
+    """Dialo's scores in one PATCH, then each admin field in its own, so a field HubSpot refuses can't
+    block the scores (or the meeting and tasks before them)."""
+    writes = field_writes(stored, deal_id, fields)
+    plan.field_writes = writes.listed
+    if not deal_id:
+        return
+    path = f"/crm/v3/objects/deals/{deal_id}"
+    plan.steps.append(SyncStep("update-deal", "PATCH", path, {"properties": score_properties(stored)}))
+    for kind, prop, value in writes.steps:
+        plan.steps.append(SyncStep(kind, "PATCH", path, {"properties": {prop: value}}))
+
+
+def property_setup_plan(fields: list[FieldDef] | None = None) -> SyncPlan:
     """Create the Dialo property group and deal properties (run once per HubSpot account)."""
     plan = SyncPlan([SyncStep("create-group", "POST", "/crm/v3/properties/deals/groups",
                               {"name": PROPERTY_GROUP, "label": "Dialo Meeting AI"})])
-    wanted = dict(DEAL_PROPERTIES)
-    for key, label in CUSTOM_FIELDS.items():
-        wanted[CUSTOM_PREFIX + key] = (f"Dialo · {label}", "string", "text")
-    for name, (label, kind, field_type) in wanted.items():
+    for name, (label, kind, field_type) in DEAL_PROPERTIES.items():
         plan.steps.append(SyncStep("create-property", "POST", "/crm/v3/properties/deals",
                                    {"name": name, "label": label, "type": kind, "fieldType": field_type,
                                     "groupName": PROPERTY_GROUP}))
+    for body in property_step_bodies(list(DEFAULT_FIELDS) if fields is None else fields):
+        plan.steps.append(SyncStep("create-property", "POST", "/crm/v3/properties/deals", body))
     return plan
+
+
+def _current(client: httpx.Client, step: SyncStep, token: str) -> dict:
+    """The deal's current values for the properties a conditional step would write."""
+    names = ",".join(step.body["properties"])
+    response = client.get(step.path, params={"properties": names}, headers={"Authorization": f"Bearer {token}"})
+    response.raise_for_status()
+    return (response.json() or {}).get("properties") or {}
 
 
 def _response_id(response: httpx.Response) -> str | None:
@@ -179,8 +174,27 @@ def _response_id(response: httpx.Response) -> str | None:
     return str(payload.get("id")) if isinstance(payload, dict) and payload.get("id") else None
 
 
+def _send_step(client: httpx.Client, index: int, step: SyncStep, token: str) -> dict:
+    body = step.body
+    if step.kind in NEEDS_CURRENT:
+        body = {"properties": merge_with_current(step.kind, step.body["properties"], _current(client, step, token))}
+        if not body["properties"]:
+            return {"index": index, "kind": step.kind, "ok": True, "skipped": True}
+    response = client.request(step.method, step.path, json=body, headers={"Authorization": f"Bearer {token}"})
+    already = step.kind in {"create-group", "create-property"} and response.status_code == 409
+    ok = response.status_code < 300 or already
+    result = {"index": index, "kind": step.kind, "status": response.status_code, "ok": ok,
+              "id": _response_id(response) if ok else None}
+    if not ok:
+        missing = missing_property(response) if step.kind in FIELD_KINDS else None
+        result["error"] = (f"The HubSpot property {missing} doesn't exist yet: run HubSpot setup on Connections."
+                           if missing else response.text[:300])
+    return result
+
+
 def send_plan(plan: SyncPlan, token: str, client: httpx.Client | None = None, skip: int = 0) -> list[dict]:
-    """Live mode: send the steps (after the first `skip` already-sent ones); stop at the first failure."""
+    """Live mode: send the steps (after the first `skip` already-sent ones). The meeting, tasks and scores
+    stop at the first failure; a refused custom field is reported and the remaining fields still go."""
     if not token:
         raise ValueError("HUBSPOT_TOKEN is not set; use preview mode.")
     own = client is None
@@ -191,20 +205,12 @@ def send_plan(plan: SyncPlan, token: str, client: httpx.Client | None = None, sk
             if index < skip:
                 continue
             try:
-                response = client.request(step.method, step.path, json=step.body,
-                                          headers={"Authorization": f"Bearer {token}"})
+                result = _send_step(client, index, step, token)
             except httpx.HTTPError as error:
-                results.append({"index": index, "kind": step.kind, "ok": False,
-                                "error": f"network error: {error.__class__.__name__}"})
-                break
-            already = step.kind in {"create-group", "create-property"} and response.status_code == 409
-            ok = response.status_code < 300 or already
-            result = {"index": index, "kind": step.kind, "status": response.status_code, "ok": ok,
-                      "id": _response_id(response) if ok else None}
-            if not ok:
-                result["error"] = response.text[:300]
+                result = {"index": index, "kind": step.kind, "ok": False,
+                          "error": f"network error: {error.__class__.__name__}"}
             results.append(result)
-            if not ok:
+            if not result["ok"] and step.kind not in FIELD_KINDS:
                 break
     finally:
         if own:
@@ -214,4 +220,4 @@ def send_plan(plan: SyncPlan, token: str, client: httpx.Client | None = None, sk
 
 def plan_as_dict(plan: SyncPlan) -> dict:
     return {"steps": [step.__dict__ for step in plan.steps], "warnings": plan.warnings,
-            "generated_at": datetime.now(timezone.utc).isoformat()}
+            "field_writes": plan.field_writes, "generated_at": datetime.now(timezone.utc).isoformat()}

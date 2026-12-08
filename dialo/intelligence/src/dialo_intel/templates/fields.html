@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Custom AI fields{% endblock %}
+{% macro select(name, options, chosen, labels=none) -%}
+<select name="{{ name }}" id="f-{{ name }}">
+  {% for value in options %}<option value="{{ value }}" {{ 'selected' if value == chosen }}>{{ labels[value] if labels else value }}</option>{% endfor %}
+</select>
+{%- endmacro %}
+{% block content %}
+<div class="row" style="justify-content:space-between">
+  <h1>Custom AI fields</h1>
+  <a class="small" href="/connections">← Connections</a>
+</div>
+<p class="muted">What Claude pulls out of every meeting, and the HubSpot property each answer fills. Each value keeps
+  the quote it came from and when it was said. Changes apply to meetings analysed from now on.</p>
+
+<div class="card">
+  <table class="fields-table">
+    <tr><th>Field</th><th>Type</th><th>HubSpot</th><th>Write rule</th><th>Applies to</th><th></th></tr>
+    {% for f in fields %}<tr class="{{ '' if f.active else 'off' }}">
+      <td><strong>{{ f.name }}</strong><br><span class="muted small">{{ f.prompt }}</span></td>
+      <td class="small">{{ output_types[f.output_type] }}{% if f.options %}<br><span class="muted">{{ f.options|join(", ") }}</span>{% endif %}</td>
+      <td class="small">{{ objects[f.hubspot_object] }}<br><code>{{ f.hubspot_property }}</code></td>
+      <td class="small">{{ rules[f.write_rule] }}</td>
+      <td class="small">{{ 'Any product' if f.product == 'any' else f.product }}<br><span class="muted">{{ 'any meeting' if f.meeting_type == 'any' else f.meeting_type ~ ' meetings' }}</span></td>
+      <td class="nowrap">
+        <a class="small" href="/settings/fields/{{ f.id }}">Edit</a>
+        <form method="post" action="/settings/fields/{{ f.id }}/active" class="inline">
+          <input type="hidden" name="active" value="{{ 'off' if f.active else 'on' }}">
+          <button class="linkbtn small">{{ 'Turn off' if f.active else 'Turn on' }}</button>
+        </form>
+      </td>
+    </tr>{% else %}<tr><td colspan="6" class="muted">No fields yet.</td></tr>{% endfor %}
+  </table>
+</div>
+
+<div class="card" id="field-form">
+  <h2>{{ 'Edit ' ~ editing.name if editing else 'Add a field' }}</h2>
+  <form method="post" action="/settings/fields{{ '/' ~ editing.id if editing else '' }}" class="field-form">
+    <label>Name<input name="name" required maxlength="60" value="{{ editing.name if editing else '' }}" placeholder="Budget amount"></label>
+    <label>AI prompt<textarea name="prompt" required maxlength="500" rows="2" data-ai-assist="ai-field" data-ai-actions="improve grammar shorter longer professional" placeholder="What budget did the customer mention?">{{ editing.prompt if editing else '' }}</textarea></label>
+    <div class="field-grid">
+      <label>Output type{{ select("output_type", output_types.keys(), editing.output_type if editing else "text", output_types) }}</label>
+      <label>Options <span class="muted small">(dropdown and multi-select, comma separated)</span><input name="options" value="{{ editing.options|join(', ') if editing else '' }}" placeholder="Commercial, Medicaid, Medicare"></label>
+      <label>HubSpot object{{ select("hubspot_object", objects.keys(), editing.hubspot_object if editing else "deal", objects) }}</label>
+      <label>HubSpot property <span class="muted small">(internal name)</span><input name="hubspot_property" required pattern="[a-z][a-z0-9_]{0,99}" value="{{ editing.hubspot_property if editing else '' }}" placeholder="dialo_cf_budget_amount"></label>
+      <label>Write rule{{ select("write_rule", rules.keys(), editing.write_rule if editing else "overwrite", dict(rules, append="Append with date (text fields only)")) }}</label>
+      <label>Product{{ select("product", products, editing.product if editing else "any") }}</label>
+      <label>Meeting type{{ select("meeting_type", meeting_types, editing.meeting_type if editing else "any") }}</label>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn">{{ 'Save' if editing else 'Add field' }}</button>
+      {% if editing %}<a class="small" href="/settings/fields">Cancel</a>{% endif %}
+    </div>
+  </form>
+  {% if editing %}<form method="post" action="/settings/fields/{{ editing.id }}/delete" style="margin-top:12px"
+    data-confirm="“{{ editing.name }}” will be deleted. Dialo stops filling it in new meetings. Past analyses keep their values, and anything already sent to HubSpot stays there. This can't be undone." data-confirm-title="Delete this AI field?" data-confirm-action="Delete field">
+    <button class="linkbtn small danger-link">Delete this field</button></form>{% endif %}
+  <p class="muted small" style="margin:12px 0 0"><strong>Write rules:</strong> Overwrite replaces the HubSpot value;
+    Only if empty never changes a value someone set; Append with date adds a line dated with the meeting (text fields only); Suggest only shows the answer
+    in Dialo for the rep to copy. HubSpot's core properties (deal name, stage, amount, owner, anything starting
+    hs_…) can't be targets. Up to 20 fields can be on at once. Fields for contacts, companies and tickets are shown in Dialo but not sent yet, because
+    Dialo doesn't match those records yet. Run <em>Set up HubSpot</em> on Connections after adding deal fields.</p>
+</div>
+{% endblock %}

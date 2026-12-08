@@ -9,11 +9,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
 from dialo_intel.analyze import analyze_meeting
+from dialo_intel.followup_store import style_prompt
 from dialo_intel.hubspot import build_sync_plan, plan_as_dict, property_setup_plan, send_plan
 from dialo_intel.llm import JsonModel
 from dialo_intel.models import Line, StoredAnalysis
 from dialo_intel.store import Store
-from dialo_intel.transcript import choose_transcript, lines_from_engine_segments
+from dialo_intel.transcript import choose_transcript, lines_from_engine_segments, word_count
 from dialo_intel.engine_client import CaptionsSource, EngineClient, EngineError, meeting_ref
 
 log = logging.getLogger("dialo")
@@ -22,6 +23,7 @@ SETTLE_AFTER_END = timedelta(minutes=3)      # the last Whisper segments land af
 RETRY_SKIPPED_AFTER_S = 15 * 60
 MAX_NO_TRANSCRIPT_TRIES = 3
 TRANSCRIPT_CACHE_SIZE = 64
+LIVE_SWITCH_FACTOR, LIVE_SWITCH_MIN_WORDS = 1.5, 20   # a live meeting switches source only when the other is clearly better
 
 
 def is_finished(row: dict) -> bool:
@@ -42,13 +44,18 @@ class DialoService:
 
     def __init__(self, captions: CaptionsSource, llm: JsonModel, store: Store,
                  model_name: str, hubspot_token: str = "", lookback_h: int = 24,
-                 ask_llm: JsonModel | None = None) -> None:
+                 ask_llm: JsonModel | None = None, fields=None, analysis_listeners: Iterable = (),
+                 follow_up_styles=None) -> None:
         self.captions, self.llm, self.store = captions, llm, store
-        self.ask_llm = ask_llm or llm                  # Ask AI: a shorter timeout than full analysis
+        self.ask_llm = ask_llm or llm                  # Dialo AI: a shorter timeout than full analysis
+        self.fields = fields                           # the admin's custom AI fields (a FieldStore)
+        self.analysis_listeners = tuple(analysis_listeners)   # called with (meeting id, source, lines) after each
+        self.follow_up_styles = follow_up_styles      # each rep's follow-up email template (a FollowUpStore)
         self.model_name, self.hubspot_token, self.lookback_h = model_name, hubspot_token, lookback_h
         self._busy: set[int] = set()
         self._tries: dict[int, tuple[int, float]] = {}            # meeting id -> (attempts, last attempt)
         self._transcripts: OrderedDict[int, tuple[str, list[Line]]] = OrderedDict()
+        self._live_source: OrderedDict[int, str] = OrderedDict()   # live meetings: the source the page shows
         self._lock = threading.Lock()
         self.last_error: dict[int, str] = {}
 
@@ -62,13 +69,34 @@ class DialoService:
                 self._transcripts.move_to_end(meeting_id)
                 return self._transcripts[meeting_id]
         whisper = lines_from_engine_segments(engine.segments(meeting_id))
-        result = choose_transcript(whisper, self.captions.lines(meeting_id))
+        captions = self.captions.lines(meeting_id)
+        result = choose_transcript(whisper, captions) if settled else self._steady(meeting_id, whisper, captions)
+        if settled:
+            with self._lock:
+                self._live_source.pop(meeting_id, None)
         if settled and result[1]:
             with self._lock:
                 self._transcripts[meeting_id] = result
                 while len(self._transcripts) > TRANSCRIPT_CACHE_SIZE:
                     self._transcripts.popitem(last=False)
         return result
+
+    def _steady(self, meeting_id: int, whisper: list[Line], captions: list[Line]) -> tuple[str, list[Line]]:
+        """While a meeting is live, keep the source the page already shows: both grow, and choosing afresh each time
+        would flip the page between them. Switch only when the other is clearly better (the bot's audio went silent)."""
+        chosen = choose_transcript(whisper, captions)
+        with self._lock:
+            held = self._live_source.get(meeting_id)
+            if held and chosen[0] not in ("none", held):
+                current = whisper if held == "whisper" else captions
+                if word_count(chosen[1]) < LIVE_SWITCH_FACTOR * word_count(current) + LIVE_SWITCH_MIN_WORDS:
+                    return held, current
+            if chosen[0] != "none":
+                self._live_source[meeting_id] = chosen[0]
+                self._live_source.move_to_end(meeting_id)
+                while len(self._live_source) > TRANSCRIPT_CACHE_SIZE:
+                    self._live_source.popitem(last=False)
+        return chosen
 
     # ---- analysis ----------------------------------------------------------------------------
     def analyze(self, engine: EngineClient, meeting_id: int) -> StoredAnalysis:
@@ -79,8 +107,12 @@ class DialoService:
         try:
             row = engine.meeting(meeting_id)
             source, lines = self.transcript(engine, meeting_id, settled=is_settled(row))
-            stored = analyze_meeting(meeting_ref(row), lines, source, self.llm, model_name=self.model_name)
+            stored = analyze_meeting(meeting_ref(row), lines, source, self.llm, model_name=self.model_name,
+                                     fields=self.field_definitions(),
+                                     follow_up_style=self.follow_up_style(meeting_ref(row).owner_id))
             self.store.save(stored)
+            for listener in self.analysis_listeners:    # e.g. the analytics talk-stats cache
+                listener(meeting_id, source, lines)
             self.last_error.pop(meeting_id, None)
             log.info("analysed meeting %s (%s, %d lines, score %d)", meeting_id, source, len(lines),
                      stored.analysis.lead_score.score)
@@ -155,7 +187,7 @@ class DialoService:
         stored = self.store.get(meeting_id)
         if stored is None:
             raise RuntimeError("Analyse the meeting before syncing it to HubSpot.")
-        plan = build_sync_plan(stored, deal_id or None)
+        plan = build_sync_plan(stored, deal_id or None, fields=self.field_definitions())
         record, results = plan_as_dict(plan), None
         if live:
             skip = self._already_sent(meeting_id, record, deal_id)
@@ -185,4 +217,12 @@ class DialoService:
         """Create the Dialo property group and deal properties in HubSpot (idempotent)."""
         if not self.hubspot_token:
             raise RuntimeError("Set HUBSPOT_TOKEN to set up HubSpot.")
-        return send_plan(property_setup_plan(), self.hubspot_token)
+        return send_plan(property_setup_plan(self.field_definitions()), self.hubspot_token)
+
+    def follow_up_style(self, owner_id: int | None) -> str:
+        """The meeting owner's follow-up template, as instructions for Claude ('' when they have none)."""
+        return style_prompt(self.follow_up_styles.get(owner_id)) if self.follow_up_styles is not None else ""
+
+    def field_definitions(self) -> list | None:
+        """The active custom AI fields, or None to keep the built-in ones (no field store wired)."""
+        return self.fields.active() if self.fields is not None else None

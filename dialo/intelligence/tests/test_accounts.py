@@ -124,9 +124,10 @@ def test_turning_someone_off_signs_them_out_and_revokes_their_key(world):
     sam, sam_token = world.sign_in(SAM)
     sams_engine = world.engine_of(SAM)
     sams_engine.calendar_config = {**sams_engine.calendar_config, "ics_url_set": True}
+    sams_engine.add_calendar("Personal", "https://calendar.google.com/calendar/ical/x/private-y/basic.ics")
     off = world.accounts.set_active(admin, sam.id, False)
     assert not off.active and off.engine_key == "" and sam.engine_key_id in world.admin.revoked
-    assert sams_engine.calendar_calls[-1]["ics_url"] == ""            # their calendar stops sending bots
+    assert sams_engine.calendars() == []                              # every calendar stops sending bots
     assert (sam.engine_user_id, 0) in world.admin.limits_set
     assert world.accounts.user_for_session(sam_token) is None
     with pytest.raises(SignInError, match="turned off"):

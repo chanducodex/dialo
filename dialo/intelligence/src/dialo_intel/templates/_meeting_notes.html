@@ -1,0 +1,13 @@
+{# Your private note on this meeting. `my_note` is a Note or None; `ref.meeting_id` is the meeting.
+   notes.js saves it as you type (Save still works without script); ai-assist.js adds writing help. #}
+<div class="card my-note" id="my-note">
+  <h2>My notes <span class="muted small">only you see these</span></h2>
+  <form method="post" action="/meetings/{{ ref.meeting_id }}/notes" data-autosave>
+    <textarea name="body" rows="6" maxlength="20000" aria-label="My notes on this meeting" placeholder="Anything you want to remember: promises, follow-ups, impressions…" data-ai-assist="notes">{{ my_note.body if my_note else '' }}</textarea>
+    <div class="row between" style="margin-top:6px">
+      <span class="muted small" data-autosave-status>{% if my_note and my_note.updated_at %}Last edited {{ my_note.updated_at|ago }}{% endif %}</span>
+      <button class="btn ghost small" type="submit">Save</button>
+    </div>
+  </form>
+</div>
+<script src="/static/notes.js?v={{ asset_v }}" defer></script>

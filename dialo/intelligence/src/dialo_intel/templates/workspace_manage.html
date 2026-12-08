@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Manage workspaces{% endblock %}
+{% block content %}
+<p class="small"><a href="/workspace">← Workspace</a></p>
+<h1>Your workspaces</h1>
+<p class="muted">Switched-on workspaces are the ones the meeting agent reads and writes. Switching one off keeps everything; archiving also tucks it away; deleting removes it for good.</p>
+{% if problem %}<div class="banner err">{{ problem }}</div>{% endif %}
+
+<div class="card">
+  <table class="ws-rows">
+    <tr><th>Workspace</th><th>Status</th><th>Actions</th></tr>
+    {% for r in rows %}<tr>
+      <td><strong>{{ r.name }}</strong><br><span class="muted small">{% if r.primary %}your personal workspace{% else %}id {{ r.slug }}{% endif %}
+        {% if r.shared %} · shared · {{ labels.get(r.role, r.role) }}{% endif %}{% if r.repo %} · {{ r.repo }}{% endif %}</span></td>
+      <td class="small">{% if r.archived %}<span class="pill">Archived</span>{% elif r.mounted %}<span class="pill good">On</span>{% else %}<span class="pill">Off</span>{% endif %}</td>
+      <td class="small">
+        {% if r.primary %}
+          <a href="/workspace/about">About and purpose</a>
+        {% elif r.shared %}
+          <a href="/workspace/about?ws={{ r.slug }}">About, members and invites</a>
+          <form method="post" action="/workspace/mount"><input type="hidden" name="ws" value="{{ r.slug }}"><input type="hidden" name="on" value="{{ '0' if r.mounted else '1' }}">
+            <button class="btn ghost small">{{ 'Switch off' if r.mounted else 'Switch on' }}</button></form>
+          {% if r.role == 'owner' %}<form method="post" action="/workspace/unshare" data-confirm="“{{ r.name }}” goes back to being yours alone. Everyone you shared it with loses access, and their invites stop working." data-confirm-title="Stop sharing this workspace?" data-confirm-action="Stop sharing"><input type="hidden" name="ws" value="{{ r.slug }}"><button class="linkbtn small">Stop sharing</button></form>
+          {% else %}<form method="post" action="/workspace/leave" data-confirm="You lose access to “{{ r.name }}” and its files. The owner can invite you back." data-confirm-title="Leave this workspace?" data-confirm-action="Leave"><input type="hidden" name="ws" value="{{ r.slug }}"><button class="linkbtn small">Leave</button></form>{% endif %}
+        {% else %}
+          <a href="/workspace/about?ws={{ r.slug }}">About and purpose</a>
+          {% if not r.archived %}<form method="post" action="/workspace/mount"><input type="hidden" name="slug" value="{{ r.slug }}"><input type="hidden" name="on" value="{{ '0' if r.mounted else '1' }}">
+            <button class="btn ghost small">{{ 'Switch off' if r.mounted else 'Switch on' }}</button></form>{% endif %}
+          <form method="post" action="/workspace/rename"><input type="hidden" name="slug" value="{{ r.slug }}">
+            <input type="text" name="name" maxlength="80" placeholder="New name" aria-label="New name for {{ r.name }}" required><button class="btn ghost small">Rename</button></form>
+          <form method="post" action="/workspace/archive"{% if not r.archived %} data-undo-action="/workspace/archive" data-undo-fields="slug={{ r.slug|urlencode }}&amp;archived=0" data-undo-label="Undo"{% endif %}><input type="hidden" name="slug" value="{{ r.slug }}"><input type="hidden" name="archived" value="{{ '0' if r.archived else '1' }}">
+            <button class="linkbtn small">{{ 'Restore' if r.archived else 'Archive' }}</button></form>
+          <form method="post" action="/workspace/share"><input type="hidden" name="slug" value="{{ r.slug }}"><button class="linkbtn small">Share with colleagues</button></form>
+          <details class="danger-zone"><summary class="small">Delete…</summary>
+            <form method="post" action="/workspace/delete"><input type="hidden" name="slug" value="{{ r.slug }}">
+              <label class="small">Type <strong>{{ r.slug }}</strong> to delete it for good:
+                <input type="text" name="confirm" autocomplete="off" required aria-label="Type the workspace id to confirm"></label>
+              <button class="btn danger small">Delete</button></form></details>
+        {% endif %}
+      </td>
+    </tr>{% endfor %}
+  </table>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>New workspace</h2>
+    <form method="post" action="/workspace/new">
+      <input type="text" name="name" maxlength="80" placeholder="Name, for example Acme deal room" aria-label="Workspace name">
+      <label class="small"><input type="checkbox" name="shared" value="1"> Share it with colleagues</label>
+      <button class="btn">Create</button>
+    </form>
+  </div>
+  <div class="card">
+    <h2>Attach a git repository</h2>
+    <form method="post" action="/workspace/attach">
+      <input type="url" name="repo" placeholder="https://github.com/team/notes" required aria-label="Repository link" style="width:100%">
+      <div class="row" style="margin-top:6px">
+        <input type="text" name="ref" maxlength="100" placeholder="Branch (default: main)" aria-label="Branch or tag">
+        <input type="password" name="token" autocomplete="off" placeholder="Token for a private repo (optional)" aria-label="Access token">
+      </div>
+      <button class="btn" style="margin-top:6px">Attach</button>
+    </form>
+    <p class="muted small">The token is used once for the clone and never stored by Dialo. Saved tokens for push and pull live on the Workspace page.</p>
+  </div>
+</div>
+{% endblock %}

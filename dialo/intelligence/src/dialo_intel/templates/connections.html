@@ -17,9 +17,16 @@
   <form method="post" action="/hubspot/setup" class="row"><button class="btn ghost">Set up HubSpot fields</button>
     <span class="muted small">Run once per HubSpot account: creates the "Dialo Meeting AI" group and the dialo_ deal properties.</span></form></div>
 {% endif %}
+<p class="muted small">What the AI fills in on every meeting{% if user.can("users.manage") %} is set in <a href="/settings/fields">AI fields</a>;{% else %} is set by your admins;{% endif %}
+  the recap and weekly emails are on <a href="/emails">Emails</a>.</p>
 {% if settings_view %}
-<div class="card"><h2>Dialo settings</h2>
-  <dl class="kv">{% for k, v in settings_view %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
-  <p class="muted small">Change these with the <code>DIALO_*</code> settings and restart Dialo.</p></div>
+<h2 class="sr-only">Dialo settings</h2>
+<details class="card fold" id="dialo-settings">
+  <summary><span class="fold-title">Dialo settings</span><span class="muted small">how this Dialo is set up</span></summary>
+  <div class="fold-body">
+    <dl class="kv">{% for k, v in settings_view %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+    <p class="muted small" style="margin-bottom:0">Change these with the <code>DIALO_*</code> settings and restart Dialo.</p>
+  </div>
+</details>
 {% endif %}
 {% endblock %}

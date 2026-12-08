@@ -1,0 +1,39 @@
+/* comments: comments on meetings, @mentions, the bell, notifications, private meetings */
+.comments .comment-form textarea { width:100%; box-sizing:border-box; resize:vertical; font:inherit; }
+.comments .new-comment { margin:0 0 14px; }
+.comments .new-comment .row.between { margin-top:6px; }
+.comment { padding:10px 0; border-top:1px solid var(--line); }
+.comment-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.comment-body { margin:6px 0 4px; overflow-wrap:anywhere; }
+.comment.deleted .comment-head strong { color:var(--grey); }
+.comment-actions { display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap; }
+.comment-actions details > summary { cursor:pointer; color:var(--accent); list-style:none; }
+.comment-actions details > summary::-webkit-details-marker { display:none; }
+.comment-actions details[open] { flex-basis:100%; }
+.replies { margin-left:28px; border-left:2px solid var(--line); padding-left:12px; }
+.avatar.sm { width:24px; height:24px; font-size:11px; }
+.moment { background:var(--accent-soft); color:var(--accent); border:0; border-radius:999px; padding:1px 8px; cursor:pointer; font:inherit; }
+.mention { color:var(--accent); font-weight:600; }
+.mention-menu { position:absolute; z-index:40; background:var(--card); border:1px solid var(--line); border-radius:8px;
+  box-shadow:0 8px 24px rgba(0,0,0,.12); padding:4px; min-width:220px; max-height:240px; overflow:auto; }
+.mention-menu [role=option] { padding:6px 10px; border-radius:6px; cursor:pointer; }
+.mention-menu [role=option][aria-selected=true], .mention-menu [role=option]:hover { background:var(--hover); }
+/* the bell */
+.iconbtn.bell { position:relative; display:inline-grid; place-items:center; }
+.iconbtn.bell .badge { position:absolute; top:-4px; right:-6px; background:var(--accent); color:#fff; border-radius:999px;
+  font-size:10px; font-weight:700; min-width:16px; height:16px; line-height:16px; padding:0 4px; text-align:center; }
+ul.notifications { list-style:none; margin:0; padding:0; }
+ul.notifications li { border-bottom:1px solid var(--line); }
+ul.notifications li:last-child { border-bottom:0; }
+ul.notifications form { margin:0; }
+button.notification { display:grid; grid-template-columns:10px 1fr; gap:4px 10px; width:100%; text-align:left; background:none;
+  border:0; padding:12px 4px; font:inherit; color:var(--ink); cursor:pointer; }
+button.notification .muted { grid-column:2; }
+button.notification:hover { background:var(--hover); }
+li.unread button.notification .text { font-weight:600; }
+.kind { width:8px; height:8px; border-radius:50%; margin-top:7px; background:var(--line); }
+li.unread .kind { background:var(--accent); }
+/* private meetings */
+.lock { display:inline-flex; align-items:center; gap:4px; }
+.lock svg { width:14px; height:14px; }
+.pill.private { background:var(--accent-soft); color:var(--accent); }

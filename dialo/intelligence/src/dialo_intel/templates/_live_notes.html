@@ -1,0 +1,33 @@
+{# Live notes panel on the meeting page. Needs: ref, live; reads the stored notes through live_notes_for. #}
+{% set ln = live_notes_for(ref.meeting_id) if live_notes_for is defined and ref.meeting_id is not none else none %}
+{% if live or (ln and ln.notes) %}
+<div class="card live-notes" id="live-notes">
+  <div class="row between">
+    <h2>Live notes</h2>
+    <div class="row">
+      {% if ln and ln.status == "on" %}<span class="muted small"><span class="live-dot"></span>Updating about every 90 seconds · {{ ln.passes }} update{{ '' if ln.passes == 1 else 's' }}</span>
+      {% elif ln and ln.status == "done" %}<span class="muted small">Final notes from the meeting</span>{% endif %}
+      {% if live %}<form method="post" action="/meetings/{{ ref.meeting_id }}/live-notes" class="inline">
+        {% if ln and ln.status == "on" %}<button class="btn ghost small" name="action" value="off">Turn off</button>
+        {% else %}<button class="btn small" name="action" value="on">Turn on live notes</button>{% endif %}
+      </form>{% endif %}
+    </div>
+  </div>
+  {% if ln and ln.error %}<p class="muted small">{{ ln.error }} Trying again at the next update.</p>{% endif %}
+  {% set todo = still_to_cover(request, ref.meeting_id) if still_to_cover is defined and request is defined and ref.meeting_id is not none else none %}
+  {% if todo %}{% set meeting_id = ref.meeting_id %}{% include "_still_to_cover.html" %}{% endif %}
+  {% if ln and ln.notes %}{% set n = ln.notes %}
+    {% if n.summary %}<p>{{ n.summary }}</p>{% endif %}
+    {% if n.notes %}<ul class="ln-points">{% for p in n.notes %}<li>{{ p.point }} <q class="muted small">{{ p.quote }}</q></li>{% endfor %}</ul>{% endif %}
+    {% if n.people or n.companies %}<div class="ln-mentions">
+      {% for p in n.people %}<span class="pill" title="{{ p.about }}">{{ p.name }}</span>{% endfor %}
+      {% for c in n.companies %}<span class="pill hot" title="{{ c.about }}">{{ c.name }}</span>{% endfor %}
+    </div>{% endif %}
+    <div class="grid2">
+      <div><h3>Action items</h3>{% if n.action_items %}<ul>{% for a in n.action_items %}<li>{{ a.task }} <span class="muted small">({{ a.owner }})</span></li>{% endfor %}</ul>{% else %}<p class="muted small">None yet.</p>{% endif %}</div>
+      <div><h3>Open questions</h3>{% if n.open_questions %}<ul>{% for q in n.open_questions %}<li>{{ q.question }}</li>{% endfor %}</ul>{% else %}<p class="muted small">None yet.</p>{% endif %}</div>
+    </div>
+  {% elif ln and ln.status == "on" %}<p class="muted small">The first notes appear once people have said something.</p>
+  {% else %}<p class="muted small">Dialo writes clean notes, the people and companies mentioned, action items and open questions as the meeting goes. Every quote is checked against the transcript.</p>{% endif %}
+</div>
+{% endif %}

@@ -1,0 +1,14 @@
+{# The meeting chat: what people typed in the meeting. `chat` is a list of ChatLine; everything is escaped. #}
+<div class="card meeting-chat">
+  <h2>Meeting chat <span class="muted small">{{ chat|length }}</span></h2>
+  {% if chat %}
+  <ul class="chat-lines">
+    {% for c in chat %}<li class="{{ 'from-bot' if c.from_bot }}">
+      <div class="small"><strong>{{ c.sender }}</strong>{% if c.when %} <span class="muted">{{ c.when|local("%H:%M") }}</span>{% endif %}{% if c.from_bot %} <span class="pill">notetaker</span>{% endif %}</div>
+      <p>{{ c.text }}</p></li>{% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No chat messages were captured for this meeting.</p>
+  <p class="muted small" style="margin:0">The meeting engine keeps chat when the platform shares it with the notetaker; this engine version doesn't store it yet, so messages appear here once it does.</p>
+  {% endif %}
+</div>

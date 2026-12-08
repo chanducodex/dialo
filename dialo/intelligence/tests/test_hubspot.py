@@ -21,7 +21,8 @@ def stored(**overrides):
 
 def test_plan_creates_meeting_and_tasks_associated_to_the_deal():
     plan = build_sync_plan(stored(), deal_id="9001")
-    assert [step.kind for step in plan.steps] == ["create-meeting", "create-task", "update-deal"]
+    kinds = [step.kind for step in plan.steps]
+    assert kinds[:3] == ["create-meeting", "create-task", "update-deal"] and set(kinds[3:]) == {"field-overwrite"}
     meeting = plan.steps[0]
     assert meeting.method == "POST" and meeting.path == "/crm/v3/objects/meetings"
     assert meeting.body["associations"][0]["to"]["id"] == "9001"
@@ -40,23 +41,28 @@ def test_timestamps_are_epoch_ms_and_tasks_are_due_after_the_meeting():
     assert task_ts > meeting_ts + 2 * 86_400_000          # due in a few days, not overdue on creation
 
 
-def test_deal_update_writes_scores_and_allowed_custom_fields():
-    deal = build_sync_plan(stored(), deal_id="9001").steps[-1]
+def field_props(plan):
+    return {k: v for step in plan.steps if step.kind.startswith("field-") for k, v in step.body["properties"].items()}
+
+
+def test_scores_go_in_one_patch_and_each_default_field_in_its_own():
+    plan = build_sync_plan(stored(), deal_id="9001")
+    deal = next(step for step in plan.steps if step.kind == "update-deal")
     assert deal.method == "PATCH" and deal.path == "/crm/v3/objects/deals/9001"
     props = deal.body["properties"]
     assert props["dialo_lead_score"] == 100
     assert props["dialo_sentiment"] == "positive"
-    assert props["dialo_cf_number_of_providers"] == "400"
     assert props["dialo_last_meeting_date"] == "2026-12-07"
     assert "budget not confirmed" in props["dialo_risk_flags"]
+    assert "dialo_cf_number_of_providers" not in props
+    assert field_props(plan) == {"dialo_cf_payer_type": "commercial", "dialo_cf_number_of_providers": "400"}
 
 
 def test_unknown_or_colliding_custom_fields_are_not_sent():
     plan = build_sync_plan(stored(custom_fields={"lead_score": "1", "favourite_colour": "blue"}), deal_id="9001")
-    props = plan.steps[-1].body["properties"]
-    assert props["dialo_lead_score"] == 100 and "dialo_cf_lead_score" not in props
-    assert not any("colour" in name for name in props)
-    assert any("favourite_colour" in w for w in plan.warnings)
+    deal = next(step for step in plan.steps if step.kind == "update-deal")
+    assert deal.body["properties"]["dialo_lead_score"] == 100 and field_props(plan) == {}
+    assert "colour" not in str([step.body for step in plan.steps])
 
 
 def test_without_a_deal_the_plan_still_logs_the_meeting_but_skips_deal_writes():

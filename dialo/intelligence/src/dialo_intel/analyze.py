@@ -6,11 +6,42 @@ from datetime import datetime, timezone
 from functools import lru_cache
 
 from dialo_intel import prompts
+from dialo_intel.field_values import apply_fields, fields_prompt, fields_schema
+from dialo_intel.fields_store import FieldDef
 from dialo_intel.llm import JsonModel
-from dialo_intel.models import Analysis, Line, MeetingRef, StoredAnalysis
+from dialo_intel.models import ACTION_TYPES, Analysis, Line, MeetingRef, StoredAnalysis
 from dialo_intel.transcript import render_for_prompt
 
+__all__ = ["analysis_schema", "analyze_meeting", "apply_fields", "build_stdin"]
 MAX_TRANSCRIPT_CHARS = 400_000
+DERIVED = ("custom_field_quotes", "custom_field_seconds")     # filled by Dialo, never asked of the model
+# The recap sections are optional in stored analyses (older ones lack them), but Claude must fill them
+RECAP_SECTIONS = ("recommended_actions", "prospect_info", "use_case", "competitors", "customer_reactions",
+                  "pain_points", "product_discussion", "questions_asked", "decision_process_summary")
+ITEM_FIELDS = {"recommended_actions": ("type",), "competitors": ("context",), "questions_asked": ("by_seller",),
+               "risk_flags": ("impact",)}
+
+
+RECAP_GUIDE = """
+
+Recap sections (fill each from the transcript only; leave a list empty when nothing fits):
+- recommended_actions: 2-5 next actions for the Atlas rep, each typed (SET_UP_MEETING, SEND_EMAIL, SHARE_DOCUMENT,
+  SEND_PROPOSAL, FOLLOW_UP_CALL, UPDATE_CRM, or MISCELLANEOUS).
+- prospect_info: the customer's company, size, current tools, and the stakeholders with their roles, as stated.
+- use_case, customer_reactions, pain_points, product_discussion: short bullets in plain words.
+- competitors: each competitor or alternative named, with what was said about them.
+- questions_asked: notable questions with who asked; by_seller is true when an Atlas person asked.
+- risk_flags: give each risk its impact on the deal.
+- decision_process_summary: how they will decide (steps, people, timing), or "not stated"."""
+
+
+def _no_defaults(node):
+    """Defaults describe stored data, not what Claude must return."""
+    if isinstance(node, dict):
+        return {k: _no_defaults(v) for k, v in node.items() if k != "default"}
+    if isinstance(node, list):
+        return [_no_defaults(v) for v in node]
+    return node
 
 
 def _inline_refs(node, defs):
@@ -27,7 +58,18 @@ def _inline_refs(node, defs):
 @lru_cache(maxsize=1)
 def _schema() -> dict:
     raw = Analysis.model_json_schema()
-    schema = _inline_refs(raw, raw.get("$defs", {}))
+    schema = _no_defaults(_inline_refs(raw, raw.get("$defs", {})))
+    for name in DERIVED:
+        schema["properties"].pop(name, None)
+        if name in schema.get("required", []):
+            schema["required"].remove(name)
+    schema["required"] = list(dict.fromkeys([*schema.get("required", []), "ai_title", *RECAP_SECTIONS]))
+    for name, extra in ITEM_FIELDS.items():
+        items = schema["properties"][name]["items"]
+        items["required"] = list(dict.fromkeys([*items.get("required", []), *extra]))
+    action_type = schema["properties"]["recommended_actions"]["items"]["properties"]["type"]
+    action_type.pop("default", None)
+    action_type["enum"] = list(ACTION_TYPES)
     # strict schemas can't hold open maps: ask for [{key, value}] and convert back in the model
     schema["properties"]["custom_fields"] = {
         "type": "array",
@@ -38,8 +80,13 @@ def _schema() -> dict:
     return schema
 
 
-def analysis_schema() -> dict:
-    return copy.deepcopy(_schema())
+def analysis_schema(fields: list[FieldDef] | None = None) -> dict:
+    """The JSON schema Claude must follow. With the admin's fields, custom_fields asks for exactly those
+    keys, each a {value, quote} (dropdowns limited to their options)."""
+    schema = copy.deepcopy(_schema())
+    if fields is not None:              # an empty list means "no custom fields", not free-form ones
+        schema["properties"]["custom_fields"] = fields_schema(fields)
+    return schema
 
 
 def build_stdin(meeting: MeetingRef, lines: list[Line], source: str) -> str:
@@ -56,11 +103,16 @@ def build_stdin(meeting: MeetingRef, lines: list[Line], source: str) -> str:
 
 
 def analyze_meeting(meeting: MeetingRef, lines: list[Line], source: str, llm: JsonModel,
-                    model_name: str = "claude") -> StoredAnalysis:
+                    model_name: str = "claude", fields: list[FieldDef] | None = None,
+                    follow_up_style: str = "") -> StoredAnalysis:
     if not lines:
         raise ValueError("No transcript to analyse for this meeting yet.")
-    payload = llm.complete_json(system=prompts.SYSTEM, prompt=prompts.INSTRUCTION,
-                                stdin_text=build_stdin(meeting, lines, source), schema=analysis_schema())
-    return StoredAnalysis(meeting=meeting, transcript_source=source,
-                          analysis=Analysis.model_validate(payload),
+    prompt = (prompts.INSTRUCTION + RECAP_GUIDE + prompts.TITLE_GUIDE + (fields_prompt(fields) if fields is not None else "")
+              + follow_up_style)
+    payload = llm.complete_json(system=prompts.SYSTEM, prompt=prompt,
+                                stdin_text=build_stdin(meeting, lines, source), schema=analysis_schema(fields))
+    analysis = Analysis.model_validate(payload)
+    if fields is not None:
+        analysis = apply_fields(analysis, fields, lines)
+    return StoredAnalysis(meeting=meeting, transcript_source=source, analysis=analysis,
                           analyzed_at=datetime.now(timezone.utc), model=model_name)

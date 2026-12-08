@@ -1,0 +1,117 @@
+# Dialo production on one server: the meeting engine + Dialo + Caddy (HTTPS).
+#
+# Layered over the engine's own compose file; scripts/lib.sh runs it as
+#   docker compose --project-directory <repo>/deploy/compose \
+#     -f <repo>/deploy/compose/docker-compose.yml -f <repo>/dialo/deploy/hetzner/docker-compose.prod.yml
+# Relative paths below are relative to <repo>/deploy/compose (the project directory).
+#
+# Only Caddy is published to the internet (80/443). Every engine port stays bound to 127.0.0.1 by the
+# engine's own file, and Dialo talks to the engine over the private `vexa` network. Caddy sits only on
+# `edge`, a network it shares with Dialo alone.
+# Memory is sized for a Hetzner CX32 (8 GB + 4 GB swap): the limits below add up to ~4.7 GB (typical use
+# is ~2.5-3 GB), leaving room for 2-3 notetakers at once (each is a Chrome, ~1-1.5 GB, started on demand
+# by `runtime` and not listed here; the engine doesn't cap their memory, so cap them per person in Dialo).
+
+services:
+  dialo:
+    build:
+      context: ../../dialo
+      dockerfile: intelligence/Dockerfile
+    image: dialo/app:${DIALO_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      gateway: {condition: service_healthy}
+      admin-api: {condition: service_healthy}
+    environment:
+      DIALO_ENGINE_URL: http://gateway:8000
+      DIALO_ENGINE_ADMIN_URL: http://admin-api:8001
+      DIALO_ENGINE_ADMIN_KEY: ${ADMIN_TOKEN}
+      DIALO_PUBLIC_URL: https://${DIALO_DOMAIN}
+      DIALO_SECURE_COOKIES: "1"
+      DIALO_BEHIND_PROXY: "1"
+      DIALO_FORWARDED_ALLOW_IPS: 10.250.250.10       # Caddy's address on `edge`: no other container sets X-Forwarded-*
+      DIALO_PUBLIC_MCP_URL: ${DIALO_PUBLIC_MCP_URL:-}
+      DIALO_HOST: 0.0.0.0
+      DIALO_PORT: "3220"
+      DIALO_DATA_DIR: /data
+      DIALO_BOT_NAME: ${DIALO_BOT_NAME:-Dialo Notetaker}
+      DIALO_ALLOWED_EMAIL_DOMAINS: ${DIALO_ALLOWED_EMAIL_DOMAINS:-}
+      DIALO_SESSION_COOKIE: ${DIALO_SESSION_COOKIE:-dialo_session}
+      DIALO_CAPTIONS: "0"
+      DIALO_LLM: api
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      DIALO_MS_TENANT_ID: ${DIALO_MS_TENANT_ID:-}
+      DIALO_MS_CLIENT_ID: ${DIALO_MS_CLIENT_ID:-}
+      DIALO_MS_CLIENT_SECRET: ${DIALO_MS_CLIENT_SECRET:-}
+      DIALO_GRAPH_TENANT_ID: ${DIALO_GRAPH_TENANT_ID:-}
+      DIALO_GRAPH_CLIENT_ID: ${DIALO_GRAPH_CLIENT_ID:-}
+      DIALO_GRAPH_CLIENT_SECRET: ${DIALO_GRAPH_CLIENT_SECRET:-}
+      DIALO_MAIL_SENDER: ${DIALO_MAIL_SENDER:-}
+      HUBSPOT_TOKEN: ${HUBSPOT_TOKEN:-}
+    volumes:
+      - dialo-data:/data
+    networks: [vexa, edge]
+    mem_limit: 768m
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    depends_on:
+      dialo: {condition: service_healthy}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DIALO_DOMAIN: ${DIALO_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ../../dialo/deploy/hetzner/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:                                      # only `edge`: Caddy reaches Dialo and never the engine
+      edge:
+        ipv4_address: 10.250.250.10
+    mem_limit: 128m
+
+  # --- the engine, sized for one small server ---------------------------------------------------
+  # Dialo replaces the engine's portal; the mail-driven flows worker isn't used. Both stay off.
+  terminal:
+    profiles: ["portal"]
+  flows-worker:
+    profiles: ["flows-worker"]
+
+  postgres:
+    mem_limit: 768m
+  redis:
+    mem_limit: 256m
+  storage:
+    mem_limit: 384m
+  admin-api:
+    mem_limit: 256m
+  runtime:
+    mem_limit: 384m
+  agent-api:
+    mem_limit: 512m
+  meeting-api:
+    mem_limit: 640m
+  gateway:
+    mem_limit: 256m
+  flows-api:
+    mem_limit: 256m
+  mcp:
+    mem_limit: 256m
+
+volumes:
+  dialo-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  # Caddy <-> Dialo only. The subnet is pinned so Dialo can trust exactly Caddy's address (10.250.250.10) for
+  # X-Forwarded-*. If it clashes with a network already on the server, change both addresses together.
+  edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.250.250.0/28

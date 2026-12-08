@@ -1,0 +1,15 @@
+{#- One Claude answer, shown the same way everywhere outside Chat: the text formatted by answer_html (it
+    escapes everything first, so HTML from the model is never rendered) and its quotes as chips under it. A quote
+    links to its meeting: by the `meeting_id` Dialo filled in (with the meeting's `label`, "Acme intro · 12 Jun", shown
+    instead of the prompt's "meeting 3"), by `ids` (one meeting id per citation, as answers saved earlier stored them) or
+    the one `meeting` the answer is about; at the moment when the quote has `seconds` or its `where` is a [mm:ss] time.
+    `anchor` ("#transcript") is added to a link to a moment. -#}
+{% macro answer(text, citations=(), ids=(), meeting=none, box_id="", anchor="") -%}
+<div class="reply"{% if box_id %} id="{{ box_id }}"{% endif %}>{{ answer_html(text) if answer_html is defined else text }}</div>
+{%- if citations %}
+<ul class="quotes" aria-label="Quotes">
+  {%- for c in citations %}{% set own = c.meeting_id if c.meeting_id is defined and c.meeting_id else none %}{% set mid = own or (ids[loop.index0] if ids and ids|length > loop.index0 and ids[loop.index0] else meeting) %}{% set t = c.seconds if c.seconds is defined and c.seconds is not none else (seconds_at(c.where) if seconds_at is defined else none) %}{% set shown = c.label if c.label is defined and c.label else c.where %}
+  <li>{% if mid %}<a class="quote-chip" href="/meetings/{{ mid }}{{ '?t=' ~ t ~ anchor if t is not none }}" title="“{{ c.quote }}” · {{ shown }}">{% else %}<span class="quote-chip" title="“{{ c.quote }}” · {{ shown }}">{% endif %}<span class="q">“{{ c.quote }}”</span><span class="src"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h4v4c0 3-1.5 5-4 6M14 7h4v4c0 3-1.5 5-4 6"/></svg>{{ shown }}</span>{{ '</a>'|safe if mid else '</span>'|safe }}</li>
+  {%- endfor %}
+</ul>{% endif %}
+{%- endmacro %}

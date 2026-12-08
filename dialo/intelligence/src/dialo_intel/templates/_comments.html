@@ -1,0 +1,50 @@
+{# Comments on a meeting. Needs: ref, user, recording (optional). Globals come from web_comments. #}
+{% set thread = comments_for(ref.meeting_id) %}
+{% set who = comment_names() %}
+{% macro one(c, top) -%}
+<article class="comment{{ ' deleted' if c.deleted }}" id="comment-{{ c.id }}">
+  <div class="comment-head">
+    <span class="avatar sm" aria-hidden="true">{{ (who.get(c.user_id, '?') or '?')[:1]|upper }}</span>
+    <strong>{{ who.get(c.user_id, 'Former colleague') }}</strong>
+    <span class="muted small">{{ c.created_at[:16].replace('T', ' ') }} UTC{% if c.edited_at %} · edited{% endif %}</span>
+    {% if c.at_seconds is not none %}<button type="button" class="moment small" data-seek="{{ '%.1f'|format(c.at_seconds) }}"
+      aria-label="Play the recording {{ comment_moment(c.at_seconds) }}">&#9654; {{ comment_moment(c.at_seconds) }}</button>{% endif %}
+  </div>
+  {% if c.deleted %}<p class="muted small">This comment was deleted.</p>
+  {% else %}<p class="comment-body">{{ render_comment(c) }}</p>{% endif %}
+  {% if not c.deleted %}<div class="comment-actions small">
+    {% if top %}<details class="reply"><summary>Reply</summary>
+      <form method="post" action="/meetings/{{ ref.meeting_id }}/comments" class="comment-form">
+        <input type="hidden" name="parent_id" value="{{ c.id }}">
+        <textarea name="body" rows="2" maxlength="2000" required placeholder="Reply… type @ to mention someone" data-mentions data-ai-assist="comment"></textarea>
+        <button class="btn small">Reply</button>
+      </form></details>{% endif %}
+    {% if c.user_id == user.id %}<details class="edit"><summary>Edit</summary>
+      <form method="post" action="/meetings/{{ ref.meeting_id }}/comments/{{ c.id }}/edit" class="comment-form">
+        <textarea name="body" rows="3" maxlength="2000" required data-mentions data-ai-assist="comment">{{ c.body }}</textarea>
+        <button class="btn small">Save</button>
+      </form></details>{% endif %}
+    {% if c.user_id == user.id or user.can('users.manage') %}
+    <form method="post" action="/meetings/{{ ref.meeting_id }}/comments/{{ c.id }}/delete" class="inline">
+      <button class="linkbtn small" data-confirm="This comment will be deleted for everyone who can open this meeting. This can't be undone." data-confirm-title="Delete this comment?" data-confirm-action="Delete comment">Delete</button></form>{% endif %}
+  </div>{% endif %}
+  {% if c.replies %}<div class="replies">{% for r in c.replies %}{{ one(r, False) }}{% endfor %}</div>{% endif %}
+</article>
+{%- endmacro %}
+
+<div class="card comments" id="comments">
+  <h2>Comments <span class="muted small">{{ comment_count(ref.meeting_id) }}</span></h2>
+  <form method="post" action="/meetings/{{ ref.meeting_id }}/comments" class="comment-form new-comment" data-pin-form>
+    <textarea name="body" rows="3" maxlength="2000" required data-mentions data-ai-assist="comment"
+              placeholder="Add a comment… type @ to mention a colleague"></textarea>
+    <input type="hidden" name="at" value="" data-pin-value>
+    <div class="row between">
+      {% if recording %}<label class="small"><input type="checkbox" data-pin-toggle checked> Pin to the current moment
+        <span class="muted" data-pin-label></span></label>{% else %}<span></span>{% endif %}
+      <button class="btn">Comment</button>
+    </div>
+  </form>
+  {% if thread %}{% for c in thread %}{{ one(c, True) }}{% endfor %}
+  {% else %}<p class="muted small">No comments yet. Point colleagues to a moment: play the recording, pause where it matters, and comment.</p>{% endif %}
+</div>
+<script src="/static/comments.js?v={{ asset_v }}" defer></script>

@@ -1,0 +1,8 @@
+/* fields: owned by the fields builder */
+.fields-table td { vertical-align:top; }
+.fields-table tr.off td { opacity:.55; }
+.fields-table code { font-size:12px; }
+.field-form label { display:block; font-size:13px; font-weight:600; margin:0 0 10px; }
+.field-form input, .field-form textarea, .field-form select { display:block; width:100%; margin-top:4px; font-weight:400; }
+.field-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0 16px; }
+.danger-link { color:var(--bad); }

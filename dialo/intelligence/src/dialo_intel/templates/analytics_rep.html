@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% from "_analytics.html" import tile_row, trend, score_pill, sentiment_bar %}
+{% from "_ceo.html" import ceo_strip, ceo_lists %}
+{% block title %}{{ target.display_name }}: analytics{% endblock %}
+{% block content %}
+<div class="analytics">
+{% if can_team %}<a class="small" href="{{ link('/analytics', filters, rep='') }}">← Sales leadership</a>{% endif %}
+<div class="row" style="justify-content:space-between; align-items:flex-end">
+  <div><h1 style="margin-bottom:2px">{{ target.display_name }}</h1>
+    <p class="muted small" style="margin:0">{{ target.role_label }} · the last {{ filters.days }} days, compared with the {{ filters.days }} days before</p></div>
+  <form method="get" class="filters" data-autosubmit style="margin:0">
+    <select name="days" aria-label="Period">{% for d in windows %}<option value="{{ d }}" {{ 'selected' if d == filters.days }}>Last {{ d }} days</option>{% endfor %}</select>
+    <button class="btn ghost" type="submit">Apply</button>
+  </form>
+</div>
+
+{{ ceo_strip(ceo, filters, link) }}
+{{ ceo_lists(ceo, False) }}
+<h2 class="ceo-section">Call quality</h2>
+{{ tile_row(tiles, filters, link) }}
+
+{% if not row %}<div class="card"><p class="muted" style="margin:0">No analysed meetings for {{ target.display_name }} in this period.</p></div>{% else %}
+<div class="grid">
+  <div class="card">
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0">Lead score over time</h2>
+      <span class="small">{{ score_pill(row.avg_score) }} average {{ trend(row) }}</span></div>
+    <svg class="line" viewBox="0 0 {{ chart_w }} {{ chart_h }}" role="img" aria-label="Lead score of each meeting">
+      {% for y in (25, 50, 75) %}<line class="grid-line" x1="0" x2="{{ chart_w }}" y1="{{ '%.1f'|format(8 + (1 - y / 100) * (chart_h - 16)) }}" y2="{{ '%.1f'|format(8 + (1 - y / 100) * (chart_h - 16)) }}"></line>{% endfor %}
+      {% if team_y is not none %}<line class="team" x1="0" x2="{{ chart_w }}" y1="{{ '%.1f'|format(team_y) }}" y2="{{ '%.1f'|format(team_y) }}"><title>Team average {{ team_avg }}</title></line>{% endif %}
+      {% if chart.dots|length > 1 %}<path d="{{ chart.path }}"></path>{% endif %}
+      {% for d in chart.dots %}<circle cx="{{ '%.1f'|format(d.x) }}" cy="{{ '%.1f'|format(d.y) }}" r="5"><title>{{ d.when|local("%d %b") }}: lead score {{ d.value }}</title></circle>{% endfor %}
+    </svg>
+    <p class="muted small" style="margin:6px 0 0">Each dot is one meeting. {% if team_avg is not none %}The dashed line is the team average ({{ team_avg }}).{% endif %}</p>
+  </div>
+  <div class="card">
+    <h2>How they talk</h2>
+    <dl class="kv">
+      <dt>Talk share</dt><dd>{% if row.talk_share is none %}<span class="muted">— (couldn't match {{ target.display_name }} to a speaker)</span>{% else %}{{ row.talk_share }}% <span class="muted small">of talk time; the customer had the rest</span>{% endif %}</dd>
+      <dt>Questions per call</dt><dd>{{ "—" if row.questions_per_call is none else row.questions_per_call }}</dd>
+      <dt>Longest monologue</dt><dd>{{ "—" if row.longest_ms is none else clock(row.longest_ms) }}</dd>
+      <dt>Sentiment</dt><dd>{{ sentiment_bar(row) }} <span class="small muted">{{ row.positive_pct }}% positive</span></dd>
+      <dt>Follow-up emails drafted</dt><dd>{{ row.followups }} of {{ row.meetings }}</dd>
+    </dl>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Qualification skills against the team</h2>
+  {% for key, label in dimensions %}{% set mine_pct = mine.get(key, 0) %}{% set team_pct = team_skills.get(key, 0) %}
+  <div class="skill"><span class="name">{{ label }}</span>
+    <span class="track" title="{{ target.display_name }} {{ mine_pct }}% · team {{ team_pct }}%"><span class="fill" style="width:{{ mine_pct }}%"></span><span class="mark" style="left:{{ team_pct }}%"></span></span>
+    <span class="small {{ 'worse' if mine_pct + 10 < team_pct else ('better' if mine_pct > team_pct + 10 else '') }}">{{ mine_pct }}%</span></div>
+  {% endfor %}
+  <p class="muted small" style="margin:8px 0 0">The bar is the share of {{ target.display_name }}'s calls where each topic came up; the line marks the team.</p>
+</div>
+
+<div class="grid">
+  <div class="card"><h2>Best calls</h2>
+    {% for s in best %}<p class="listline">{{ score_pill(s.analysis.lead_score.score) }} <a href="/meetings/{{ s.meeting.meeting_id }}">{{ meeting_title(s) if meeting_title is defined else (s.meeting.title or (s.meeting.platform|platform_name ~ " meeting")) }}</a> <span class="muted small">{{ s.analysis.meeting_type }}</span></p>{% endfor %}</div>
+  <div class="card"><h2>Calls to review</h2>
+    {% for s in worst %}<p class="listline">{{ score_pill(s.analysis.lead_score.score) }} <a href="/meetings/{{ s.meeting.meeting_id }}">{{ meeting_title(s) if meeting_title is defined else (s.meeting.title or (s.meeting.platform|platform_name ~ " meeting")) }}</a>
+      {% if s.analysis.risk_flags %}<span class="muted small">{{ s.analysis.risk_flags[0].flag }}</span>{% endif %}</p>
+    {% else %}<p class="muted">Not enough calls yet to pick out weaker ones.</p>{% endfor %}</div>
+</div>
+
+<div class="card"><h2>Open action items</h2>
+  {% if actions %}<table><tr><th>Task</th><th>Owner</th><th>Due</th><th>Meeting</th></tr>
+  {% for s, i in actions %}<tr><td>{{ i.task }}</td><td>{{ i.owner }}</td><td>{{ i.due or "—" }}</td>
+    <td><a href="/meetings/{{ s.meeting.meeting_id }}">{{ meeting_title(s) if meeting_title is defined else (s.meeting.title or (s.meeting.platform|platform_name ~ " meeting")) }}</a></td></tr>{% endfor %}
+  </table>{% else %}<p class="muted">Nothing open.</p>{% endif %}
+</div>
+{% endif %}
+</div>
+{% endblock %}

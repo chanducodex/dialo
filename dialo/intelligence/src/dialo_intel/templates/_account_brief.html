@@ -1,0 +1,6 @@
+{#- The "Brief me" result: only this fragment is sent to the account page's script, which shows it in place. -#}
+{% from "_answer.html" import answer %}
+<div class="acct-brief-body">
+  <div class="small muted">Brief for your next call · from {{ meetings }} meeting report{{ '' if meetings == 1 else 's' }}. Quotes that aren't word for word in the reports are dropped.</div>
+  {{ answer(brief.answer, brief.citations, ids) }}
+</div>

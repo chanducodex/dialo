@@ -1,0 +1,30 @@
+# The only public entrance: HTTPS for DIALO_DOMAIN (certificates from Let's Encrypt, renewed
+# automatically), forwarded to Dialo on the private network. The engine is never reachable from here.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DIALO_DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 25MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	reverse_proxy dialo:3220
+	# Working links never reach the log: share tokens (/s/<token>), set-password tokens, next= addresses and
+	# Microsoft's sign-in code and state become [redacted] in the request, its Referer and a redirect's Location.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "^(/s/)[^/?]+|([?&](?:token|next|code|state)=)[^&]*" "$1$2[redacted]"
+				request>headers>Referer regexp "(/s/)[^/?]+|([?&](?:token|next|code|state)=)[^&]*" "$1$2[redacted]"
+				resp_headers>Location regexp "(/s/)[^/?]+|([?&](?:token|next|code|state)=)[^&]*" "$1$2[redacted]"
+			}
+		}
+	}
+}

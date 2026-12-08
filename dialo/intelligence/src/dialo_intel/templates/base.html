@@ -1,16 +1,10 @@
-{% macro icon(name) -%}
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-{%- if name == "meetings" -%}<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/>
-{%- elif name == "calendar" -%}<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>
-{%- elif name == "digest" -%}<path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/>
-{%- elif name == "connections" -%}<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>
-{%- elif name == "ask" -%}<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.6 1.3c0 1.7-2.1 2-2.1 3.2M12 17h.01"/>
-{%- elif name == "live" -%}<circle cx="12" cy="12" r="2.5"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/>
-{%- elif name == "plus" -%}<path d="M12 5v14M5 12h14"/>
-{%- elif name == "theme" -%}<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
-{%- elif name == "users" -%}<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18.5 20a6.5 6.5 0 0 0-3-5.5"/>
-{%- endif -%}
-</svg>
+{% import "_brand.html" as brand %}
+{#- icon("name"): Lucide icons, the set shadcn/ui uses (templates/_icons.html, made by ui/icons.mjs) -#}
+{% from "_icons.html" import icon %}
+{#- loader(size, label, text): the Dialo Voice D with moving voice bars, for every loading state (templates/_loader.html) -#}
+{% from "_loader.html" import loader %}
+{% macro nav_link(m, cls="") -%}
+<a href="{{ m.path }}" title="{{ m.label }}" class="{{ (('on ' if m.on else '') ~ cls)|trim }}" {{ 'aria-current="page"'|safe if m.on }}>{{ icon(m.icon) }}<span>{{ m.label }}</span></a>
 {%- endmacro %}
 <!doctype html>
 <html lang="en">
@@ -18,24 +12,61 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Dialo{% endblock %} · Dialo by Atlas Systems</title>
-  <link rel="icon" href="/brand/dialo-icon-small.svg" type="image/svg+xml">
-  <script src="/static/theme.js"></script>
-  <link rel="stylesheet" href="/static/dialo.css">
-  <script src="/static/dialo.js" defer></script>
+  <link rel="icon" href="/brand/dialo-icon-small.svg?v={{ asset_v }}" type="image/svg+xml">
+  <script src="/static/theme.js?v={{ asset_v }}"></script>
+  {#- Controls: Basecoat UI recipes compiled by Tailwind (static/vendor/basecoat); dialo.css and the rest win over it #}
+  <link rel="stylesheet" href="/static/vendor/basecoat/basecoat-dialo.css?v={{ asset_v }}">
+  <link rel="stylesheet" href="/static/dialo.css?v={{ asset_v }}">
+  {% for sheet in ("brand", "home", "video", "accounts", "analytics", "notify", "fields", "workspace", "chat",
+                    "routines", "settings", "share", "extras", "skills", "palette", "comments", "ai-assist", "loader", "responsive") %}<link rel="stylesheet" href="/static/{{ sheet }}.css?v={{ asset_v }}">
+  {% endfor %}
+  {#- The loader: its drawing exists once (templates/_loader.html); scripts copy it with DialoLoader.node() #}
+  <template id="dialo-loader-template">{{ loader("sm", "Loading…") }}</template>
+  <script src="/static/loader.js?v={{ asset_v }}" defer></script>
+  <script src="/static/dialo.js?v={{ asset_v }}" defer></script>
+  <script src="/static/skills.js?v={{ asset_v }}" defer></script>
+  <script src="/static/ui.js?v={{ asset_v }}" defer></script>
+  {#- One confirm dialog for every form, button or link marked data-confirm (title: data-confirm-title, button: data-confirm-action) -#}
+  <script src="/static/confirm.js?v={{ asset_v }}" defer></script>
+  {#- Basecoat UI's Select, Dropdown Menu and Popover; components.js turns Dialo's <select>s and menus into them #}
+  {% for script in ("basecoat", "select", "dropdown-menu", "popover") %}<script src="/static/vendor/basecoat/js/{{ script }}.min.js?v={{ asset_v }}" defer></script>
+  {% endfor %}<script src="/static/components.js?v={{ asset_v }}" defer></script>
+  <script src="/static/keep-scroll.js?v={{ asset_v }}" defer></script>
 </head>
 {% if user %}
 <body class="app">
-<aside class="side">
-  <a class="brand" href="/"><img src="/brand/dialo-lockup-horizontal.svg" alt="Dialo by Atlas Systems"></a>
+<a class="skip-link" href="#main">Skip to content</a>
+<aside class="side" id="side-menu" aria-label="Side menu">
+  {{ brand.lockup() }}
+  <button type="button" class="iconbtn menu-close" data-menu-close aria-label="Close the menu">{{ icon("close") }}</button>
+  <button type="button" class="palette-open" data-palette-open aria-keyshortcuts="Control+K Meta+K" aria-label="Search"
+          title="Search" aria-haspopup="dialog" aria-controls="palette">{{ icon("search") }}<span>Search</span><kbd data-kbd-mod>Ctrl K</kbd></button>
+  {#- "with" keeps these names inside the frame: a top-level "set" would replace a page's own variables -#}
   <nav aria-label="Main">
-    {% for m in menu %}<a href="{{ m.path }}" class="{{ 'on' if m.on }}" {{ 'aria-current="page"'|safe if m.on }}>{{ icon(m.icon) }}<span>{{ m.label }}</span></a>
+    {% for m in menu if not m.section %}{{ nav_link(m) }}
     {% endfor %}
+    {% with more_items = menu|selectattr("section", "equalto", "More")|list %}{% if more_items %}
+    {% with more_here = more_items|selectattr("on")|list|length > 0 %}
+    <div class="nav-more{{ ' here' if more_here }}" data-nav-more>
+      <button type="button" class="nav-more-toggle" data-nav-more-toggle aria-expanded="{{ 'true' if more_here else 'false' }}"
+              aria-controls="nav-more-list" title="More tools">{{ icon("more") }}<span>More</span><span class="chev" aria-hidden="true">{{ icon("chev") }}</span></button>
+      <div class="nav-more-list" id="nav-more-list">
+        {% for m in more_items %}{{ nav_link(m) }}
+        {% endfor %}
+      </div>
+    </div>{% endwith %}{% endif %}{% endwith %}
+    {% for m in menu if m.section == "Settings" %}{{ nav_link(m, "nav-settings") }}{% endfor %}
   </nav>
-  <div class="foot">Dialo by Atlas Systems</div>
+  <div class="foot">
+    <button type="button" class="side-toggle" data-side-toggle aria-expanded="true" aria-label="Collapse the side menu"
+            title="Collapse the side menu (Ctrl B)"><span class="chev" aria-hidden="true">&laquo;</span><span class="txt">Collapse</span></button>
+  </div>
 </aside>
 <div class="main">
   <header class="top">
-    <div class="title">{% for m in menu if m.on %}{{ m.label }}{% else %}{{ self.title() }}{% endfor %}</div>
+    <button type="button" class="iconbtn menu-btn" data-menu-open aria-controls="side-menu" aria-expanded="false"
+            aria-label="Open the menu">{{ icon("menu") }}</button>
+    <div class="title">{% with at = menu|selectattr("on")|first %}{% if at and at.crumb %}<a class="crumb" href="{{ at.path }}">{{ at.label }}</a><span class="crumb-sep" aria-hidden="true">/</span><span>{{ self.title() }}</span>{% elif at %}{{ at.label }}{% else %}{{ self.title() }}{% endif %}{% endwith %}</div>
     <div class="tools">
     {% if request.url.path != "/" %}
     <details class="drop quickjoin">
@@ -43,38 +74,82 @@
       <div class="panel">
         <form method="post" action="/join">
           <div class="small muted" style="margin-bottom:8px">Paste a Teams, Google Meet or Zoom link. Admit the notetaker from the lobby.</div>
-          <div class="row"><input type="url" name="meeting_url" placeholder="https://teams.microsoft.com/…" required style="flex:1">
-            <button class="btn" type="submit">Send</button></div>
+          <div class="input-group"><input type="url" name="meeting_url" placeholder="https://teams.microsoft.com/…" required aria-label="Meeting link">
+            <button class="btn small" type="submit">Send</button></div>
         </form>
       </div>
     </details>
     {% endif %}
-    <button class="iconbtn" type="button" data-theme-toggle aria-label="Switch light or dark">{{ icon("theme") }}</button>
+    {% if unread_notifications is defined %}{% with unread = unread_notifications(user) %}
+    <a class="iconbtn bell" href="/notifications" aria-label="Notifications{{ (', ' ~ unread ~ ' unread') if unread }}" data-tooltip="Notifications" data-side="bottom">{{ icon("bell") }}{% if unread %}<span class="badge">{{ unread if unread < 100 else '99+' }}</span>{% endif %}</a>{% endwith %}{% endif %}
+    <button class="iconbtn" type="button" data-theme-toggle aria-label="Switch light or dark" data-tooltip="Light or dark" data-side="bottom" data-align="end">{{ icon("theme") }}</button>
     <details class="drop profile">
       <summary aria-label="Your account"><span class="avatar">{{ initials(user) }}</span><span class="who-name">{{ user.display_name }}</span></summary>
       <div class="panel">
         <div class="head"><span class="avatar lg">{{ initials(user) }}</span>
           <div><strong>{{ user.display_name }}</strong><br><span class="muted small">{{ user.email }}</span><br><span class="pill">{{ user.role_label }}</span></div></div>
-        <a href="/profile">{{ "Profile and API keys" if user.can("users.manage") else "Profile" }}</a>
-        <a href="/calendar">My calendar</a>
-        <a href="/connections">Connections</a>
-        {% if user.can('users.manage') %}<a href="/admin/users">Users</a>{% endif %}
-        <form method="post" action="/logout"><button class="item" type="submit">Sign out</button></form>
+        <a href="/profile">{{ icon("user") }}{{ "Profile and API keys" if user.can("users.manage") else "Profile" }}</a>
+        <a href="/settings">{{ icon("settings") }}Settings</a>
+        <button class="item" type="button" data-shortcuts-open>{{ icon("keyboard") }}Keyboard shortcuts</button>
+        <form method="post" action="/logout"><button class="item" type="submit">{{ icon("logout") }}Sign out</button></form>
       </div>
     </details>
     </div>
   </header>
-  <main class="content">
-    {% if message %}<div class="banner ok">{{ message }}</div>{% endif %}
-    {% if error %}<div class="banner err">{{ error }}</div>{% endif %}
+  {#- Chat asks for " chat-page": it fills the whole window -#}
+  <main class="content{% block content_class %}{% endblock %}" id="main" tabindex="-1">
+    {% if message %}<div class="banner ok flash" role="status">{{ message }}</div>{% endif %}
+    {% if error %}<div class="banner err" role="alert">{{ error }}</div>{% endif %}
     {% block content %}{% endblock %}
   </main>
 </div>
+<dialog id="palette" class="palette" aria-label="Search Dialo">
+  <div class="palette-box">
+    <div class="palette-input">{{ icon("search") }}
+      <input type="text" id="palette-input" role="combobox" aria-expanded="true" aria-autocomplete="list"
+             aria-controls="palette-list" autocomplete="off" spellcheck="false"
+             placeholder="Search pages, meetings, accounts, or type a question…" aria-label="Search Dialo"></div>
+    <ul id="palette-list" role="listbox" aria-label="Results"></ul>
+    <div class="palette-foot small muted"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span>
+      <span><kbd>Esc</kbd> close</span><span><kbd>?</kbd> all shortcuts</span></div>
+  </div>
+</dialog>
+<dialog id="shortcuts" class="palette shortcuts" aria-labelledby="shortcuts-title">
+  <div class="palette-box">
+    <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+    <dl class="keys">
+      <dt><kbd data-kbd-mod>Ctrl K</kbd></dt><dd>Search pages, meetings and accounts, or run an action</dd>
+      <dt><kbd>/</kbd></dt><dd>Jump to this page's search box</dd>
+      <dt><kbd data-kbd-mod-b>Ctrl B</kbd></dt><dd>Hide or show the side menu</dd>
+      <dt><kbd data-kbd-mod-j>Ctrl J</kbd></dt><dd>Writing help in a text box with the sparkles button: rewrite, shorten, fix grammar</dd>
+      <dt><kbd>g</kbd> <kbd>h</kbd></dt><dd>Go home</dd>
+      <dt><kbd>g</kbd> <kbd>m</kbd></dt><dd>Go to meetings</dd>
+      <dt><kbd>g</kbd> <kbd>c</kbd></dt><dd>Go to Dialo AI</dd>
+      <dt><kbd>g</kbd> <kbd>s</kbd></dt><dd>Go to settings</dd>
+      <dt><kbd>?</kbd></dt><dd>This list</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Close a dialog or menu</dd>
+    </dl>
+    <form method="dialog"><button class="btn ghost small">Close</button></form>
+  </div>
+</dialog>
+<div class="side-backdrop" data-menu-close hidden></div>
+{#- Pages the ⌘K palette finds besides the side menu: every settings page this person may open, and a few others. -#}
+<template id="palette-pages">{% for s in settings_pages %}<a href="{{ s.path }}" data-group="Settings">{{ s.label }}</a>{% endfor %}
+  <a href="/account/password" data-group="Settings">Change password</a><a href="/notifications" data-group="Pages">Notifications</a>
+  <a href="/search" data-group="Pages">Search transcripts</a><a href="/ask" data-group="Pages">Quick ask</a></template>
+{#- The palette's icon for each group of results (palette.js copies them) -#}
+<template id="palette-icons">{% for group, name in (("Pages", "file"), ("Settings", "settings"), ("Actions", "skills"), ("Meetings", "meetings"), ("Accounts", "accounts")) %}<span data-group="{{ group }}">{{ icon(name) }}</span>{% endfor %}</template>
+<script src="/static/palette.js?v={{ asset_v }}" defer></script>
+<script src="/static/frame.js?v={{ asset_v }}" defer></script>
+{#- Writing help: a sparkles button on every textarea marked data-ai-assist (ai-assist.js copies the icon) -#}
+<template id="ai-assist-kit">{{ icon("sparkles") }}</template>
+<script src="/static/ai-assist.js?v={{ asset_v }}" defer></script>
 </body>
 {% else %}
 <body class="bare">
-<header><a href="/"><img src="/brand/dialo-lockup-horizontal.svg" alt="Dialo by Atlas Systems"></a></header>
-<main>
+<a class="skip-link" href="#main">Skip to content</a>
+<header>{{ brand.lockup() }}</header>
+<main id="main" tabindex="-1">
   {% if message %}<div class="banner ok narrow" style="margin-top:24px">{{ message }}</div>{% endif %}
   {% if error %}<div class="banner err narrow" style="margin-top:24px">{{ error }}</div>{% endif %}
   {% block bare %}{{ self.content() }}{% endblock %}

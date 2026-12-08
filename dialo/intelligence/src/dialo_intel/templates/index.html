@@ -1,11 +1,17 @@
 {% extends "base.html" %}
+{% from "_loader.html" import loader %}
 {% from "_plan.html" import decision, switch %}
 {% block title %}Meetings{% endblock %}
 {% block content %}
 <div class="card">
   <form method="post" action="/join" class="row">
-    <input type="url" name="meeting_url" placeholder="Paste a Teams, Google Meet or Zoom link" required style="flex:1; min-width:320px" aria-label="Meeting link">
+    <input type="url" name="meeting_url" placeholder="Paste a Teams, Google Meet, Zoom or Jitsi link" required style="flex:1; min-width:320px" aria-label="Meeting link">
     <button class="btn" type="submit">Send {{ bot_name }}</button>
+    <details class="join-more" style="flex-basis:100%"><summary class="small">More options</summary>
+      <div class="row" style="margin-top:8px">
+        <label class="small">Language <select name="language">{% for code, label in join_languages %}<option value="{{ code }}">{{ label }}</option>{% endfor %}</select></label>
+        <label class="small">Passcode (Zoom or Teams, if it isn't in the link) <input type="text" name="passcode" maxlength="64" autocomplete="off"></label>
+      </div></details>
   </form>
   <p class="muted small" style="margin:8px 0 0">Admit "{{ bot_name }}" from the meeting lobby. When the call ends, Dialo writes the notes, scores the deal and prepares the HubSpot update.</p>
 </div>
@@ -15,45 +21,65 @@
 <div class="card">
   <div class="row" style="justify-content:space-between; margin-bottom:6px">
     <h2 style="margin:0">Coming up</h2>
-    <a class="small" href="/calendar">{{ 'All upcoming meetings and your recording rule' if coming_up else 'Connect your calendar' }}</a>
+    <span class="small"><a href="/plan">Plan a meeting</a> · <a href="/calendar">{{ 'All upcoming meetings and your recording rule' if coming_up else 'Connect your calendar' }}</a></span>
   </div>
   {% if coming_up %}<table class="upcoming">
     {% for m in coming_up %}<tr>
       <td class="small nowrap">{{ m.at|local("%a %d %b, %H:%M") if m.at else "No time" }}<br><span class="muted">{{ m.at|ago }}</span></td>
-      <td><strong>{{ m.ref.title or (m.ref.platform|capitalize ~ " meeting") }}</strong><br><span class="muted small">{{ m.ref.platform|capitalize or "No meeting link" }}</span></td>
+      <td><strong>{{ m.ref.title or (m.ref.platform|platform_name ~ " meeting") }}</strong><br><span class="muted small">{{ m.ref.platform|platform_name or "No meeting link" }}</span></td>
       <td>{{ decision(m, bot_name) }}</td>
-      <td class="nowrap">{{ switch(m, "/") }}</td>
+      <td class="nowrap">{{ switch(m, "/") }}
+        <span class="row-actions">
+          {% if m.link %}<form method="post" action="/meetings/{{ m.row.id }}/send-now" class="inline"><button class="btn ghost small" type="submit">Send now</button></form>{% endif %}
+          {% if m.manual %}<a class="small" href="/meetings/{{ m.row.id }}/plan">Edit</a>
+            <form method="post" action="/meetings/{{ m.row.id }}/plan/cancel" class="inline"><button class="linkbtn small" type="submit">Cancel</button></form>{% endif %}
+        </span></td>
     </tr>{% endfor %}
   </table>
-  {% else %}<p class="muted small" style="margin:0">Nothing planned. Connect your Outlook calendar and {{ bot_name }} joins your meetings by itself: one notetaker per meeting, however many colleagues are invited.</p>{% endif %}
+  {% else %}<div class="empty-state compact"><div class="empty-icon">{{ icon("calendar") }}</div>
+    <p>Nothing planned. Connect your Outlook calendar and {{ bot_name }} joins your meetings by itself: one notetaker per meeting, however many colleagues are invited.</p>
+    <a class="btn ghost small" href="/calendar">{{ icon("calendar-plus") }}Connect your calendar</a></div>{% endif %}
 </div>
 
-<div class="card">
-  <div class="row" style="justify-content:space-between; margin-bottom:10px">
-    <h2 style="margin:0">Meetings <span class="muted small">{{ meetings|length }}{% if meetings|length != total %} of {{ total }}{% endif %}</span></h2>
-    <a class="small" href="/">Refresh</a>
+<link rel="stylesheet" href="/static/meetings-list.css?v={{ asset_v }}">
+{#- `title`, `named`, `tries` and `shown_count` come from web_meetings.py; each falls back so a page served before a restart still reads sensibly -#}
+{% set shown_n = shown_count if shown_count is defined else meetings|length %}
+<div class="card meetings-list">
+  <div class="row list-head">
+    <h1 class="list-title">Meetings <span class="count muted small">{{ shown_n }}{% if shown_n != total %} of {{ total }}{% endif %}</span></h1>
+    {% if can_team %}<span class="seg-switch small"><a href="/?scope=mine" class="{{ 'on' if not team }}" {{ 'aria-current="true"'|safe if not team }}>Mine</a><a href="/?scope=team" class="{{ 'on' if team }}" {{ 'aria-current="true"'|safe if team }}>Team</a></span>{% endif %}
   </div>
+  {#- One search box. It filters this list by name or ID; the link under it carries the same words to the transcript search -#}
   <form method="get" action="/" class="filters" data-autosubmit role="search">
-    <input type="search" name="q" value="{{ q }}" placeholder="Search meetings by name or meeting ID" aria-label="Search meetings">
+    {% if can_team %}<input type="hidden" name="scope" value="{{ 'team' if team else 'mine' }}">{% endif %}
+    <input type="search" name="q" value="{{ q }}" maxlength="200" placeholder="Search meetings by name or ID" aria-label="Search meetings">
     <select name="platform" aria-label="Platform"><option value="">All platforms</option>
-      {% for p in platforms %}<option value="{{ p }}" {{ 'selected' if p == platform }}>{{ p|capitalize }}</option>{% endfor %}</select>
+      {% for p in platforms %}<option value="{{ p }}" {{ 'selected' if p == platform }}>{{ p|platform_name }}</option>{% endfor %}</select>
     <select name="status" aria-label="Status"><option value="">All statuses</option>
       {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s == status }}>{{ status_label(s) }}</option>{% endfor %}</select>
     <button class="btn ghost" type="submit">Search</button>
-    {% if q or platform or status %}<a class="small" href="/">Clear</a>{% endif %}
+    {% if q or platform or status %}<a class="small" href="{{ '/?scope=team' if team else '/' }}">Clear</a>{% endif %}
   </form>
-  {% if not meetings %}<p class="muted">{% if total %}No meetings match.{% else %}No meetings yet. Send {{ bot_name }} to your next call, or connect your calendar.{% endif %}</p>{% else %}
+  <p class="muted small search-hint">{% if q %}<a href="/search?q={{ q|urlencode }}{% if team %}&amp;scope=team{% endif %}">Search what was said in transcripts for “{{ q }}”</a>{% else %}Matches meeting names and IDs. <a href="/search{% if team %}?scope=team{% endif %}">Search what was said in transcripts</a>{% endif %}</p>
+  {% if not meetings %}<div class="empty-state"><div class="empty-icon">{{ icon("search" if total else "meetings") }}</div><p>{% if total %}No meetings match. <a href="{{ '/?scope=team' if team else '/' }}">Show all</a>{% if q %}, or <a href="/search?q={{ q|urlencode }}">search the transcripts for “{{ q }}”</a>{% endif %}.{% else %}No meetings yet. Paste a meeting link above, or <a href="/calendar">connect your calendar</a> and {{ bot_name }} joins your calls by itself.{% endif %}</p></div>{% else %}
   <table>
-    <tr><th>Meeting</th><th>When</th><th>Length</th><th>Status</th><th>Lead score</th><th>Sentiment</th></tr>
+    <tr><th>Meeting</th><th>When</th><th class="num">Length</th><th>Status</th><th class="num">Lead score</th><th>Sentiment</th></tr>
+    {% set locked = private_ids() if private_ids is defined else () %}
     {% for m in meetings %}
-    <tr {% if m.link %}data-href="/meetings/{{ m.row.id }}"{% else %}class="muted-row"{% endif %}>
-      <td>{% if m.link %}<a class="meeting-title" href="/meetings/{{ m.row.id }}">{{ m.ref.title or (m.ref.platform|capitalize ~ " meeting " ~ m.ref.native_id) }}</a>{% else %}<span class="meeting-title">{{ m.ref.title or (m.ref.platform|capitalize ~ " meeting") }}</span>{% endif %}<br>
-        <span class="muted small">{{ m.ref.platform|capitalize }} · #{{ m.row.id }}</span>{% if m.by %} <span class="pill">Recorded by {{ m.by }}</span>{% endif %}</td>
+    <tr {% if m.attempts %}class="muted-row fold-row"{% elif m.link %}data-href="/meetings/{{ m.row.id }}"{% else %}class="muted-row"{% endif %}>
+      <td>{% if m.row.id in locked %}<span class="lock muted" title="Private">{{ icon("lock") }}</span> {% endif %}{% if m.link and not m.attempts %}<a class="meeting-title" href="/meetings/{{ m.row.id }}">{{ m.title or m.ref.title or 'Untitled meeting' }}</a>{% else %}<span class="meeting-title">{{ m.title or m.ref.title or 'Untitled meeting' }}</span>{% endif %}<br>
+        {% if m.attempts %}<details class="fold"><summary class="small">Couldn't join · {{ m.tries }} tries</summary>
+          <ul class="attempts">{% for a in m.attempts %}
+            <li>{% if a.link %}<a href="/meetings/{{ a.row.id }}">{{ a.when|local("%d %b, %H:%M") }}</a>{% else %}<span>{{ a.when|local("%d %b, %H:%M") }}</span>{% endif %}{% if a.reason %} <span class="muted small">{{ a.reason }}</span>{% endif %}</li>
+            {% for earlier in a.other_runs %}<li><a href="/meetings/{{ earlier }}">Earlier try</a></li>{% endfor %}{% endfor %}
+          </ul></details>
+        {% elif m.named %}<span class="muted small">{{ m.ref.platform|platform_name }} · #{{ m.row.id }}</span>{% endif %}{% if m.by %} <span class="pill">Recorded by {{ m.by }}</span>{% endif %}{% if m.runs and m.runs > 1 and not m.attempts %} <span class="pill runs-pill" title="The notetaker was in this meeting {{ m.runs }} times">{{ m.runs }} runs</span>{% endif %}</td>
       <td class="small">{{ m.when|local("%d %b, %H:%M") }}<br><span class="muted">{{ m.when|ago }}</span></td>
-      <td class="small">{{ duration(m.ref.started_at, m.ref.ended_at) or "—" }}</td>
-      <td class="small"><span class="dot {{ status_tone(m.status) }}"></span>{{ status_label(m.status) }}{% if m.reason %}<br><span class="muted">{{ m.reason }}</span>{% endif %}</td>
-      <td>{% if m.analysis %}<span class="pill {{ 'hot' if m.analysis.analysis.lead_score.score >= 70 else ('warn' if m.analysis.analysis.lead_score.score >= 40 else '') }}">{{ m.analysis.analysis.lead_score.score }}</span>
-          {% elif m.busy %}<img class="loader" src="/brand/dialo-loader.svg" alt="Analysing"> <span class="small muted">analysing…</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="small num">{% if m.attempts %}—{% else %}{{ duration(m.ref.started_at, m.ref.ended_at) or "—" }}{% endif %}</td>
+      <td class="small"><span class="dot {{ status_tone(m.status) }}"></span>{{ status_label(m.status) }}{% if m.reason %}<br><span class="muted">{{ m.reason }}</span>{% endif %}
+        {% if m.send_again %}<form method="post" action="/meetings/{{ m.row.id }}/send-again" class="inline"><button class="btn ghost small" type="submit">Send again</button></form>{% endif %}</td>
+      <td class="num">{% if m.analysis %}<span class="pill {{ 'hot' if m.analysis.analysis.lead_score.score >= 70 else ('warn' if m.analysis.analysis.lead_score.score >= 40 else '') }}">{{ m.analysis.analysis.lead_score.score }}</span>
+          {% elif m.busy %}{{ loader("sm", "Analysing", text=True) }}{% else %}<span class="muted">—</span>{% endif %}</td>
       <td class="small">{% if m.analysis %}{{ m.analysis.analysis.sentiment.overall }}{% else %}<span class="muted">—</span>{% endif %}</td>
     </tr>
     {% endfor %}

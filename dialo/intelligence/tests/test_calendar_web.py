@@ -46,10 +46,11 @@ def test_connecting_a_calendar_joins_as_dialo_and_reads_it_at_once(world):
     browser = world.client(ADMIN)
     assert "Connect your Outlook calendar" in browser.get("/calendar").text
     done = browser.post("/calendar/connect", data={"ics_url": OUTLOOK, "rule": "external"}, headers=ORIGIN)
-    assert "Calendar connected" in done.text and "Connected" in done.text
-    call = world.operator_engine.calendar_calls[0]
+    assert "Calendar connected" in done.text and "Your calendars" in done.text
+    cal = world.operator_engine.calendars()[0]
     # Dialo arms each meeting itself, so the engine's own auto-join stays off
-    assert call == {"ics_url": OUTLOOK, "auto_join": False, "bot_name": "Dialo Notetaker"}
+    assert (cal["name"], cal["auto_join"], cal["bot_name"]) == ("Calendar", False, "Dialo Notetaker")
+    assert world.operator_engine.synced == [cal["id"]]
     assert world.planner.plans.rule(world.accounts.users.by_email(ADMIN).id) == "external"
     assert OUTLOOK not in done.text                     # the secret link is never shown back
 
@@ -97,13 +98,20 @@ def test_the_calendar_page_lists_meetings_with_what_dialo_decided(world):
     assert "Coming up" in home and "Acme renewal" in home and "Don't record" in home
 
 
-def test_the_recording_rule_is_saved_and_applied(world):
+def admin_id(world):
+    return world.accounts.users.by_email(ADMIN).id
+
+
+def test_the_recording_rule_is_saved_and_applied_on_the_next_pass(world):
     browser = world.client(ADMIN)
     engine = world.operator_engine
+    engine.calendar_config = {**engine.calendar_config, "ics_url_set": True, "auto_join": True}
     engine.rows = [planned()]
     saved = browser.post("/calendar/rule", data={"rule": "manual"}, headers=ORIGIN)
-    assert "Saved" in saved.text and world.planner.plans.rule(world.accounts.users.by_email(ADMIN).id) == "manual"
-    assert engine.calendar_config["auto_join"] is False and (7, False) in engine.arming
+    assert "Saved" in saved.text and world.planner.plans.rule(admin_id(world)) == "manual"
+    assert engine.calendar_config["auto_join"] is False and engine.arming == []     # nothing runs inside the request
+    world.planner.run_once()
+    assert (7, False) in engine.arming
     assert "Pick which meetings" in browser.post("/calendar/rule", data={"rule": "sometimes"}, headers=ORIGIN).text
 
 
@@ -111,14 +119,15 @@ def test_one_meeting_can_be_switched_on_off_and_back_to_the_rule(world):
     browser = world.client(ADMIN)
     engine = world.operator_engine
     engine.rows = [ROW, planned()]
-    admin_id = world.accounts.users.by_email(ADMIN).id
     off = browser.post("/calendar/meetings/7/record", data={"choice": "off", "back": "/"}, headers=ORIGIN,
                        follow_redirects=False)
     assert off.headers["location"].startswith("/?") and "Acme" not in off.headers["location"]
-    assert world.planner.plans.switches() == {7: False} and engine.arming[-1] == (7, False)
+    assert world.planner.plans.switches() == {(7, admin_id(world)): (False, TOMORROW.isoformat())}
+    world.planner.run_once()
+    assert engine.arming[-1] == (7, False)
     browser.post("/calendar/meetings/7/record", data={"choice": "auto"}, headers=ORIGIN)
+    world.planner.run_once()
     assert world.planner.plans.switches() == {} and engine.arming[-1] == (7, True)
-    assert admin_id is not None
 
 
 @pytest.mark.parametrize("row_id, choice, words", [(99, "on", "isn't in your calendar"),
@@ -131,9 +140,58 @@ def test_switching_is_refused_for_other_or_finished_meetings(world, row_id, choi
     assert words in unescape(page.text) and world.planner.plans.switches() == {}
 
 
+def test_a_colleagues_meeting_shared_with_you_cant_be_switched(world):
+    world.operator_engine.rows = [planned(), dict(planned(8), user_id=2)]       # visible to you, but theirs
+    page = world.client(ADMIN).post("/calendar/meetings/8/record", data={"choice": "off"}, headers=ORIGIN)
+    assert "isn't in your calendar" in unescape(page.text) and world.planner.plans.switches() == {}
+
+
+def test_a_meeting_without_a_start_time_says_so_and_cant_be_switched(world):
+    undated = dict(planned(9), status="idle", data={"title": "Someday", "calendar_managed": True})
+    world.operator_engine.rows = [undated]
+    world.operator_engine.calendar_config = {**world.operator_engine.calendar_config, "ics_url_set": True}
+    browser = world.client(ADMIN)
+    refused = browser.post("/calendar/meetings/9/record", data={"choice": "on"}, headers=ORIGIN)
+    assert "no start time" in unescape(refused.text)
+
+
+def test_replacing_the_calendar_link_keeps_the_rule(world):
+    browser = world.client(ADMIN)
+    browser.post("/calendar/connect", data={"ics_url": OUTLOOK}, headers=ORIGIN)
+    assert world.planner.plans.rule(admin_id(world)) == "all"                    # first time: the default
+    browser.post("/calendar/rule", data={"rule": "manual"}, headers=ORIGIN)
+    browser.post("/calendar/connect", data={"ics_url": OUTLOOK}, headers=ORIGIN)  # the form hides the rule now
+    assert world.planner.plans.rule(admin_id(world)) == "manual"
+
+
+def test_with_the_planner_off_the_engine_decides(tmp_path):
+    from tests.fakes import World
+
+    world = World(tmp_path, plan_recordings=False)
+    browser = world.client(ADMIN)
+    engine = world.operator_engine
+    browser.post("/calendar/connect", data={"ics_url": OUTLOOK, "rule": "all"}, headers=ORIGIN)
+    assert engine.calendars()[0]["auto_join"] is True
+    browser.post("/calendar/rule", data={"rule": "manual"}, headers=ORIGIN)
+    assert engine.calendar_config["auto_join"] is False
+    engine.rows = [planned()]
+    browser.post("/calendar/meetings/7/record", data={"choice": "on"}, headers=ORIGIN)
+    assert engine.arming == [(7, True)] and world.planner.run_once().armed == 0
+    assert "planner is off" in unescape(browser.get("/calendar").text)
+
+
 def test_sync_and_disconnect(world):
     browser = world.client(ADMIN)
     engine = world.operator_engine
+    browser.post("/calendar/connect", data={"ics_url": OUTLOOK}, headers=ORIGIN)
     assert "checked just now" in browser.post("/calendar/sync", headers=ORIGIN).text
-    assert "disconnected" in browser.post("/calendar/disconnect", headers=ORIGIN).text
-    assert engine.calendar_calls[-1]["ics_url"] == ""
+    cal = engine.calendars()[0]["id"]
+    done = browser.post(f"/calendar/{cal}/disconnect", data={"confirm": "yes"}, headers=ORIGIN)
+    assert "disconnected" in done.text and engine.calendars() == []
+
+
+def test_a_switch_from_home_goes_back_home(world):
+    world.operator_engine.rows = [planned()]
+    done = world.client(ADMIN).post("/calendar/meetings/7/record", data={"choice": "off", "back": "/home"},
+                                    headers=ORIGIN, follow_redirects=False)
+    assert done.headers["location"].startswith("/home?")

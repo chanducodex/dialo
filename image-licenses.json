@@ -45,6 +45,13 @@
       "artifact": "vexaai/vexa-lite",
       "how": "source-build from the pinned git tag 8.1.9 (deploy/lite/Dockerfile.lite valkey-builder stage); valkey-server + valkey-cli copied into the final image, COPYING preserved at /usr/local/share/valkey/LICENSE",
       "reason": "XAUTOCLAIM parity with compose/helm and off BOTH jammy apt's stale Redis 6.0.16 (no XAUTOCLAIM) and source-available Redis ≥7.4 (RSALv2/SSPLv1). BSD-3 is Category A — clean to redistribute (#653)."
+    },
+    {
+      "name": "ffmpeg",
+      "license": "LGPL-2.1-or-later",
+      "artifact": "vexaai/vexa-bot (Dialo video build, dialo/tools/bot-video)",
+      "how": "source-build of the official FFmpeg 7.1.1 release (sha256 733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1, release signature checked with the FFmpeg release signing key FCF986EA15E6E293A5644F10B4322F04D67658D8) configured with --disable-gpl --disable-nonfree --disable-autodetect --disable-everything and only xcbgrab, the libvpx VP9 and libopus encoders and WebM/Matroska enabled; ffmpeg + ffprobe installed in /opt/dialo-ffmpeg with COPYING.LGPLv2.1 and a source note in share/licenses/; dynamically linked to the base image's libvpx (BSD-3-Clause), libopus (BSD-3-Clause) and libxcb (MIT). The build fails unless ffmpeg -L reports the LGPL.",
+      "reason": "Meeting video recording: the bot captures its own display (x11grab) and muxes the meeting audio in. LGPL-2.1 is Category B (weak copyleft) and is shipped as an unmodified, separate executable the bot runs as a subprocess, never linked into Vexa code; the corresponding source is the pinned official release. No GPL or nonfree component is enabled. The Debian GPL ffmpeg package is deliberately NOT used."
     }
   ]
 }

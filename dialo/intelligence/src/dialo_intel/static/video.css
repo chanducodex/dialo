@@ -1,0 +1,12 @@
+/* video: the meeting video player, the speaker timeline under it, and the transcript following playback */
+.player.video-player { position:static; padding:0; overflow:hidden; background:#0B0B0C; }
+.player.video-player video { display:block; width:100%; max-height:62vh; aspect-ratio:16 / 9; background:#0B0B0C; }
+.card.talk.under-video { margin-top:-6px; border-top-left-radius:0; border-top-right-radius:0; }
+.talk-wrap { position:relative; }
+.talk-wrap .playhead { position:absolute; top:0; bottom:0; width:2px; background:var(--accent, #821719); pointer-events:none;
+                        box-shadow:0 0 0 1px rgba(255,255,255,.35); transition:left .2s linear; z-index:2; }
+.talk-rows rect[data-seek]:focus { outline:none; stroke:var(--ink); stroke-width:3; }
+.seg.now { background:var(--warn-soft); border-radius:8px; }
+.seg.now .when { color:var(--accent, #821719); font-weight:600; }
+label.follow { margin-left:auto; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+.seg-list.follow-box { position:relative; max-height:60vh; overflow-y:auto; overscroll-behavior:contain; }

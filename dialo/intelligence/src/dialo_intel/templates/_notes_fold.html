@@ -1,0 +1,10 @@
+{# One foldable section of the AI notes (meeting.html and the _notes_*.html parts import this with context).
+   `notes_index` is the list the page builds its jump links from; the first two sections start open and
+   meeting-page.js restores the rest from what the reader last left open. #}
+{% macro fold(key, title, count=none) -%}
+{% set _ = notes_index.append({"key": key, "title": title}) -%}
+<details class="card nsec" id="sec-{{ key }}" data-fold="{{ key }}"{{ ' open' if notes_index|length <= 2 }}>
+  <summary><h2>{{ title }}</h2>{% if count is not none %}<span class="nsec-count muted small">{{ count }}</span>{% endif %}</summary>
+  <div class="nsec-body">{{ caller() }}</div>
+</details>
+{%- endmacro %}

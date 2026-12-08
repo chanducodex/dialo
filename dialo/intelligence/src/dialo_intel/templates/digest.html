@@ -5,7 +5,8 @@
   <h1>Weekly digest{% if team %}: whole team{% endif %}</h1>
   {% if can_team %}<span class="small">{% if team %}<a href="/digest">Just my meetings</a>{% else %}<a href="/digest?scope=team">Whole team</a>{% endif %}</span>{% endif %}
 </div>
-<p class="muted">{{ digest.since.strftime("%d %b") }} – {{ digest.until.strftime("%d %b %Y") }} · {{ digest.meeting_count }} meeting(s) analysed</p>
+<p class="muted">{{ digest.since.strftime("%d %b") }} – {{ digest.until.strftime("%d %b %Y") }} · {{ digest.meeting_count }} meeting{{ '' if digest.meeting_count == 1 else 's' }} analysed</p>
+{% with week_scope=("team" if team else "mine"), week_short=false %}{% include "_week_story.html" %}{% endwith %}
 <div class="grid">
   <div class="card"><h2>Hottest deals</h2>
     {% for s in digest.hottest %}<p style="margin:0 0 8px"><span class="pill {{ 'hot' if s.analysis.lead_score.score >= 70 else '' }}">{{ s.analysis.lead_score.score }}</span>
@@ -16,8 +17,12 @@
     {% else %}<p class="muted">No risks flagged.</p>{% endfor %}</div>
 </div>
 <div class="card"><h2>Open action items</h2>
-  {% if digest.action_items %}<table><tr><th>Task</th><th>Owner</th><th>Due</th><th>Meeting</th></tr>
-  {% for s, i in digest.action_items %}<tr><td>{{ i.task }}</td><td>{{ i.owner }}</td><td>{{ i.due or "—" }}</td>
-    <td>{% if s.meeting.meeting_id is not none %}<a href="/meetings/{{ s.meeting.meeting_id }}">{{ s.meeting.title or s.meeting.native_id }}</a>{% else %}{{ s.meeting.title or s.meeting.native_id }}{% endif %}</td></tr>{% endfor %}
-  </table>{% else %}<p class="muted">Nothing open.</p>{% endif %}</div>
+  {% for g in groups %}<details class="owner-group{{ ' mine' if g.mine }}"{% if g.mine or g.overdue or loop.index <= 3 %} open{% endif %}>
+    <summary><strong>{{ g.owner }}{% if g.mine %} (you){% endif %}</strong> <span class="muted small">{{ g.rows|length }} open</span>{% if g.overdue %} <span class="pill bad">{{ g.overdue }} overdue</span>{% endif %}</summary>
+    <table><tr><th>Task</th><th>Due</th><th>Meeting</th></tr>
+    {% for r in g.rows %}{% set s = r.stored %}<tr{% if r.overdue %} class="overdue"{% endif %}><td>{{ r.item.task }}</td>
+      <td>{{ r.item.due or "—" }}{% if r.overdue %} <span class="pill bad">overdue</span>{% endif %}</td>
+      <td>{% if s.meeting.meeting_id is not none %}<a href="/meetings/{{ s.meeting.meeting_id }}">{{ s.meeting.title or s.meeting.native_id }}</a>{% else %}{{ s.meeting.title or s.meeting.native_id }}{% endif %}</td></tr>{% endfor %}
+    </table></details>
+  {% else %}<p class="muted">Nothing open.</p>{% endfor %}</div>
 {% endblock %}

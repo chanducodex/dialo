@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}MCP{% endblock %}
+{% block content %}
+<h1>Connect Claude, Cursor or VS Code</h1>
+<p class="muted">The meeting engine speaks MCP, so an AI assistant can list your meetings, read and search
+  transcripts, and send or stop the notetaker for you. It uses a Dialo API key, which sees only its owner's meetings.</p>
+
+<div class="card">
+  <h2>1. Get an API key</h2>
+  {% if can_make_keys %}<p class="small" style="margin:0">Create one on <a href="/profile">Profile → API keys</a>. It's shown once; paste it in place of
+    <code>{{ placeholder }}</code> below.</p>
+  {% else %}<p class="small" style="margin:0">API keys are made by Dialo admins. Ask one for a key, then paste it in place of <code>{{ placeholder }}</code> below.</p>{% endif %}
+  <p class="muted small" style="margin:8px 0 0">{% if mcp_url %}The server address is <code>{{ mcp_url }}</code>{% if mcp_local %}: this computer only{% endif %}.{% else %}Ask your admin for the MCP address, and put it in place of <code>{{ address_placeholder }}</code> below.{% endif %} Keep keys out of shared project files.</p>
+</div>
+
+<div class="card">
+  <h2>2. Add Dialo to your app</h2>
+  {% for c in configs %}<div class="mcp-config">
+    <div class="row between"><strong>{{ c.app }}</strong><span class="muted small">{{ c.where }}</span></div>
+    <div class="copy-block"><pre id="mcp-{{ loop.index }}">{{ c.text }}</pre>
+      <button class="btn ghost small" type="button" data-copy="mcp-{{ loop.index }}" aria-label="Copy the {{ c.app }} settings">{{ icon("copy") }}Copy</button></div>
+  </div>{% endfor %}
+</div>
+
+<div class="card">
+  <h2>What the assistant can do</h2>
+  <table class="kvtable">
+    {% for name, about in tools %}<tr><td><code>{{ name }}</code></td><td class="small">{{ about }}</td></tr>{% endfor %}
+  </table>
+</div>
+{% endblock %}

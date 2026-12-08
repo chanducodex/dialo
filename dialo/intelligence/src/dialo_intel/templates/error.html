@@ -1,6 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Problem{% endblock %}
 {% block content %}
-<div class="banner err">{{ problem }}</div>
-<p><a href="/">Back to meetings</a></p>
+<div class="card empty problem-page" role="alert">
+  <h1>{{ problem }}</h1>
+  {% if user %}<p class="muted">Check the link, or press <kbd data-kbd-mod>Ctrl K</kbd> to find what you were after.</p>
+  <div class="row"><a class="btn" href="/home">Go home</a><a class="btn ghost" href="/">Meetings</a></div>
+  {% else %}<p class="muted">Check the link, or sign in to Dialo.</p>
+  <div class="row"><a class="btn" href="/login">Sign in</a></div>{% endif %}
+</div>
 {% endblock %}
