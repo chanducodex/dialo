@@ -1,0 +1,15 @@
+{# The summary, with who edited it (included in meeting.html's Summary section). `stored` already carries people's
+   edits; `notes_state` (web_notes_edit.py) says who made them. The owner or an admin edits it in place. #}
+{% set notes = notes_state(ref.meeting_id) if notes_state is defined else none %}
+<p class="notes-summary">{{ stored.analysis.summary }}</p>
+{% if notes and notes.summary %}<p class="edited-mark muted small">{{ icon("edit") }}Edited by {{ notes.summary.by }} · {{ notes.summary.at|ago }}</p>{% endif %}
+{% if can_act and notes %}<details class="notes-edit">
+  <summary class="btn ghost small">{{ icon("edit") }}Edit summary</summary>
+  <form method="post" action="/meetings/{{ ref.meeting_id }}/notes/summary" class="notes-edit-form">
+    <textarea name="summary" rows="5" maxlength="5000" required aria-label="Summary" data-ai-assist="summary" data-ai-actions="improve grammar shorter">{{ stored.analysis.summary }}</textarea>
+    <div class="row">
+      <button class="btn small" type="submit" name="action" value="save">Save summary</button>
+      {% if notes.summary %}<button class="btn ghost small" type="submit" name="action" value="restore" formnovalidate>Restore Dialo's summary</button>{% endif %}
+    </div>
+  </form>
+</details>{% endif %}

@@ -12,7 +12,10 @@
   var counter = document.querySelector('[data-live-region="count-transcript"]');
   var speakerSelect = document.getElementById("transcript-speaker");
   var GAP_MS = 60000, DRAFT_TTL_MS = 30000, COLOURS = 8, MAX_ERRORS = 6;
-  var seen = {}, drafts = {}, colours = {}, source = null, errors = 0, sweeper = null;
+  // lines: confirmed lines shown by this stream, by segment id. The engine can confirm a line again with better
+  // text (hosted transcription revises a line as more audio arrives): the newest text replaces what is shown.
+  var seen = {}, drafts = {}, lines = {}, colours = {}, source = null, errors = 0, sweeper = null, jump = null;
+  var pinned = true;              // showing the newest lines, until the person scrolls up to read
 
   function key(speaker, startMs) { return speaker + "|" + startMs; }
 
@@ -92,7 +95,17 @@
   function reset() {
     Object.keys(drafts).forEach(dropDraft);
     seen = {};
+    lines = {};
     index();
+  }
+
+  // A confirmed line came again with different text: show the new text, and keep the block's search text in step.
+  function revise(line, text) {
+    if (!line.el.isConnected || line.el.textContent === text) { return; }
+    line.el.textContent = text;
+    var parts = [(line.seg.getAttribute("data-speaker") || "").toLowerCase()];
+    Array.prototype.forEach.call(line.seg.querySelectorAll("p"), function (p) { parts.push(p.textContent.toLowerCase()); });
+    line.seg.setAttribute("data-text", parts.join(" ").trim());
   }
 
   // Where the page's transcript got to: the stream sends anything confirmed after it (and the browser hands back
@@ -114,12 +127,14 @@
       Object.keys(drafts).forEach(function (id) {             // that speaker's older drafts are settled now
         if (drafts[id].speaker === s.speaker && drafts[id].start <= s.start_ms) { dropDraft(id); }
       });
+      if (s.id && Object.prototype.hasOwnProperty.call(lines, s.id)) { revise(lines[s.id], s.text); return false; }
       var k = key(s.speaker, s.start_ms);
       if (seen[k]) { return false; }
       seen[k] = true;
       var seg = blockFor(s), p = document.createElement("p");
       p.textContent = s.text;
       seg.lastChild.appendChild(p);
+      if (s.id) { lines[s.id] = { el: p, seg: seg }; }
       seg.setAttribute("data-starts", ((seg.getAttribute("data-starts") || "") + " " + s.start_ms).trim());
       seg.setAttribute("data-text", (seg.getAttribute("data-text") + " " + s.text.toLowerCase()).trim());
       return true;
@@ -136,8 +151,49 @@
     return false;
   }
 
+  // On the meeting page the transcript scrolls in its own box; without one the page itself scrolls.
+  function boxed() {
+    var overflow = window.getComputedStyle(list).overflowY;
+    return overflow === "auto" || overflow === "scroll";
+  }
+
   function nearBottom() {
+    if (boxed()) { return list.scrollHeight - list.scrollTop - list.clientHeight < 80; }
     return window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 160;
+  }
+
+  function toLatest() {
+    if (boxed()) { list.scrollTop = list.scrollHeight; } else { window.scrollTo(0, document.documentElement.scrollHeight); }
+    if (jump) { jump.hidden = true; }
+  }
+
+  // Someone reading further up keeps their place: new lines show a button that brings them to the newest. The
+  // button hides once used, so focus moves to the transcript rather than being lost.
+  function offerLatest() {
+    if (!jump) {
+      jump = document.createElement("button");
+      jump.type = "button";
+      jump.className = "btn small new-lines";
+      jump.appendChild(document.createTextNode("New lines "));
+      var arrow = document.createElement("span");
+      arrow.setAttribute("aria-hidden", "true");
+      arrow.textContent = "↓";
+      jump.appendChild(arrow);
+      jump.addEventListener("click", function () {
+        if (boxed()) { list.focus({ preventScroll: true }); }
+        toLatest();
+      });
+      list.parentNode.insertBefore(jump, list.nextSibling);
+    }
+    jump.hidden = false;
+  }
+
+  // Only the person scrolling the transcript itself (its box, or the page when it has no box) moves them off the
+  // newest lines: the page scrolling around a boxed transcript leaves it following.
+  function settle(event) {
+    if ((event.currentTarget === list) !== boxed()) { return; }
+    pinned = nearBottom();
+    if (jump && pinned) { jump.hidden = true; }
   }
 
   function changed(added) {
@@ -170,18 +226,22 @@
       var data = read(event);
       if (!data || !Array.isArray(data.segments)) { return; }
       var panel = list.closest("[data-panel]");
-      var follow = nearBottom() && !(panel && panel.hidden), added = 0;
+      var follow = pinned && !(panel && panel.hidden), added = 0, before = list.scrollHeight;
       data.segments.forEach(function (s) {
         if (s && typeof s.text === "string" && typeof s.speaker === "string" && typeof s.start_ms === "number") {
           if (add(s)) { added += 1; }
         }
       });
       changed(added);
-      if (follow) { window.scrollTo(0, document.documentElement.scrollHeight); }
+      if (follow) { toLatest(); } else if (list.scrollHeight > before && !(panel && panel.hidden)) { offerLatest(); }
     });
     source.addEventListener("retract", function (event) {
       var data = read(event);
       if (data && Array.isArray(data.ids)) { data.ids.forEach(dropDraft); changed(0); }
+    });
+    source.addEventListener("cue", function (event) {         // a tracked topic came up: cue-cards.js shows its card
+      var data = read(event);
+      if (data) { document.dispatchEvent(new CustomEvent("dialo:live-cue", { detail: data })); }
     });
     source.addEventListener("status", function (event) {
       var data = read(event);
@@ -209,5 +269,7 @@
   });
   document.addEventListener("dialo:live-stopped", close);   // signed out, or the page stopped updating
   window.addEventListener("pagehide", close);
+  list.addEventListener("scroll", settle, { passive: true });
+  if (!boxed()) { window.addEventListener("scroll", settle, { passive: true }); }
   open();
 })();

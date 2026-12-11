@@ -3,9 +3,14 @@
 Transcript lines carry a start time only, so each line's length is estimated from its words (about 150
 words a minute) and never runs past the next line. The same speaker colours as the transcript are used,
 and every timeline span knows where to seek in the recording.
+
+Talk habits come from the same lines: questions asked per five minutes (lines ending in a question mark),
+filler words per hundred words, and for the Dialo user on the call their longest monologue and longest
+listen (the longest stretch of others talking without a word from them).
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from dialo_intel.models import Line
@@ -14,6 +19,8 @@ SPEAKER_COLOURS = 8
 WORDS_PER_SECOND = 2.5
 SHORTEST_LINE_MS = 1000
 MERGE_GAP_MS = 3000            # a speaker's spans this close together draw as one
+QUESTION_WINDOW_MS = 5 * 60_000    # questions per five minutes of call; a shorter call counts them as they are
+FILLER = re.compile(r"\b(?:u+m+|u+h+|like|you know|sort of|kind of|basically|actually)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -24,6 +31,21 @@ class SpeakerStats:
     share: int                 # % of all talk time
     words: int
     questions: int
+    asked: int = 0                     # lines ending in a question mark
+    questions_per_5min: float = 0.0
+    fillers: int = 0                   # um, uh, like, you know, sort of, kind of, basically, actually
+    filler_rate: float = 0.0           # filler words per 100 words
+
+
+@dataclass(frozen=True)
+class RepTalk:
+    """The Dialo user's own talk numbers on one call."""
+    speaker: str
+    share: int
+    longest_monologue_ms: int
+    monologue_seek_s: float
+    longest_listen_ms: int
+    listen_seek_s: float
 
 
 @dataclass(frozen=True)
@@ -54,6 +76,7 @@ class CallStats:
     longest: Monologue
     questions: int
     switches: int                            # how often the speaker changed
+    rep: RepTalk | None = None               # the Dialo user on the call, when Dialo knows which speaker they are
 
 
 def clock(ms: int) -> str:
@@ -84,6 +107,50 @@ def _timed(lines: list[Line]) -> list[tuple[Line, int, int]]:
 
 def _questions(text: str) -> int:
     return text.count("?")
+
+
+def _tally(timed: list[tuple[Line, int, int]]) -> dict[str, dict[str, int]]:
+    """Per speaker: talk time, words, question marks, lines ending in one, filler words."""
+    found: dict[str, dict[str, int]] = {}
+    for line, start, end in timed:
+        counts = found.setdefault(line.speaker, {"talk": 0, "words": 0, "questions": 0, "asked": 0, "fillers": 0})
+        counts["talk"] += end - start
+        counts["words"] += len(line.text.split())
+        counts["questions"] += _questions(line.text)
+        counts["asked"] += line.text.rstrip().endswith("?")
+        counts["fillers"] += len(FILLER.findall(line.text))
+    return found
+
+
+def _speaker(name: str, colour: int, counts: dict[str, int], share: int, total_ms: int) -> SpeakerStats:
+    per_window = counts["asked"] * QUESTION_WINDOW_MS / max(total_ms, QUESTION_WINDOW_MS)
+    rate = counts["fillers"] * 100 / counts["words"] if counts["words"] else 0.0
+    return SpeakerStats(name, colour, counts["talk"], share, counts["words"], counts["questions"],
+                        asked=counts["asked"], questions_per_5min=round(per_window, 1), fillers=counts["fillers"],
+                        filler_rate=round(rate, 1))
+
+
+def _listens(runs: list[tuple[str, int, int]], rep: str) -> list[tuple[int, int]]:
+    """Stretches of others talking with no word from `rep` in between: (start, end)."""
+    out: list[tuple[int, int]] = []
+    before = rep
+    for who, start, end in runs:
+        if who != rep and before != rep:
+            out[-1] = (out[-1][0], max(out[-1][1], end))
+        elif who != rep:
+            out.append((start, end))
+        before = who
+    return out
+
+
+def _rep_talk(rep: str | None, runs: list[tuple[str, int, int]], speakers, origin: int) -> RepTalk | None:
+    mine = next((s for s in speakers if rep is not None and s.speaker == rep), None)
+    if mine is None:
+        return None
+    talk_start, talk_end = max(((s, e) for who, s, e in runs if who == rep), key=lambda run: run[1] - run[0])
+    heard_start, heard_end = max(_listens(runs, rep), key=lambda run: run[1] - run[0], default=(origin, origin))
+    return RepTalk(rep, mine.share, talk_end - talk_start, max(0, talk_start - origin) / 1000,
+                   heard_end - heard_start, max(0, heard_start - origin) / 1000)
 
 
 def _runs(timed: list[tuple[Line, int, int]]) -> list[tuple[str, int, int]]:
@@ -122,7 +189,8 @@ def _shares(talk: dict[str, int]) -> dict[str, int]:
     return shares
 
 
-def call_stats(lines: list[Line], source: str) -> CallStats | None:
+def call_stats(lines: list[Line], source: str, rep: str | None = None) -> CallStats | None:
+    """The call's talk numbers. `rep`: the speaker who is the Dialo user on the call, for their own numbers."""
     if not lines:
         return None
     timed = _timed(lines)
@@ -130,20 +198,15 @@ def call_stats(lines: list[Line], source: str) -> CallStats | None:
     origin = 0 if source == "whisper" else lines[0].start_ms        # the transcript counts from its first line
     total = max(1, max(end for _line, _start, end in timed) - origin)
     colours = speaker_colours(lines)
-    talk: dict[str, int] = {}
-    words: dict[str, int] = {}
-    asked: dict[str, int] = {}
-    for line, start, end in timed:
-        talk[line.speaker] = talk.get(line.speaker, 0) + (end - start)
-        words[line.speaker] = words.get(line.speaker, 0) + len(line.text.split())
-        asked[line.speaker] = asked.get(line.speaker, 0) + _questions(line.text)
-    shares = _shares(talk)
-    speakers = tuple(sorted((SpeakerStats(s, colours[s], talk[s], shares[s], words[s], asked[s])
-                             for s in talk), key=lambda s: (-s.talk_ms, s.speaker)))
+    tally = _tally(timed)
+    shares = _shares({s: counts["talk"] for s, counts in tally.items()})
+    speakers = tuple(sorted((_speaker(s, colours[s], counts, shares[s], total) for s, counts in tally.items()),
+                            key=lambda s: (-s.talk_ms, s.speaker)))
     runs = _runs(timed)
     who, start, end = max(runs, key=lambda run: run[2] - run[1])
     switches = sum(1 for before, after in zip(timed, timed[1:]) if before[0].speaker != after[0].speaker)
     return CallStats(total_ms=total, speakers=speakers,
                      rows=tuple(TimelineRow(s, _spans(runs, s.speaker, origin, total)) for s in speakers),
                      longest=Monologue(who, end - start, max(0, start - origin) / 1000),
-                     questions=sum(asked.values()), switches=switches)
+                     questions=sum(s.questions for s in speakers), switches=switches,
+                     rep=_rep_talk(rep, runs, speakers, origin))

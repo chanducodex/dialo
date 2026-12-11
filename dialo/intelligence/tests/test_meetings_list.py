@@ -30,6 +30,7 @@ def team_world(tmp_path):
     world.client(SAM)
     sam = world.engine_of(SAM)
     sam.rows = [dict(ROW, id=40, user_id=sam.account, native_meeting_id="777", data={"title": "Sam's renewal call"})]
+    world.service.store.remember_meetings(sam.rows)       # the Team list reads colleagues' meetings from Dialo's table
     return world
 
 

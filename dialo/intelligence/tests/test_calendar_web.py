@@ -58,7 +58,8 @@ def test_connecting_a_calendar_joins_as_dialo_and_reads_it_at_once(world):
 def test_a_bad_or_refused_link_is_explained_without_echoing_it(world):
     browser = world.client(ADMIN)
     bad = browser.post("/calendar/connect", data={"ics_url": "https://evil.example/c.ics"}, headers=ORIGIN)
-    assert "ICS link" in bad.text and world.operator_engine.calendar_calls == []
+    # no link reached the engine (signing in only set the notetaker's name)
+    assert "ICS link" in bad.text and [c for c in world.operator_engine.calendar_calls if c["ics_url"] is not None] == []
     refused = browser.post("/calendar/connect", data={"ics_url": "https://outlook.office365.com/broken.ics"},
                            headers=ORIGIN)
     assert "couldn't use that calendar link" in unescape(refused.text) and "broken.ics" not in refused.text

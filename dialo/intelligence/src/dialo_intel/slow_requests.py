@@ -1,5 +1,6 @@
 """A watchdog for requests that hang. When one runs far longer than any page should, the log gets where every thread is
-(once per request): the evidence needed to find a deadlock in a running server. Code locations only, never data.
+(once per request): the evidence needed to find a deadlock in a running server. Code locations only, never data:
+a request shows as its method and path, with share-link tokens blanked and no query string.
 Long-lived streams (the live transcript, recordings) are expected to run long and are left out."""
 from __future__ import annotations
 
@@ -9,6 +10,8 @@ import sys
 import threading
 import time
 import traceback
+
+from dialo_intel.log_redact import endpoint
 
 log = logging.getLogger("dialo.slow")
 SLOW_AFTER_S = 60
@@ -30,7 +33,7 @@ class SlowRequests:
             return None
         rid = next(self._ids)
         with self._lock:
-            self._open[rid] = (f"{method} {path}", self.clock())
+            self._open[rid] = (f"{method} {endpoint(path)}", self.clock())     # never a link token or query
         return rid
 
     def end(self, rid: int | None) -> None:

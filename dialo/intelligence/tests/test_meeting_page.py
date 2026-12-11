@@ -103,7 +103,7 @@ def test_only_actions_with_a_real_place_to_go_become_links():
     assert hrefs["Email the recap"] == "/emails/customer/6" and hrefs["Log it"] == "#sec-hubspot"
     assert hrefs["Book a call"] == "/plan"
     assert hrefs["Share the pack"] == hrefs["Send pricing"] == hrefs["Whatever"] == ""
-    assert [r["label"] for r in rows][:2] == ["Send an email", "Share a document"]
+    assert [r["label"] for r in rows][:2] == ["Draft follow-up", "Share a document"]     # it opens the draft
     readonly = {r["text"]: r["href"] for r in view.recommended_actions(actions, 6, can_act=False)}
     assert readonly["Email the recap"] == "" and readonly["Log it"] == ""      # those pages are for people who can act
 
@@ -174,13 +174,13 @@ def test_recommended_actions_read_in_words_and_only_real_ones_are_links(world):
     page = notes_page(world)
     panel = notes_panel(page)
     assert "SHARE_DOCUMENT" not in page and "SET UP MEETING" not in page and "SET_UP_MEETING" not in page
-    assert re.search(r'<a class="chip"[^>]*href="/emails/customer/6"[^>]*>[^<]*Send an email', panel) or \
-        "Send an email" not in panel                      # the sample has no email action: see the next test
+    assert re.search(r'<a class="chip"[^>]*href="/emails/customer/6"[^>]*>[^<]*Draft follow-up', panel) or \
+        "Draft follow-up" not in panel                    # the sample has no email action: see the next test
     page = notes_page(world, recommended_actions=[{"action": "Send the follow-up", "type": "SEND_EMAIL"},
                                                   {"action": "Send the security pack", "type": "SHARE_DOCUMENT"},
                                                   {"action": "Log the call", "type": "UPDATE_CRM"}])
     panel = notes_panel(page)
-    assert re.search(r'<a class="chip"[^>]*href="/emails/customer/6"[^>]*>\s*Send an email', panel)
+    assert re.search(r'<a class="chip"[^>]*href="/emails/customer/6"[^>]*>\s*Draft follow-up', panel)
     assert re.search(r'<a class="chip"[^>]*href="#sec-hubspot"[^>]*>\s*Update the CRM', panel)
     assert re.search(r'<span class="chip"[^>]*>\s*Share a document', panel)
     assert "<button" not in re.search(r'id="sec-recommended".*?</details>', panel, re.S).group(0)

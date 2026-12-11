@@ -2,11 +2,12 @@
 {% block title %}Meetings behind the numbers{% endblock %}
 {% block content %}
 <div class="analytics">
-<a class="small" href="{{ link('/analytics', filters) if can_team else '/analytics' }}">← Analytics</a>
+<a class="small" href="{{ link('/analytics', filters) if can_team else '/analytics' }}">← Dashboard</a>
 <h1 style="margin-bottom:2px">Meetings behind the numbers</h1>
 <p class="muted small" style="margin:0 0 14px">
   {{ {"all": "All analysed meetings", "external": "External meetings", "positive": "Meetings with positive sentiment", "at_risk": "Calls with risks", "followup": "Meetings with a follow-up email drafted", "customer": "Customer calls", "follow_up": "Follow-up calls"}[metric] }}
   · last {{ filters.days }} days{% if filters.product %} · {{ filters.product }}{% endif %}{% if filters.meeting_type %} · {{ filters.meeting_type }}{% endif %}
+  {%- if risk is defined and risk %} · risk: {{ risk }}{% endif %}{% if competitor is defined and competitor %} · competitor: {{ competitor }}{% endif %}
   · {{ meetings|length }} meeting{{ '' if meetings|length == 1 else 's' }}</p>
 <div class="card">
   {% if meetings %}<table>
@@ -17,7 +18,7 @@
       <td class="small">{{ owners[s.meeting.meeting_id] }}</td>
       <td class="small">{{ when(s)|local("%d %b, %H:%M") }}</td>
       <td class="small">{{ s.analysis.meeting_type }}</td>
-      <td class="num"><span class="pill {{ 'hot' if s.analysis.lead_score.score >= 70 else ('warn' if s.analysis.lead_score.score >= 40 else 'bad') }}">{{ s.analysis.lead_score.score }}</span></td>
+      <td class="num"><span class="pill {{ score_tone(s.analysis.lead_score.score) }}">{{ s.analysis.lead_score.score }}</span></td>
       <td class="small">{{ s.analysis.sentiment.overall }}</td>
       <td class="small num">{{ s.analysis.risk_flags|length or "—" }}</td>
     </tr>{% endfor %}

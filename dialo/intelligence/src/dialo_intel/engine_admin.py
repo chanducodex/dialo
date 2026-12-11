@@ -9,6 +9,9 @@ from __future__ import annotations
 import logging
 import httpx
 
+from dialo_intel import error_text
+from dialo_intel.log_redact import endpoint
+
 log = logging.getLogger("dialo.engine_admin")
 DIALO_KEY_SCOPES = "bot,tx"          # send/stop bots, read meetings, transcripts and recordings
 
@@ -26,20 +29,22 @@ class EngineAdmin:
         try:
             response = self._client.request(method, path, **kwargs)
         except httpx.HTTPError as error:
-            raise EngineAdminError("Cannot reach Dialo's account service. Is the stack up?") from error
+            log.warning("account service %s %s: %s", method, endpoint(path), error.__class__.__name__)
+            raise EngineAdminError(error_text.ACCOUNTS_DOWN) from error
         if response.status_code in (401, 403):
-            raise EngineAdminError("Dialo's account service refused the admin key.")
+            log.warning("account service %s %s -> %s", method, endpoint(path), response.status_code)
+            raise EngineAdminError(error_text.ACCOUNTS_KEY_REFUSED)
         return response
 
     @staticmethod
     def _json(response: httpx.Response, what: str) -> dict:
         if response.status_code >= 400:
             log.warning("%s -> %s", what, response.status_code)
-            raise EngineAdminError(f"Dialo's account service could not {what} ({response.status_code}).")
+            raise EngineAdminError(error_text.accounts_failed(what))
         try:
             return dict(response.json())
         except ValueError as error:
-            raise EngineAdminError(f"Dialo's account service gave an unreadable answer to {what}.") from error
+            raise EngineAdminError(error_text.accounts_failed(what, unreadable=True)) from error
 
     def create_user(self, email: str, name: str | None = None) -> dict:
         """Find-or-create: the engine answers 200 with the existing account instead of a duplicate."""
@@ -64,7 +69,7 @@ class EngineAdmin:
 
     def set_bot_limit(self, user_id: int, limit: int) -> dict:
         response = self._call("PATCH", f"/admin/users/{int(user_id)}", json={"max_concurrent_bots": int(limit)})
-        return self._json(response, "change the bot limit")
+        return self._json(response, "change the notetaker limit")
 
     def issue_key(self, user_id: int, name: str = "dialo", expires_in_s: int | None = None) -> dict:
         """A new personal engine key: {id, token}. The token is shown once; Dialo keeps it."""
@@ -84,7 +89,7 @@ class EngineAdmin:
         try:
             rows = response.json()
         except ValueError as error:
-            raise EngineAdminError("Dialo's account service gave an unreadable answer to list keys.") from error
+            raise EngineAdminError(error_text.accounts_failed("list keys", unreadable=True)) from error
         return [dict(r) for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 
     def revoke_key(self, key_id: int) -> None:

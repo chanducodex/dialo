@@ -2,8 +2,7 @@
 {% block title %}AI models{% endblock %}
 {% block content %}
 <h1>AI models</h1>
-<p class="muted">Dialo uses Claude through the Claude Code program on this computer. A change applies from the next
-  call; nothing restarts.</p>
+{% include "_ai_backend.html" %}
 {% if not claude_found %}<div class="banner err">Claude Code wasn't found: {{ claude_problem }}</div>{% endif %}
 
 <div class="grid">

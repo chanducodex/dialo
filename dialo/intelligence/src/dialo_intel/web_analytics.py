@@ -18,9 +18,12 @@ from dialo_intel.accounts_view import MeetingFact, build_accounts, own_domains
 from dialo_intel.accounts import Accounts, PermissionDenied
 from dialo_intel.call_stats import clock
 from dialo_intel.config import Settings
-from dialo_intel.models import StoredAnalysis
+from dialo_intel.followup_store import FollowUpStore
+from dialo_intel.models import ActionItem, StoredAnalysis
+from dialo_intel.notes_overlay import edited_all, item_key
 from dialo_intel.service import DialoService
 from dialo_intel.stats_store import StatsStore, week_of
+from dialo_intel.speakers_store import SpeakersStore
 from dialo_intel.web_common import Pages, current_user
 from dialo_intel.web_meetings import MeetingAccess
 
@@ -62,10 +65,17 @@ def sees_team(user) -> bool:
 def readable(service: DialoService, access: MeetingAccess, user) -> list[StoredAnalysis]:
     """The meeting reports this person's analytics may count: the one place the team rule lives.
     Leaders get the team's minus other people's private meetings; everyone else their own,
-    private ones included."""
+    private ones included. Each with people's edits to its notes (notes_overlay)."""
     if sees_team(user):
-        return access.privacy.analyses(user, service.store.all())
-    return service.store.all(owner_id=user.engine_user_id)
+        return edited_all(service, access.privacy.analyses(user, service.store.all()))
+    return edited_all(service, service.store.all(owner_id=user.engine_user_id))
+
+
+def open_actions(followups: FollowUpStore, analyses: list[StoredAnalysis]) -> list[tuple[StoredAnalysis, ActionItem]]:
+    """The action items in these reports that nobody has ticked off."""
+    items = [(s, i) for s in analyses for i in s.analysis.action_items]
+    done = followups.done_keys(item_key(s, i) for s, i in items)
+    return [(s, i) for s, i in items if item_key(s, i) not in done]
 
 
 def _facts(service: DialoService, analyses: list[StoredAnalysis]) -> list[MeetingFact]:
@@ -107,6 +117,9 @@ def analytics_router(service: DialoService, accounts: Accounts, settings: Settin
                      access: MeetingAccess) -> APIRouter:
     router = APIRouter(prefix="/analytics")
     cache = StatsStore(settings.data_dir / "dialo.db")
+    followups = FollowUpStore(settings.data_dir / "dialo.db")    # action items people ticked off
+    speakers = SpeakersStore(settings.data_dir / "dialo.db",       # which speaker is which rep, by Dialo user id
+                             private_ids=access.private.private_ids)
     # talk numbers are kept as each analysis finishes, so dashboards never fetch transcripts
     service.analysis_listeners = (*getattr(service, "analysis_listeners", ()), cache.remember)
 
@@ -134,10 +147,11 @@ def analytics_router(service: DialoService, accounts: Accounts, settings: Settin
         csort = csort if csort in cv.CALL_SORTS else "calls"
         ceo = ceo_numbers(service, accounts, settings, cache, analyses, filters, people, now, csort)
         return page(request, "analytics.html", filters=filters, link=_link, clock=clock, sorts=av.SORTS,
-                    ceo=ceo, csort=csort,
+                    ceo=ceo, csort=csort, reports=analyses,      # the Dashboard's tiles reuse what was read here
                     sort=sort if sort in av.SORTS else "score", windows=av.WINDOWS, people=people,
                     tiles=av.kpis(current, previous, stats),
-                    rows=av.leaderboard(current, previous, people, stats, sort if sort in av.SORTS else "score"),
+                    rows=av.leaderboard(current, previous, people, stats, sort if sort in av.SORTS else "score",
+                                        linked=speakers.linked_users(s.meeting for s in current)),
                     heat=av.heatmap(current, people), dimensions=av.DIMENSIONS, dim_labels=dict(av.DIMENSIONS),
                     risks=av.top_risks(current), rivals=av.competitors(current), weeks=weeks,
                     bars=av.bar_chart([(w.start.strftime("%d %b"), w.meetings) for w in weeks], BARS_W, BARS_H, top_pad=16),
@@ -158,7 +172,8 @@ def analytics_router(service: DialoService, accounts: Accounts, settings: Settin
         team, _ = av.select(analyses, av.Filters(filters.days), people, now)
         stats = cache.get_many(s.meeting.meeting_id for s in current + previous)
         me = next((p for p in people if p.user_id == user_id), None)
-        row = next(iter(av.leaderboard(current, previous, [me] if me else [], stats)), None)
+        row = next(iter(av.leaderboard(current, previous, [me] if me else [], stats,
+                                       linked=speakers.linked_users(s.meeting for s in current))), None)
         team_skills = _team_skills(team)
         mine = dict(next((cells for rep, cells in av.heatmap(current, people) if rep == me), []))
         ranked = sorted(current, key=lambda s: s.analysis.lead_score.score, reverse=True)
@@ -169,13 +184,13 @@ def analytics_router(service: DialoService, accounts: Accounts, settings: Settin
                     team_y=None if team_avg is None else 8 + (1 - team_avg / 100) * (CHART_H - 16),
                     chart_w=CHART_W, chart_h=CHART_H, dimensions=av.DIMENSIONS, mine=mine, team_skills=team_skills,
                     best=ranked[:3], worst=list(reversed(ranked[3:]))[:3] if len(ranked) > 3 else [],
-                    actions=[(s, i) for s in current for i in s.analysis.action_items][:15],
+                    actions=open_actions(followups, current)[:15],
                     ceo=ceo_numbers(service, accounts, settings, cache, analyses, filters, people, now),
                     can_team=sees_team(user))
 
     @router.get("/meetings", response_class=HTMLResponse)
     def behind_the_numbers(request: Request, days: str = "", rep: str = "", product: str = "",
-                           meeting_type: str = "", metric: str = "all"):
+                           meeting_type: str = "", metric: str = "all", risk: str = "", competitor: str = ""):
         user = current_user(request)
         filters = av.parse_filters(days, rep if sees_team(user) else str(user.id), product, meeting_type)
         people, now = reps(), datetime.now(timezone.utc)
@@ -188,10 +203,12 @@ def analytics_router(service: DialoService, accounts: Accounts, settings: Settin
             shown = [s for s in current if s.meeting.meeting_id in calls and wanted(calls[s.meeting.meeting_id])]
         else:
             shown = [s for s in current if av.matches_metric(s, metric)]
-        shown = shown[:MAX_LISTED]
+        risk, competitor = " ".join(risk.split())[:200], " ".join(competitor.split())[:200]   # the Dashboard's pills
+        shown = [s for s in shown if av.matches_label(s, risk, competitor)][:MAX_LISTED]
         owners = {s.meeting.meeting_id: getattr(av.owner_rep(s, people), "name", "—") for s in shown}
         return page(request, "analytics_meetings.html", filters=filters, metric=metric, meetings=shown,
-                    owners=owners, link=_link, can_team=sees_team(user), at_risk=av.at_risk, when=av.when)
+                    owners=owners, link=_link, can_team=sees_team(user), at_risk=av.at_risk, when=av.when,
+                    risk=risk, competitor=competitor)
 
     return router
 

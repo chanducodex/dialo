@@ -4,7 +4,7 @@
 {% block title %}{{ target.display_name }}: analytics{% endblock %}
 {% block content %}
 <div class="analytics">
-{% if can_team %}<a class="small" href="{{ link('/analytics', filters, rep='') }}">← Sales leadership</a>{% endif %}
+{% if can_team %}<a class="small" href="{{ link('/analytics', filters, rep='') }}">← Dashboard</a>{% endif %}
 <div class="row" style="justify-content:space-between; align-items:flex-end">
   <div><h1 style="margin-bottom:2px">{{ target.display_name }}</h1>
     <p class="muted small" style="margin:0">{{ target.role_label }} · the last {{ filters.days }} days, compared with the {{ filters.days }} days before</p></div>

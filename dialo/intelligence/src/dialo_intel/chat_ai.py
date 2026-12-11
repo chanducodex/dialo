@@ -1,9 +1,9 @@
 """Chat turns: the conversation so far, the question, and the material Dialo may answer from.
 
-The material is the meeting reports the person may see, or the context the chat is pinned to (one
-meeting's transcript and report, one account's meetings, or a workspace file), plus any text files
-attached to the chat. Claude answers only from that material; quotes it gives are checked word for word,
-and the conversation itself is never treated as a source.
+The material is the meeting reports and transcript moments that best match the question among the meetings the
+person may see (or one account's meetings), or the context the chat is pinned to (one meeting's transcript and
+report, or a workspace file), plus any text files attached to the chat. Claude answers only from that material;
+quotes it gives are checked word for word, and the conversation itself is never treated as a source.
 """
 from __future__ import annotations
 
@@ -22,7 +22,8 @@ MAX_ATTACHMENT_BYTES = 200_000
 ATTACHMENT_TYPES = (".txt", ".md", ".csv")
 CHAT_PROMPT = ("Answer the QUESTION at the top of standard input as the next turn of the CONVERSATION, using only "
                "the MATERIAL below it. The conversation is context for what the person means, never a source. "
-               "In 'where', name the source: 'meeting 3', a [mm:ss] timestamp, 'file', or 'attachment: <name>'.")
+               "In 'where', name the source: 'meeting 3', 'moment 2', a [mm:ss] timestamp, 'file', or "
+               "'attachment: <name>'.")
 SUGGESTIONS = {
     "meeting": ("Recap this meeting in five bullets", "What was decided, and who owns each next step?",
                 "Draft a follow-up email to the customer"),
@@ -63,6 +64,24 @@ def reports_material(analyses: list[StoredAnalysis], label: str) -> Material:
     text = json.dumps([_report(n, s) for n, s in enumerate(chosen, start=1)], ensure_ascii=False)
     links = {str(n): s.meeting.meeting_id for n, s in enumerate(chosen, start=1) if s.meeting.meeting_id is not None}
     return Material(label=label, text=f"MEETING REPORTS:\n{text}", links=links)
+
+
+def found_material(reports: list[StoredAnalysis], moments, label: str) -> Material:
+    """The reports and transcript moments retrieved for a question (ask_retrieval): reports are 'meeting N' and
+    moments 'moment N', and each links to its meeting."""
+    material = reports_material(reports, label)
+    if not moments:
+        return material
+    said = json.dumps([{"moment": m.number, "meeting": m.title, "at": m.clock, "speaker": m.speaker, "said": m.text}
+                       for m in moments], ensure_ascii=False)
+    return Material(label, f"{material.text}\n\nTRANSCRIPT MOMENTS (lines said in meetings, matching the question):\n"
+                           f"{said}", {**material.links, **{f"moment {m.number}": m.meeting_id for m in moments}})
+
+
+def link_key(where: str) -> str:
+    """The Material.links key a citation names: 'moment 2' for a transcript moment, else the meeting number."""
+    number = citation_number(where)
+    return f"moment {int(number)}" if number and "moment" in (where or "").lower() else number
 
 
 def meeting_material(ref: MeetingRef, lines: list[Line], stored: StoredAnalysis | None) -> Material:
@@ -121,8 +140,8 @@ def answer_turn(llm: JsonModel, question: str, history: list[Turn], material: Ma
     raw = llm.complete_json(system=SYSTEM, prompt=CHAT_PROMPT, schema=answer_schema(),
                             stdin_text=_stdin(question, trimmed_history(history), material))
     answer = verified(Answer.model_validate(raw), material.text)
-    links = {c.where: material.links.get(citation_number(c.where)) for c in answer.citations
-             if material.links.get(citation_number(c.where)) is not None}
+    links = {c.where: material.links.get(link_key(c.where)) for c in answer.citations
+             if material.links.get(link_key(c.where)) is not None}
     if len(material.links) == 1 and not links:
         only = next(iter(material.links.values()))
         links = {c.where: only for c in answer.citations}

@@ -69,6 +69,46 @@ def status_label(status: str) -> str:
     return STATUS_LABELS.get((status or "").lower(), (status or "unknown").replace("_", " "))
 
 
+# ---- what the live meeting page and the lobby alert say, per notetaker state -------------------------------------
+LOBBIES = {"teams": "the Teams lobby (look under Suspected threats)", "google_meet": "the Google Meet waiting list",
+           "zoom": "the Zoom waiting room"}
+LOBBY_WAIT_MIN = 15                # the engine gives up on a notetaker nobody admits after this long
+LIVE_BANNERS = {
+    "requested": "{bot} is on its way to the meeting.",
+    "joining": "{bot} is joining the meeting.",
+    "awaiting_admission": "{bot} is waiting to be let in. Admit it from {lobby}; it leaves in {wait} minutes.",
+    "needs_help": "{bot} needs help to get in. Admit it from {lobby}, or check the meeting's guest settings.",
+    "needs_human_help": "{bot} needs help to get in. Admit it from {lobby}, or check the meeting's guest settings.",
+    "active": "{bot} is recording.",
+    "stopping": "{bot} is leaving the meeting.",
+}
+WARN_STATES = frozenset({"awaiting_admission", "needs_help", "needs_human_help"})
+
+
+def lobby_of(platform: str | None) -> str:
+    """Where people admit a waiting notetaker on this meeting's platform."""
+    return LOBBIES.get((platform or "").lower(), "the meeting's lobby")
+
+
+def live_banner(status: str, platform: str | None, bot_name: str) -> dict:
+    """The live banner's sentence for a notetaker state, and whether it needs the rep (lobby, needs help)."""
+    state = (status or "").lower()
+    template = LIVE_BANNERS.get(state, "{bot} is in the meeting.")
+    return {"text": template.format(bot=bot_name, lobby=lobby_of(platform), wait=LOBBY_WAIT_MIN),
+            "warn": state in WARN_STATES}
+
+
+def lobby_alert(title: str, platform: str | None, bot_name: str) -> str:
+    """The bell's line when a notetaker waits in a lobby."""
+    return f"{title}: admit {bot_name} from {lobby_of(platform)}; it leaves in {LOBBY_WAIT_MIN} minutes."
+
+
+def help_alert(title: str, platform: str | None, bot_name: str) -> str:
+    """The bell's line when a notetaker needs help to get in."""
+    return (f"{bot_name} needs help to get into {title}. Admit it from {lobby_of(platform)}, or check the "
+            "meeting's guest settings.")
+
+
 def status_tone(status: str) -> str:
     return STATUS_TONES.get((status or "").lower(), "")
 
@@ -146,6 +186,17 @@ def row_title(row: dict, ai_titles: dict | None = None, tz=None) -> str:
                          (ai_titles or {}).get(str(row.get("id")), ""), tz)
 
 
+def page_title(row: dict, stored=None, tz=None) -> str:
+    """display_title for one meeting's page: its own title, else its stored analysis's AI title."""
+    ai_title = stored.analysis.ai_title if stored is not None else ""
+    return row_title(row, {str(row.get("id")): ai_title} if ai_title else None, tz)
+
+
+def ref_title(ref, tz=None) -> str:
+    """display_title for a MeetingRef, for pages that have no analysis at hand."""
+    return display_title(ref.title, ref.platform, ref.started_at, tz=tz)
+
+
 def _same_failed_link(a: dict, b: dict) -> bool:
     key_a, key_b = meeting_key(a), meeting_key(b)
     return key_a is not None and key_a == key_b and a.get("user_id") == b.get("user_id")
@@ -178,14 +229,37 @@ def fold_failed(entries: list[dict]) -> list[dict]:
     return out
 
 
-def matches(row: dict, query: str, platform: str, status: str, shown_status: str | None = None) -> bool:
-    """The meetings-list filters: free text over title and meeting id, plus platform and status."""
+def _invite_words(row: dict) -> list[str]:
+    """Each invited person's name and email, their email's domain, and the company the domain names
+    ("northwind-health.example" -> "northwind health")."""
+    words: list[str] = []
+    for person in (row.get("data") or {}).get("attendees") or []:
+        if not isinstance(person, dict):
+            continue
+        email = str(person.get("email") or "")
+        domain = email.rsplit("@", 1)[1] if "@" in email else ""
+        words += [str(person.get("name") or ""), email, domain,
+                  domain.split(".")[0].replace("-", " ").replace("_", " ")]
+    return words
+
+
+def search_text(row: dict, title: str = "") -> str:
+    """What the meetings-list search reads: the title the list shows (a person's, else the AI title), the meeting id
+    and platform, and the people on the invite with their companies."""
+    ref = meeting_ref(row)
+    return " ".join([title, ref.title or "", ref.native_id, ref.platform, platform_name(ref.platform),
+                     *_invite_words(row)]).lower()
+
+
+def matches(row: dict, query: str, platform: str, status: str, shown_status: str | None = None,
+            title: str = "") -> bool:
+    """The meetings-list filters: free text over `search_text` (every word must appear), plus platform and status."""
     ref = meeting_ref(row)
     if platform and ref.platform.lower() != platform:
         return False
     if status and (shown_status if shown_status is not None else display_status(row)) != status:
         return False
-    text = f"{ref.title or ''} {ref.native_id} {ref.platform}".lower()
+    text = search_text(row, title)
     return all(word in text for word in query.lower().split())
 
 
@@ -290,12 +364,13 @@ def glance(a) -> dict:
 
 def recommended_actions(a, meeting_id: int, can_act: bool) -> list[dict]:
     """Each recommended action in plain words, with a link only where something real exists: the customer
-    follow-up draft for Send email, this page's HubSpot section for Update CRM and Plan a meeting for the two
-    meeting actions. The email and HubSpot pages are for people who can act on the meeting."""
+    follow-up draft ("Draft follow-up") for Send email, this page's HubSpot section for Update CRM and Plan a
+    meeting for the two meeting actions. The email and HubSpot pages are for people who can act on the meeting."""
     targets = {"SEND_EMAIL": f"/emails/customer/{meeting_id}" if can_act else "",
                "UPDATE_CRM": "#sec-hubspot" if can_act else "",
                "SET_UP_MEETING": "/plan", "FOLLOW_UP_CALL": "/plan"}
-    return [{"text": r.action, "label": action_label(r.type), "href": targets.get(r.type, "")}
+    labels = {"SEND_EMAIL": "Draft follow-up"}
+    return [{"text": r.action, "label": labels.get(r.type) or action_label(r.type), "href": targets.get(r.type, "")}
             for r in a.recommended_actions]
 
 

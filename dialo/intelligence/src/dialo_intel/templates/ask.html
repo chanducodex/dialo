@@ -14,13 +14,22 @@
     <button class="btn">Ask</button>
   </form>
   <div class="loading-panel" id="ask-waiting" hidden>{{ loader("lg", "Dialo is reading your meetings…", text=True) }}</div>
-  <p class="muted small">Answers come from the meeting reports (summaries, decisions, action items, risks and signals), each point linked to its meeting. About 30 seconds.</p>
+  <p class="muted small">Dialo reads the {{ max_reports|default(40) }} meeting reports that best match your question (summaries, decisions, action items, risks and signals) and the transcript moments that match it, and links each point to its meeting. Name a period or an account, like "last month" or "Acme", to narrow it. About 30 seconds.</p>
 </div>
-{% if not history %}<p class="muted small">Your questions and their answers are kept here.</p>{% endif %}
+{% if pending %}
+<div class="card ask-pending" data-ask-pending>
+  <div class="small muted">{{ pending.question }}</div>
+  {{ loader("md", "Waiting for the answer…") }}
+  <p class="small" aria-live="polite"><span data-ask-status>{{ pending.status }}</span>
+    <span class="muted">The answer shows here when it's ready. <a href="/ask">Check now</a></span></p>
+</div>
+{% endif %}
+{% if not history and not pending %}<p class="muted small">Your questions and their answers are kept here.</p>{% endif %}
 {% for q in history %}
 <div class="card">
-  <div class="small muted">{{ q.question }} · {{ q.asked_at[:16].replace('T', ' ') }} UTC</div>
+  <div class="small muted">{{ q.question }} · {{ q.asked_at|local }}</div>
   {{ answer(q.answer.answer, q.answer.citations, q.answer.meeting_ids or []) }}
+  {% with s = q.answer.scope %}{% if s %}{% set narrowed = ([s.period] if s.period else []) + (s.accounts or []) %}<p class="muted small ask-scope">Answered from {{ s.used }} of {{ s.seen }} meeting{{ '' if s.seen == 1 else 's' }}{% if narrowed %} ({{ narrowed|join(', ') }}){% endif %}.</p>{% endif %}{% endwith %}
 </div>
 {% endfor %}
 {% endblock %}

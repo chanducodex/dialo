@@ -1,0 +1,46 @@
+{# The action items (included in meeting.html's Action items section): a tick box each (one /actions/<key>/done
+   route for every page that shows them; action-items.js ticks in place), who edited or added an item, and for the
+   owner or an admin: edit, remove, add, and bring back an item someone removed (web_notes_edit.py). #}
+{% set notes = notes_state(ref.meeting_id) if notes_state is defined else none %}
+{% if notes is none %}
+  {% if stored.analysis.action_items %}<table><tr><th>Task</th><th>Owner</th><th>Due</th><th>From the call</th></tr>
+  {% for i in stored.analysis.action_items %}<tr><td>{{ i.task }}</td><td>{{ i.owner }}</td><td>{{ i.due or "—" }}</td><td class="small muted">"{{ i.quote }}"</td></tr>{% endfor %}
+  </table>{% else %}<p class="muted">No action items.</p>{% endif %}
+{% else %}
+  {% if notes.items %}<table class="notes-items"><tr><th>Done</th><th>Task</th><th>Owner</th><th>Due</th><th>From the call</th></tr>
+  {% for s in notes.items %}{% set i = s.row.item %}<tr class="{{ 'is-done' if s.done }}">
+    <td><form method="post" action="/actions/{{ s.key }}/done" data-tick>
+      <input type="hidden" name="meeting" value="{{ ref.meeting_id }}"><input type="hidden" name="next" value="/meetings/{{ ref.meeting_id }}#sec-action-items">
+      <input type="checkbox" name="done" value="1" aria-label="Done: {{ i.task }}"{{ ' checked' if s.done }}>
+      <noscript><button class="btn small" type="submit">Save</button></noscript></form></td>
+    <td class="notes-task"><span class="notes-task-text">{{ i.task }}</span>
+      {% if s.row.edit %}<div class="edited-mark muted small">{{ 'Added' if s.row.added else 'Edited' }} by {{ s.row.edit.by }} · {{ s.row.edit.at|ago }}</div>{% endif %}
+      {% if can_act %}<details class="notes-edit"><summary class="small" aria-label="Edit: {{ i.task }}">Edit</summary>
+        <form method="post" action="/meetings/{{ ref.meeting_id }}/notes/items/{{ s.row.ref }}" class="notes-edit-form notes-item-form">
+          <input type="text" name="task" value="{{ i.task }}" maxlength="300" required aria-label="Task">
+          <input type="text" name="owner" value="{{ i.owner }}" maxlength="120" placeholder="Owner" aria-label="Owner">
+          <input type="text" name="due" value="{{ i.due }}" maxlength="80" placeholder="Due, e.g. Friday" aria-label="Due">
+          <div class="row">
+            <button class="btn small" type="submit" name="action" value="save">Save</button>
+            <button class="btn ghost small" type="submit" name="action" value="remove" formnovalidate>Remove</button>
+            {% if s.row.edit and not s.row.added %}<button class="btn ghost small" type="submit" name="action" value="restore" formnovalidate>Restore Dialo's version</button>{% endif %}
+          </div>
+        </form></details>{% endif %}</td>
+    <td>{{ i.owner }}</td><td>{{ i.due or "—" }}</td>
+    <td class="small muted">{% if i.quote %}"{{ i.quote }}"{% else %}—{% endif %}</td></tr>{% endfor %}
+  </table>
+  {% else %}<p class="muted">No action items.</p>{% endif %}
+  {% if can_act %}<details class="notes-edit notes-add"><summary class="btn ghost small">{{ icon("plus") }}Add an action item</summary>
+    <form method="post" action="/meetings/{{ ref.meeting_id }}/notes/items" class="notes-edit-form notes-item-form">
+      <input type="text" name="task" maxlength="300" required placeholder="What needs doing" aria-label="New task">
+      <input type="text" name="owner" maxlength="120" placeholder="Owner" aria-label="Owner of the new task">
+      <input type="text" name="due" maxlength="80" placeholder="Due, e.g. Friday" aria-label="Due date of the new task">
+      <div class="row"><button class="btn small" type="submit">Add</button></div>
+    </form></details>
+  {% if notes.removed %}<details class="small notes-removed"><summary>Removed <span class="muted">{{ notes.removed|length }}</span></summary>
+    <ul class="plain-list">{% for r in notes.removed %}<li>{{ r.original.task }} <span class="muted">· removed by {{ r.edit.by }}</span>
+      <form method="post" action="/meetings/{{ ref.meeting_id }}/notes/items/{{ r.ref }}" class="inline">
+        <button class="btn ghost small" type="submit" name="action" value="restore">Bring back</button></form></li>{% endfor %}</ul>
+  </details>{% endif %}{% endif %}
+  <script src="/static/action-items.js?v={{ asset_v }}" defer></script>
+{% endif %}

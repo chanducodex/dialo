@@ -1,0 +1,27 @@
+{#- Add this meeting, or a moment of it, to one of your playlists (web_playlists). Anyone who can open the meeting may. -#}
+{% if playlists_for is defined %}{% set my_playlists = playlists_for(user, ref.meeting_id) %}
+{% set private_meeting = is_private(ref.meeting_id) if is_private is defined else false %}
+<link rel="stylesheet" href="/static/playlists.css?v={{ asset_v }}">
+<div class="card add-to-playlist"><details id="add-to-playlist"><summary>Add to playlist</summary>
+  {% if private_meeting %}<p class="muted small">This meeting is private, so it can only go in your private playlists.</p>{% endif %}
+  <form method="post" action="/playlists/add" class="playlist-add">
+    <input type="hidden" name="meeting_id" value="{{ ref.meeting_id }}">
+    <label>Playlist
+      <select name="playlist_id">{% for p in my_playlists %}<option value="{{ p.id }}">{{ p.name }}{{ " (team)" if p.team }}</option>{% endfor %}
+        <option value="new"{{ " selected" if not my_playlists }}>A new playlist</option></select></label>
+    <label>New playlist name <span class="muted">(for a new one)</span>
+      <input type="text" name="new_name" maxlength="80" placeholder="For example: Great discovery calls"></label>
+    {% if recording %}<div class="playlist-times">
+      <label>From (seconds) <input type="number" name="clip_start" min="0" step="0.1" data-playlist-at="start"></label>
+      <button type="button" class="btn ghost small" data-playlist-mark="start">Now</button>
+      <label>To (seconds) <input type="number" name="clip_end" min="0" step="0.1" data-playlist-at="end"></label>
+      <button type="button" class="btn ghost small" data-playlist-mark="end">Now</button>
+    </div>
+    <p class="muted small">Leave the times empty to add the whole meeting. "Now" takes the recording's current position.</p>{% endif %}
+    <label>Note <input type="text" name="note" maxlength="500" placeholder="Why this is worth hearing"></label>
+    <button class="btn small">Add to playlist</button>
+  </form>
+  <p class="muted small"><a href="/playlists">All playlists</a></p>
+</details></div>
+{% if recording %}<script src="/static/playlists.js?v={{ asset_v }}" defer></script>{% endif %}
+{% endif %}

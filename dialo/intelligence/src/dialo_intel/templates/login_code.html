@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Enter your code{% endblock %}
+{% block content %}
+{% include "_auth_style.html" %}
+<div class="card narrow">
+  <h1>Enter your sign-in code</h1>
+  <p class="muted">Dialo emails a 6-digit code to people with a Dialo account. It works once, for 10 minutes,
+    only in the browser that asked for it, and stops working after 5 wrong tries.</p>
+  <form method="post" action="/login/code" class="signin-form">
+    <input type="hidden" name="next" value="{{ next_path }}">
+    <label class="sr-only" for="code-email">Work email</label>
+    <input id="code-email" type="email" name="email" value="{{ email }}" placeholder="you@company.com" autocomplete="email" required maxlength="254" {{ '' if email else 'autofocus' }}>
+    <label class="sr-only" for="code-value">6-digit code</label>
+    <input id="code-value" class="code-input" type="text" name="code" placeholder="123456" inputmode="numeric" pattern="[0-9 \-]*" autocomplete="one-time-code" required minlength="6" maxlength="12" spellcheck="false" {{ 'autofocus' if email }} aria-describedby="code-help">
+    <button class="btn" type="submit">Sign in</button>
+    <p class="muted small" id="code-help">Check your inbox (and spam) for an email from Dialo. No email after a few
+      minutes? Sign in with your password, or ask a Dialo admin for a set-password link.</p>
+  </form>
+  <p class="small"><a href="/login?next={{ next_path|urlencode }}">Back to sign-in</a>, where you can ask for a new code.</p>
+</div>
+{% endblock %}

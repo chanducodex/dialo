@@ -39,11 +39,12 @@ def test_a_meeting_with_notes_has_share_first_and_the_rest_behind_more(world):
 
 def test_a_meeting_without_notes_offers_analyse_first(world):
     head = header_of(world.client(ADMIN).get("/meetings/6").text)
-    assert "Analyse with Claude" in head.split('<details class="drop actions-menu">')[0]
+    assert "Analyse with Dialo AI" in head.split('<details class="drop actions-menu">')[0]
     assert re.search(r'<a class="btn ghost" href="/meetings/6/share"><svg[^>]*>.*?</svg>Share</a>', head)
 
 
 def test_the_meeting_chat_tab_is_not_confused_with_ask_ai(world):
+    world.operator_engine.chat = [{"sender": "Ana", "text": "Link to the deck?", "timestamp": "2026-12-07T10:30:00Z"}]
     html = world.client(ADMIN).get("/meetings/6").text
     tab = re.search(r'<button type="button" role="tab" data-tab="chat"[^>]*>([^<]+)<', html).group(1)
     assert tab.strip() == "Meeting chat"

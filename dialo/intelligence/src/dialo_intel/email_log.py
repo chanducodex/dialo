@@ -14,6 +14,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from dialo_intel.db import connect
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS email_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT NOT NULL, recipients TEXT NOT NULL,
@@ -32,6 +34,8 @@ AUDIENCES = {"rep": "The rep who recorded it",
              "attendees": "The rep and colleagues with Dialo accounts who were invited"}
 BACKOFF = (timedelta(minutes=5), timedelta(minutes=30), timedelta(hours=2))
 STALE_SENDING = timedelta(minutes=2)         # longer than any send takes: the outcome is unknown
+INTERRUPTED = ("Dialo stopped while sending this email: it may or may not have gone. "
+               "Check the mailbox before sending it again.")
 REFUSALS = {"sent": "That email was already sent.", "sending": "That email may already have gone: check the mailbox.",
             "waiting": "That email failed and will be tried again later.", "gave up": "Dialo gave up on that email."}
 
@@ -44,7 +48,7 @@ class EmailLog:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
+        self._db = connect(path)
         with self._lock, self._db:
             self._db.executescript(SCHEMA)
             columns = {c[1] for c in self._db.execute("PRAGMA table_info(email_prefs)")}
@@ -76,7 +80,8 @@ class EmailLog:
                  else "status = 'failed' AND next_try_at <= ?")
         params = (*values, key) if manual else (*values, key, at)
         claimed = self._write("UPDATE email_sends SET recipients = ?, subject = ?, sent_by = ?, updated_at = ?, "
-                              f"status = 'sending', attempts = attempts + 1 WHERE key = ? AND {retry}", params)
+                              "error = '', status = 'sending', attempts = attempts + 1 "
+                              f"WHERE key = ? AND {retry}", params)
         if claimed:
             return None
         state = self.send_state(key) or {}
@@ -120,6 +125,12 @@ class EmailLog:
         keys = self._rows("SELECT key FROM email_sends WHERE status IN ('failed', 'gave_up') "
                           "OR (status = 'sending' AND updated_at < ?) ORDER BY updated_at DESC LIMIT 50", (stale,))
         return [self.send_state(k) for (k,) in keys]
+
+    def mark_interrupted(self) -> int:
+        """At startup: claims a stopped Dialo left in "sending" with no outcome get the reason. They stay unknown
+        (the email may have gone), so an admin decides on Emails; returns how many."""
+        return self._write("UPDATE email_sends SET error = ? "
+                           "WHERE status = 'sending' AND (error IS NULL OR error = '')", (INTERRUPTED,))
 
     # ---- one automatic sender across processes ------------------------------------------------------
     def acquire_lease(self, owner: str, ttl: timedelta, now: datetime | None = None) -> bool:

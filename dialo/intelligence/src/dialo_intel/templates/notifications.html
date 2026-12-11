@@ -12,7 +12,7 @@
         <button class="notification" type="submit">
           <span class="kind kind-{{ n.kind }}" aria-hidden="true"></span>
           <span class="text">{{ n.text }}</span>
-          <span class="muted small">{{ n.created_at[:16].replace('T', ' ') }} UTC{% if not n.read %} · new{% endif %}</span>
+          <span class="muted small">{{ n.created_at|local }}{% if not n.read %} · new{% endif %}</span>
         </button>
       </form>
     </li>{% endfor %}

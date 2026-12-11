@@ -12,6 +12,7 @@
 </div>
 
 {% if problem %}<div class="banner err">{{ problem }}</div>{% endif %}
+{% if late_note %}<p class="muted small">{{ late_note }}</p>{% endif %}
 
 {% if not q %}
 <p class="muted">Type words to find the moments someone said them.</p>

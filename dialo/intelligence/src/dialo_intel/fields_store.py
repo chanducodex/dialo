@@ -14,6 +14,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
+from dialo_intel.db import connect
+
 OUTPUT_TYPES = {"text": "Text", "number": "Number", "date": "Date", "dropdown": "Dropdown",
                 "multi_select": "Multi-select", "yes_no": "Yes / no"}
 HUBSPOT_OBJECTS = {"deal": "Deal", "contact": "Contact", "company": "Company", "ticket": "Ticket"}
@@ -117,8 +119,9 @@ def _property(prop: str, hubspot_object: str) -> str:
     return prop
 
 
-def clean_field(form: dict) -> FieldDef:
-    """A field from the admin form, or FieldError with what to fix."""
+def clean_field(form: dict, products=PRODUCTS, meeting_types=MEETING_TYPES) -> FieldDef:
+    """A field from the admin form, or FieldError with what to fix. `products` and `meeting_types` are the targets
+    allowed (the Company context's, when it is set up)."""
     name = str(form.get("name") or "").strip()[:MAX_NAME]
     key = slug(name)
     if not key:
@@ -137,8 +140,8 @@ def clean_field(form: dict) -> FieldDef:
         raise FieldError("Append with date works only for text fields.")
     return FieldDef(key=key, name=name, prompt=prompt, output_type=output_type, options=options,
                     hubspot_object=hubspot_object, hubspot_property=prop, write_rule=write_rule,
-                    product=_choice(str(form.get("product") or "any"), PRODUCTS, "product"),
-                    meeting_type=_choice(str(form.get("meeting_type") or "any"), MEETING_TYPES, "meeting type"))
+                    product=_choice(str(form.get("product") or "any"), products, "product"),
+                    meeting_type=_choice(str(form.get("meeting_type") or "any"), meeting_types, "meeting type"))
 
 
 SCHEMA = """
@@ -163,7 +166,7 @@ class FieldStore:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
+        self._db = connect(path)
         with self._lock, self._db:
             self._db.executescript(SCHEMA)
             seeded = self._db.execute("SELECT 1 FROM custom_fields_meta WHERE name = 'seeded'").fetchone()

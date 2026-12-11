@@ -325,7 +325,77 @@
     });
   }
 
+  // The bell, checked every 30 s (also in a background tab, so a rep in a call hears about it): its count is redrawn,
+  // and a fresh notetaker alert, mention or reply shows as a browser notification when the person allowed those on
+  // Profile. Each notification shows once across tabs (the newest shown id is kept in localStorage). A page left open
+  // stops checking after BELL_FOR, or sooner when the server says so (check_for_s: half the session idle time), so a
+  // forgotten tab doesn't keep its session in use.
+  var BELL_EVERY = 30000, BELL_FOR = 12 * 3600 * 1000, ALERT_KINDS = { notetaker: true, mention: true, reply: true };
+
+  function drawBadge(bell, count) {
+    var badge = bell.querySelector(".badge");
+    if (!count) { if (badge) { badge.parentNode.removeChild(badge); } }
+    else {
+      if (!badge) { badge = document.createElement("span"); badge.className = "badge"; bell.appendChild(badge); }
+      badge.textContent = count < 100 ? String(count) : "99+";
+    }
+    bell.setAttribute("aria-label", "Notifications" + (count ? ", " + count + " unread" : ""));
+  }
+
+  function safeLink(link) { return typeof link === "string" && /^\/(?!\/)/.test(link) ? link : "/notifications"; }
+
+  function browserAlert(latest) {
+    if (!latest || !latest.fresh || !ALERT_KINDS[latest.kind] || !("Notification" in window)) { return; }
+    if (Notification.permission !== "granted") { return; }
+    var shown = 0;
+    try { shown = parseInt(localStorage.getItem("dialo-alerted") || "0", 10) || 0; } catch (e) { return; }
+    if (latest.id <= shown) { return; }
+    try { localStorage.setItem("dialo-alerted", String(latest.id)); } catch (e) { return; }
+    var note = new Notification("Dialo", { body: String(latest.text || ""), tag: "dialo-" + latest.id });
+    note.onclick = function () { window.focus(); window.location.href = safeLink(latest.link); note.close(); };
+  }
+
+  function watchBell() {
+    var bell = document.querySelector("a.bell");
+    if (!bell || !window.fetch) { return; }
+    var since = Date.now(), timer = null, limit = BELL_FOR;
+    function check() {
+      if (Date.now() - since > limit) { window.clearInterval(timer); return; }
+      fetch("/notifications/unread.json", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } })
+        .then(function (response) { return response.ok ? response.json() : null; })
+        .then(function (answer) {
+          if (!answer || typeof answer.unread !== "number") { return; }
+          if (typeof answer.check_for_s === "number" && answer.check_for_s > 0) { limit = Math.min(BELL_FOR, answer.check_for_s * 1000); }
+          drawBadge(bell, answer.unread);
+          browserAlert(answer.latest);
+        })
+        .catch(function () { /* offline for a moment: the next check tries again */ });
+    }
+    timer = window.setInterval(check, BELL_EVERY);
+  }
+
+  // Profile's "Turn on browser alerts": the browser asks once, and the line beside the button says where things stand.
+  function setUpAlertsButton() {
+    var button = document.querySelector("[data-browser-alerts]");
+    var state = document.querySelector("[data-browser-alerts-state]");
+    if (!button) { return; }
+    function show() {
+      if (!("Notification" in window)) { button.hidden = true; if (state) { state.textContent = "This browser can't show alerts."; } return; }
+      var now = Notification.permission;
+      button.hidden = now !== "default";
+      if (state && now === "granted") { state.textContent = "Browser alerts are on for this browser."; }
+      if (state && now === "denied") { state.textContent = "This browser blocks Dialo's alerts. Allow them in the site settings to turn them on."; }
+    }
+    button.addEventListener("click", function () {
+      var asked = Notification.requestPermission(show);
+      if (asked && asked.then) { asked.then(show); }
+    });
+    show();
+  }
+
   function start() {
+    watchBell();
+    setUpAlertsButton();
     wrapTables();
     markTargets();
     foldFilters();

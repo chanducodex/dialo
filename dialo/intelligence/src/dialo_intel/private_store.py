@@ -11,11 +11,11 @@ notetaker.
 """
 from __future__ import annotations
 
-import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+from dialo_intel.db import connect
 from dialo_intel.sharing import invited
 
 SCHEMA = """
@@ -28,7 +28,7 @@ class PrivateStore:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
+        self._db = connect(path)
         with self._lock, self._db:
             self._db.executescript(SCHEMA)
 

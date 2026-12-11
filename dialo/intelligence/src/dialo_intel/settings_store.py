@@ -7,12 +7,12 @@ without a restart.
 from __future__ import annotations
 
 import re
-import sqlite3
 import subprocess
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+from dialo_intel.db import connect
 from dialo_intel.llm import ClaudeCliBackend
 
 MODELS = ("sonnet", "opus", "haiku")                     # the Claude Code CLI's model aliases
@@ -49,7 +49,7 @@ class SettingsStore:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
+        self._db = connect(path)
         with self._lock, self._db:
             self._db.executescript(SCHEMA)
 

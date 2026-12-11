@@ -24,22 +24,22 @@
 <section class="card acct-ask" id="ask">
   <form method="post" action="/accounts/{{ a.domain }}/ask" class="row acct-askrow" data-ask>
     <input type="text" name="question" aria-label="Ask about this account" maxlength="500" placeholder="Ask about {{ a.name }}: what objections have they raised on pricing?" required>
-    <button class="btn" type="submit">Ask Claude</button>
+    <button class="btn" type="submit">Ask Dialo AI</button>
   </form>
   {% if suggestions %}<div class="acct-chips" aria-label="Suggested questions">
     {% for s in suggestions %}<form method="post" action="/accounts/{{ a.domain }}/ask" data-ask><button class="chip" type="submit" name="question" value="{{ s.question }}" title="{{ s.question }}">{{ s.label }}</button></form>{% endfor %}
   </div>{% endif %}
-  <p class="muted small acct-askhelp">Claude answers from this account's {{ a.meetings|length }} meeting report{{ '' if a.meetings|length == 1 else 's' }} and links each point to its meeting. Quotes that aren't word for word in the reports are dropped.</p>
+  <p class="muted small acct-askhelp">Dialo AI answers from this account's {{ a.meetings|length }} meeting report{{ '' if a.meetings|length == 1 else 's' }} and links each point to its meeting. Quotes that aren't word for word in the reports are dropped.</p>
   {% if history %}
   <div class="acct-answer">
-    <div class="small muted">{{ history[0].question }} · {{ history[0].asked_at[:16].replace('T', ' ') }} UTC</div>
+    <div class="small muted">{{ history[0].question }} · {{ history[0].asked_at|local }}</div>
     {{ answer(history[0].answer.answer, history[0].answer.citations, history[0].answer.meeting_ids or []) }}
   </div>
   {% if history|length > 1 %}<details class="acct-earlier">
     <summary class="small">Earlier questions ({{ history|length - 1 }})</summary>
     {% for q in history[1:] %}
     <div class="acct-answer">
-      <div class="small muted">{{ q.question }} · {{ q.asked_at[:16].replace('T', ' ') }} UTC</div>
+      <div class="small muted">{{ q.question }} · {{ q.asked_at|local }}</div>
       {{ answer(q.answer.answer, q.answer.citations, q.answer.meeting_ids or []) }}
     </div>
     {% endfor %}
@@ -47,6 +47,7 @@
   {% endif %}
 </section>
 
+{% include "_deal_warnings.html" %}
 <div class="card acct-health {{ a.health.tone }}">
   <div class="row" style="justify-content:space-between; align-items:flex-start">
     <div>
@@ -126,7 +127,8 @@
       {% if a.next_steps %}<ul>{% for s in a.next_steps %}<li>{{ s }}</li>{% endfor %}</ul>{% endif %}
       {% if action_rows %}<table class="acct-actions"><tr><th>Done</th><th>Task</th><th>Owner</th><th>Due</th><th>Meeting</th></tr>
         {% for r in action_rows %}{% set m = r.meeting %}<tr class="{{ 'is-done' if r.done }}{{ ' is-overdue' if r.overdue }}">
-          <td><form method="post" action="/accounts/{{ a.domain }}/actions/{{ r.key }}/done" data-done>
+          <td><form method="post" action="/actions/{{ r.key }}/done" data-done>
+            {% if m.meeting_id %}<input type="hidden" name="meeting" value="{{ m.meeting_id }}">{% endif %}<input type="hidden" name="next" value="/accounts/{{ a.domain }}#actions">
             <input type="checkbox" name="done" value="1" aria-label="Done: {{ r.item.task }}"{{ ' checked' if r.done }}>
             <noscript><button class="btn small" type="submit">Save</button></noscript></form></td>
           <td class="acct-task">{{ r.item.task }}</td><td>{{ r.item.owner }}</td>
@@ -151,7 +153,7 @@
         {% for m in a.meetings %}{% set an = m.stored.analysis %}<li>
           <div class="small muted">{{ m.when|local("%d %b %Y") }} · {{ an.meeting_type }}</div>
           <div>{% if m.meeting_id %}<a href="/meetings/{{ m.meeting_id }}">{{ m.title }}</a>{% else %}{{ m.title }}{% endif %}</div>
-          <div class="small"><span class="pill {{ 'hot' if an.lead_score.score >= 70 else ('warn' if an.lead_score.score >= 40 else 'bad') }}">{{ an.lead_score.score }}</span> {{ an.sentiment.overall }}{% if m.deal_id %} · deal {{ m.deal_id }}{% endif %}</div>
+          <div class="small"><span class="pill {{ score_tone(an.lead_score.score) }}">{{ an.lead_score.score }}</span> {{ an.sentiment.overall }}{% if m.deal_id %} · deal {{ m.deal_id }}{% endif %}</div>
           <div class="small muted">{{ an.summary|truncate(160) }}</div>
         </li>{% endfor %}
       </ol>

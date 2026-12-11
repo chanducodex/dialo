@@ -5,6 +5,7 @@ from html import unescape
 import pytest
 
 from dialo_intel.private_store import PrivateStore
+from dialo_intel.stats_store import week_of
 from tests.fakes import World
 from tests.test_accounts_web import analysed, engine_row
 
@@ -77,4 +78,7 @@ def test_the_shared_weekly_history_never_holds_a_private_meeting(world):
     world.service.store.save(analysed(30, days_ago=0, title="Globex board matter", owner=rep.engine_user_id))
     assert world.client(ADMIN).get("/analytics").status_code == 200
     (_, week), = StatsStore(world.settings.data_dir / "dialo.db").snapshots("team", limit=1)
-    assert week["meetings"] == 1                                  # only meeting 32: the private one is left out
+    # meeting 32, plus the fixture's meeting 31 (two days ago) when that day falls in this week; never private 30
+    today = datetime.now(timezone.utc).date()
+    earlier_this_week = week_of(today - timedelta(days=2)) == week_of(today)
+    assert week["meetings"] == 1 + int(earlier_this_week)

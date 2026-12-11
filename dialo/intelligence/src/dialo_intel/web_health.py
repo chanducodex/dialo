@@ -5,30 +5,40 @@ from __future__ import annotations
 import os
 import shutil
 from datetime import datetime, timezone
+from functools import partial
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
-from dialo_intel import health_probe
+from dialo_intel import health_ops, health_probe
 from dialo_intel.accounts import Accounts
+from dialo_intel.analysis_health import WINDOW as RECENT_FAILURES, missing_notes
 from dialo_intel.config import Settings
+from dialo_intel.engine_fanout import fan_out
 from dialo_intel.engine_client import EngineError, parse_time
 from dialo_intel.service import DialoService
 from dialo_intel.web_common import Pages, require
 from dialo_intel.web_meetings import MeetingAccess
 
 LOW_DISK_GB = 5
+PROBE_DEADLINE_S = 3.0          # the engine probes run side by side; each has its own 2 s limit
+
+
+def _unanswered(read) -> health_probe.Probe:
+    """A probe that failed outright or was still running at the deadline, as a "down" row."""
+    problem = "Didn't answer in time" if read.late else read.error.__class__.__name__
+    return health_probe.Probe(False, int(PROBE_DEADLINE_S * 1000), None, {}, problem)
 
 
 def _services(settings: Settings) -> list[dict]:
+    """The engine's three services, probed side by side within PROBE_DEADLINE_S."""
     targets = (("Meeting engine (gateway)", settings.engine_url),
                ("Account service", settings.engine_admin_url),
                ("Meeting service", health_probe.meeting_api_url(settings)))
-    out = []
-    for label, base in targets:
-        report = health_probe.probe(base.rstrip("/") + "/health")
-        out.append({"label": label, "probe": report, "body": report.body})
-    return out
+    reads = fan_out([partial(health_probe.probe, base.rstrip("/") + "/health") for _label, base in targets],
+                    deadline_s=PROBE_DEADLINE_S)
+    reports = [read.value if read.ok else _unanswered(read) for read in reads]
+    return [{"label": label, "probe": report, "body": report.body} for (label, _base), report in zip(targets, reports)]
 
 
 def _calendar_rows(user, engine) -> list[dict]:
@@ -46,15 +56,18 @@ def _calendar_rows(user, engine) -> list[dict]:
 
 
 def _calendars(accounts: Accounts) -> list[dict]:
+    """Everyone's calendars, read side by side: a person whose engine account errs or doesn't answer within the
+    page's deadline gets an "unknown" row instead of holding the page up."""
+    people = [user for user in accounts.users.all() if user.active and user.engine_key]
+    reads = fan_out([partial(lambda u: _calendar_rows(u, accounts.engine_for(u)), user) for user in people])
     rows = []
-    for user in accounts.users.all():
-        if not (user.active and user.engine_key):
+    for user, read in zip(people, reads):
+        if read.ok:
+            rows += read.value
             continue
-        try:
-            rows += _calendar_rows(user, accounts.engine_for(user))
-        except EngineError as error:
-            rows.append({"user": user, "connected": None, "calendar": "", "paused": False, "last_sync": None,
-                         "error": error.__class__.__name__})
+        problem = "Didn't answer in time" if read.late else read.error.__class__.__name__
+        rows.append({"user": user, "connected": None, "calendar": "", "paused": False, "last_sync": None,
+                     "error": problem})
     return rows
 
 
@@ -84,7 +97,8 @@ def _background(service: DialoService, settings: Settings, planner) -> dict:
     return {"planner_on": settings.plan_recordings, "planner_every_s": settings.plan_every_s,
             "planner_when": when, "planner_run": run,
             "analysis_on": settings.auto_analyze, "analysis_every_s": settings.auto_analyze_every_s,
-            "analysis_busy": getattr(service, "busy_count", None), "analysis_failed": len(service.last_error),
+            "analysis_busy": getattr(service, "busy_count", None),
+            "analysis_failed": service.attempts.failed_since(datetime.now(timezone.utc) - RECENT_FAILURES),
             "mail": _mail_state()}
 
 
@@ -94,7 +108,7 @@ def health_router(service: DialoService, accounts: Accounts, settings: Settings,
 
     @router.get("/admin/health", response_class=HTMLResponse)
     def health(request: Request):
-        require(request, "users.manage")
+        viewer = require(request, "users.manage")
         services = _services(settings)
         meeting = services[2]["body"]
         env = health_probe.engine_env(os.environ.get("DIALO_ENGINE_ENV_FILE", "").strip())
@@ -103,6 +117,9 @@ def health_router(service: DialoService, accounts: Accounts, settings: Settings,
                     bot_image=env.get("BROWSER_IMAGE", ""), video=env.get("VEXA_VIDEO_RECORDING"),
                     env_configured=bool(os.environ.get("DIALO_ENGINE_ENV_FILE", "").strip()),
                     calendars=_calendars(accounts), background=_background(service, settings, planner),
-                    disk=_disk(settings.data_dir), checked_at=datetime.now(timezone.utc))
+                    bot_names=accounts.bot_name_report(),
+                    disk=_disk(settings.data_dir), checked_at=datetime.now(timezone.utc),
+                    missing_notes=missing_notes(service, accounts, access.privacy, viewer, settings.auto_analyze),
+                    ops=health_ops.view(accounts, settings))      # setup, loops, notetakers (_health_ops.html)
 
     return router

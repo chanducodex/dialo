@@ -1,0 +1,268 @@
+{#- The public home page: what signed-out visitors see at "/" (web_landing.py). A standalone page: no side menu, no
+    session data. Same asset conventions as the app (theme.js before paint, ?v= cache busting, strict CSP: no inline
+    script, no inline style). Styles in static/landing.css, screenshots in static/landing/. The hero shows a meeting
+    in progress, drawn in HTML and CSS with made-up people and companies. -#}
+{% import "_brand.html" as brand %}
+{% from "_icons.html" import icon %}
+{% set tagline = "Dialo joins your customer calls, writes the notes and action items, scores the deal and keeps HubSpot up to date." %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dialo by Atlas Systems</title>
+  <meta name="description" content="{{ tagline }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Dialo by Atlas Systems">
+  <meta property="og:title" content="Dialo by Atlas Systems">
+  <meta property="og:description" content="{{ tagline }}">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" href="/brand/dialo-icon-small.svg?v={{ asset_v }}" type="image/svg+xml">
+  <script src="/static/theme.js?v={{ asset_v }}"></script>
+  <link rel="stylesheet" href="/static/dialo.css?v={{ asset_v }}">
+  <link rel="stylesheet" href="/static/brand.css?v={{ asset_v }}">
+  <link rel="stylesheet" href="/static/landing.css?v={{ asset_v }}">
+  <script src="/static/dialo.js?v={{ asset_v }}" defer></script>
+</head>
+<body class="landing">
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="ln-header">
+  <div class="ln-wrap ln-header-row">
+    {{ brand.lockup(None) }}
+    <nav class="ln-nav" aria-label="Page sections">
+      <a href="#how">How it works</a>
+      <a href="#features">Features</a>
+      <a href="#product">Product</a>
+      <a href="#data">Your data</a>
+    </nav>
+    <div class="ln-tools">
+      <button type="button" class="ln-icon" data-theme-toggle aria-label="Switch between light and dark" title="Light or dark">{{ icon("theme") }}</button>
+      <a class="ln-btn ln-btn-small" href="/login">Sign in</a>
+    </div>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+
+  <section class="ln-hero" aria-labelledby="hero-title">
+    <div class="ln-hero-bg" aria-hidden="true"><span class="ln-ring ln-ring-1"></span><span class="ln-ring ln-ring-2"></span><span class="ln-ring ln-ring-3"></span></div>
+    <div class="ln-wrap ln-hero-grid">
+      <div class="ln-hero-copy">
+        <p class="ln-kicker"><span class="ln-live-dot" aria-hidden="true"></span>Meeting intelligence by Atlas Systems</p>
+        <h1 id="hero-title">Turn every customer call into notes, actions and <em>deal insight.</em></h1>
+        <p class="ln-lead">Send Dialo's notetaker to a Teams, Google Meet or Zoom call. It listens, writes up what was said and what was promised, and keeps your pipeline current.</p>
+        <div class="ln-actions">
+          <a class="ln-btn" href="/login">Sign in</a>
+          <a class="ln-link" href="#how">See how it works <span aria-hidden="true">&darr;</span></a>
+        </div>
+        <ul class="ln-assure" aria-label="In short">
+          <li>{{ icon("lock") }}Self-hosted by Atlas Systems</li>
+          <li>{{ icon("bot") }}Joins only when invited</li>
+        </ul>
+      </div>
+
+      <div class="ln-hero-art" aria-hidden="true">
+        <div class="ln-scene">
+          <div class="ln-win">
+            <div class="ln-win-bar">
+              <span class="ln-pill-live"><span class="ln-live-dot"></span>Live</span>
+              <span class="ln-win-title">Discovery call · Brightline Freight</span>
+              <span class="ln-win-meta">Teams · 24:18</span>
+            </div>
+            <ol class="ln-feed">
+              <li class="ln-say s1"><span class="ln-av a1">MR</span><div><b>Maya Rao</b><i>23:41</i><p>What would a rollout across your three warehouses need to look like?</p></div></li>
+              <li class="ln-say s2"><span class="ln-av a2">DK</span><div><b>Daniel Kim</b><i>23:52</i><p>Pilot in Leeds first. If it holds up, the other two sites in Q1.</p></div></li>
+              <li class="ln-say s3"><span class="ln-av a1">MR</span><div><b>Maya Rao</b><i>24:06</i><p>Then I'll send the pilot plan and pricing by Friday.</p></div></li>
+              <li class="ln-say s4 ln-draft"><span class="ln-av a2">DK</span><div><b>Daniel Kim</b><i>24:15</i><p>Perfect, and loop in our finance lead<span class="ln-caret"></span></p></div></li>
+            </ol>
+          </div>
+
+          <div class="ln-float ln-score">
+            <span class="ln-float-label">Deal score</span>
+            <div class="ln-score-row">
+              <span class="ln-dial"><span>78</span></span>
+              <div class="ln-score-facts">
+                <p><b>Budget</b> confirmed</p>
+                <p><b>Timeline</b> Q1 rollout</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="ln-float ln-notes">
+            <span class="ln-float-label">{{ icon("check") }}Action items</span>
+            <ul>
+              <li><span class="ln-box"></span><span>Send pilot plan and pricing</span><span class="ln-who">Maya · Fri</span></li>
+              <li><span class="ln-box"></span><span>Invite Brightline finance lead</span><span class="ln-who">Daniel</span></li>
+              <li><span class="ln-box"></span><span>Book Leeds site visit</span><span class="ln-who">Maya</span></li>
+            </ul>
+          </div>
+
+          <div class="ln-float ln-sync">{{ icon("refresh") }}Notes ready for HubSpot</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ln-wrap">
+      <div class="ln-platforms">
+        <span class="ln-platforms-label">Joins the calls you already have</span>
+        <ul>
+          <li>Microsoft Teams</li>
+          <li>Google Meet</li>
+          <li>Zoom</li>
+          <li class="ln-plus">and writes to HubSpot</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="ln-section" id="how" aria-labelledby="how-title">
+    <div class="ln-wrap">
+      <div class="ln-head">
+        <p class="ln-eyebrow">How it works</p>
+        <h2 id="how-title">From a meeting link to a finished record, <em>in three steps.</em></h2>
+      </div>
+      <ol class="ln-steps">
+        <li>
+          <span class="ln-step-no" aria-hidden="true">1</span>
+          <h3>Send the notetaker</h3>
+          <p>Paste a Teams, Google Meet or Zoom link, or connect your calendar. Admit the notetaker from the lobby and the call is on.</p>
+        </li>
+        <li>
+          <span class="ln-step-no" aria-hidden="true">2</span>
+          <h3>Dialo transcribes live</h3>
+          <p>Follow the transcript as people speak, with who said what. No one has to type while they talk to a customer.</p>
+        </li>
+        <li>
+          <span class="ln-step-no" aria-hidden="true">3</span>
+          <h3>Notes, actions and a deal score</h3>
+          <p>When the call ends, AI notes, action items and deal scoring appear on the meeting, ready to sync to HubSpot.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="ln-section ln-tint" id="features" aria-labelledby="features-title">
+    <div class="ln-wrap">
+      <div class="ln-head">
+        <p class="ln-eyebrow">What you get</p>
+        <h2 id="features-title">Everything a customer call leaves behind, <em>in one place.</em></h2>
+      </div>
+      <ul class="ln-bento">
+        <li class="ln-tile ln-tile-wide">
+          <div class="ln-tile-text">
+            <h3>Live transcript</h3>
+            <p>Words appear as they are spoken, by speaker, and stay searchable across every meeting you can see.</p>
+          </div>
+          <div class="ln-mini ln-mini-talk" aria-hidden="true">
+            <div class="ln-talk"><span>Maya</span><span class="ln-bar"><i class="w1"></i></span></div>
+            <div class="ln-talk"><span>Daniel</span><span class="ln-bar"><i class="w2"></i></span></div>
+            <div class="ln-talk"><span>Priya</span><span class="ln-bar"><i class="w3"></i></span></div>
+            <p class="ln-mini-line"><b>Daniel</b> Pilot in Leeds first, then the other two sites.</p>
+          </div>
+        </li>
+        <li class="ln-tile">
+          <h3>Deal scoring and account briefs</h3>
+          <p>A lead score and sentiment for each call, and a brief for each account built from all its meetings: risks, buying signals and next steps.</p>
+          <div class="ln-mini ln-mini-signals" aria-hidden="true"><span class="good">Budget confirmed</span><span class="good">Champion named</span><span class="warn">Security review</span></div>
+        </li>
+        <li class="ln-tile">
+          <h3>AI notes, summaries and action items</h3>
+          <p>A summary, key points and decisions, plus a list of who owes what and by when, taken from the call itself.</p>
+          <dl class="ln-mini ln-mini-notes" aria-hidden="true">
+            <div><dt>Decision</dt><dd>Pilot in Leeds first</dd></div>
+            <div><dt>Risk</dt><dd>Finance signs off the rollout</dd></div>
+            <div><dt>Next</dt><dd>Pricing to Daniel by Friday</dd></div>
+          </dl>
+        </li>
+        <li class="ln-tile">
+          <h3>Dialo AI</h3>
+          <p>Ask a question across your meetings and get an answer with quotes checked against the transcript.</p>
+          <div class="ln-mini ln-mini-ask" aria-hidden="true"><p class="q">What did Brightline say about pricing?</p><p class="a">{{ icon("quote") }}"Fine for the pilot, finance signs off on the rollout." <span>12:04</span></p></div>
+        </li>
+        <li class="ln-tile">
+          <h3>HubSpot sync</h3>
+          <p>Preview what Dialo would write, then send the meeting's notes and fields to the HubSpot deal.</p>
+          <div class="ln-mini ln-mini-sync" aria-hidden="true"><span>Deal stage</span><span class="from">Discovery</span><span class="to">Proposal</span></div>
+        </li>
+        <li class="ln-tile ln-tile-wide ln-tile-quiet">
+          <div class="ln-tile-text">
+            <h3>Workspace</h3>
+            <p>Your team's memory as plain notes on people, companies and meetings, kept in git so every change has a history.</p>
+          </div>
+          <div class="ln-mini ln-mini-tree" aria-hidden="true">
+            <p>{{ icon("file") }}companies/brightline-freight.md</p>
+            <p>{{ icon("file") }}people/daniel-kim.md</p>
+            <p>{{ icon("file") }}meetings/discovery-call.md</p>
+          </div>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="ln-section" id="product" aria-labelledby="product-title">
+    <div class="ln-wrap">
+      <div class="ln-head">
+        <p class="ln-eyebrow">The product</p>
+        <h2 id="product-title">A look inside.</h2>
+        <p class="ln-sub">Screens from Dialo with sample data.</p>
+      </div>
+      <div class="ln-shots">
+        <figure class="ln-shot">
+          <div class="ln-frame">
+            <div class="ln-frame-bar" aria-hidden="true"><span></span><span></span><span></span></div>
+            <img class="shot-light" src="/static/landing/meeting-light.webp?v={{ asset_v }}" width="992" height="940" loading="lazy" decoding="async"
+                 alt="A Dialo meeting page: who spoke and for how long, a lead score of 78 with positive sentiment, and the AI summary of the call.">
+            <img class="shot-dark" src="/static/landing/meeting-dark.webp?v={{ asset_v }}" width="992" height="940" loading="lazy" decoding="async"
+                 alt="A Dialo meeting page in dark mode: who spoke and for how long, a lead score of 78 with positive sentiment, and the AI summary of the call.">
+          </div>
+          <figcaption><strong>The meeting.</strong> Who talked, how the deal looks, and the summary, as soon as the call ends.</figcaption>
+        </figure>
+        <figure class="ln-shot ln-shot-offset">
+          <div class="ln-frame">
+            <div class="ln-frame-bar" aria-hidden="true"><span></span><span></span><span></span></div>
+            <img class="shot-light" src="/static/landing/workspace-light.webp?v={{ asset_v }}" width="1010" height="940" loading="lazy" decoding="async"
+                 alt="The Dialo Workspace: a tree of notes on companies, people and meetings, with a company note open beside it.">
+            <img class="shot-dark" src="/static/landing/workspace-dark.webp?v={{ asset_v }}" width="1010" height="940" loading="lazy" decoding="async"
+                 alt="The Dialo Workspace in dark mode: a tree of notes and folders, with the workspace README open beside it.">
+          </div>
+          <figcaption><strong>The Workspace.</strong> Plain notes your team can read, search and ask about, with a git history.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="ln-data" id="data" aria-labelledby="data-title">
+    <div class="ln-wrap ln-data-grid">
+      <div class="ln-data-head">
+        <p class="ln-eyebrow">Your data stays yours</p>
+        <h2 id="data-title">Run by Atlas, <em>on Atlas infrastructure.</em></h2>
+      </div>
+      <ul class="ln-points">
+        <li><span class="ln-ic">{{ icon("lock") }}</span><div><h3>Self-hosted</h3><p>Dialo runs on Atlas Systems' own infrastructure, and Atlas Systems runs it.</p></div></li>
+        <li><span class="ln-ic">{{ icon("bot") }}</span><div><h3>Only when invited</h3><p>A meeting is recorded only when the notetaker is sent to it and admitted by someone in the call.</p></div></li>
+        <li><span class="ln-ic">{{ icon("users") }}</span><div><h3>Access by role</h3><p>People see their own meetings. Managers and admins see more, as their role allows.</p></div></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="ln-closing" aria-labelledby="closing-title">
+    <div class="ln-wrap ln-closing-row">
+      <div>
+        <h2 id="closing-title">Ready for your <em>next call?</em></h2>
+        <p class="ln-sub">Sign in to open your meetings, notes and deals.</p>
+      </div>
+      <a class="ln-btn ln-btn-large" href="/login">Sign in</a>
+    </div>
+  </section>
+</main>
+
+<footer class="ln-footer">
+  <div class="ln-wrap ln-footer-row">
+    {{ brand.lockup(None) }}
+    <p>Meeting intelligence for Atlas Systems teams.</p>
+    <a href="/login">Sign in</a>
+  </div>
+</footer>
+</body>
+</html>

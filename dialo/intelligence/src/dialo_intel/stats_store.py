@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import json
 import logging
-import sqlite3
 import threading
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 from dialo_intel.call_stats import call_stats
+from dialo_intel.db import connect
 from dialo_intel.models import Line
 from dialo_intel.store import IN_BATCH
 
@@ -78,7 +78,7 @@ class StatsStore:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
+        self._db = connect(path)
         with self._lock, self._db:
             self._db.executescript(SCHEMA)
 

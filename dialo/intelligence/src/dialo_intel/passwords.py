@@ -1,14 +1,19 @@
-"""Passwords: the policy, argon2id hashing, one-time set-password links and the sign-in lockout.
+"""Passwords: the policy, argon2id hashing, one-time set-password links and the sign-in failure counts.
 
 Only argon2id hashes are stored. Checking a password always costs one argon2 verification, also for
 an unknown email (against a dummy hash), so response time doesn't tell whether an account exists.
 Set-password links are random tokens stored as SHA-256 hashes, valid for 24 hours and usable once.
+
+Failed sign-ins (passwords and emailed codes) are counted per email. Anyone can send them, so they never refuse
+the right password: from LOCK_AFTER failures within LOCK_WINDOW each try waits longer (`delay_s`, up to
+MAX_DELAY_S) and the email counts as locked. An email locked again within LOCK_MEMORY (also by guessing that never
+lets up) is worth telling the admins about, once a day (`note_lock`). Tries at the current password on Change
+password are counted per person, each before it is checked.
 """
 from __future__ import annotations
 
 import hashlib
 import secrets
-import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,11 +21,17 @@ from pathlib import Path
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
+from dialo_intel.db import connect
+
 MIN_LENGTH = 12
 MAX_LENGTH = 256
 LINK_TTL = timedelta(hours=24)
 LOCK_AFTER = 10                      # failures ...
-LOCK_WINDOW = timedelta(minutes=15)  # ... within this window lock the email for the same time
+LOCK_WINDOW = timedelta(minutes=15)  # ... within this window lock (slow down) the email for the same time
+FIRST_DELAY_S = 1.0                  # the wait at LOCK_AFTER failures, doubling with each one after ...
+MAX_DELAY_S = 8.0                    # ... up to this
+LOCK_MEMORY = timedelta(hours=24)    # a second lock within this tells the admins (at most once in it)
+CHANGE_WINDOW = timedelta(minutes=15)    # wrong current passwords on Change password are counted over this
 GENERIC_FAILURE = "Email or password is incorrect."
 # Passwords people pick when told "at least 12 characters". Compared case-insensitively.
 COMMON = frozenset("""
@@ -91,6 +102,15 @@ CREATE TABLE IF NOT EXISTS sign_in_failures (
     at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sign_in_failures_by_email ON sign_in_failures (email, at);
+CREATE TABLE IF NOT EXISTS sign_in_locks (
+    email TEXT NOT NULL,
+    at TEXT NOT NULL,
+    told INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS password_change_failures (
+    user_id INTEGER NOT NULL,
+    at TEXT NOT NULL
+);
 """
 
 
@@ -100,7 +120,7 @@ class PasswordStore:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(path, check_same_thread=False, timeout=10)
+        self._db = connect(path)
         with self._db:
             self._db.executescript(SCHEMA)
 
@@ -136,19 +156,64 @@ class PasswordStore:
             self._db.execute("DELETE FROM password_links WHERE token_hash = ?", (_sha(token),))
         return int(row[0]) if datetime.fromisoformat(row[1]) > _now() else None
 
-    # ---- lockout -----------------------------------------------------------------------------
-    def failed(self, email: str) -> None:
+    # ---- failed sign-ins per email ----------------------------------------------------------------
+    def _count(self, email: str, now: datetime) -> int:
+        return int(self._db.execute("SELECT COUNT(*) FROM sign_in_failures WHERE email = ? AND at >= ?",
+                                    (email[:254], (now - LOCK_WINDOW).isoformat())).fetchone()[0])
+
+    def failed(self, email: str) -> bool:
+        """Count a failure; True when this one locked the email: it reached LOCK_AFTER, or another LOCK_AFTER on top
+        while still locked (guessing that never stops is a lock again and again)."""
         now = _now()
         with self._lock, self._db:
             self._db.execute("DELETE FROM sign_in_failures WHERE at < ?", ((now - LOCK_WINDOW).isoformat(),))
             self._db.execute("INSERT INTO sign_in_failures VALUES (?, ?)", (email[:254], now.isoformat()))
+            count = self._count(email, now)
+        return count >= LOCK_AFTER and count % LOCK_AFTER == 0
+
+    def recent_failures(self, email: str) -> int:
+        with self._lock:
+            return self._count(email, _now())
 
     def locked(self, email: str) -> bool:
-        since = (_now() - LOCK_WINDOW).isoformat()
-        with self._lock:
-            count = self._db.execute("SELECT COUNT(*) FROM sign_in_failures WHERE email = ? AND at >= ?",
-                                     (email[:254], since)).fetchone()[0]
-        return int(count) >= LOCK_AFTER
+        return self.recent_failures(email) >= LOCK_AFTER
+
+    def delay_s(self, email: str) -> float:
+        """How long a sign-in for this email waits first: nothing below LOCK_AFTER recent failures, then
+        FIRST_DELAY_S doubling with each further failure, up to MAX_DELAY_S."""
+        extra = self.recent_failures(email) - LOCK_AFTER
+        return 0.0 if extra < 0 else min(MAX_DELAY_S, FIRST_DELAY_S * 2 ** min(extra, 16))
+
+    def note_lock(self, email: str) -> bool:
+        """Record that the email just got locked; True when admins should hear of it now: it was locked before
+        within LOCK_MEMORY and they haven't been told about it within LOCK_MEMORY."""
+        now = _now()
+        since = (now - LOCK_MEMORY).isoformat()
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM sign_in_locks WHERE at < ?", (since,))
+            earlier, told = self._db.execute("SELECT COUNT(*), COALESCE(MAX(told), 0) FROM sign_in_locks "
+                                             "WHERE email = ? AND at >= ?", (email[:254], since)).fetchone()
+            tell = int(earlier) >= 1 and not told
+            self._db.execute("INSERT INTO sign_in_locks VALUES (?, ?, ?)", (email[:254], now.isoformat(), int(tell)))
+        return tell
+
+    # ---- wrong current passwords on Change password, per person ------------------------------------
+    def change_try(self, user_id: int, limit: int) -> int | None:
+        """Count a current-password try before it is checked, so tries sent side by side can't get past `limit`:
+        which try this is within CHANGE_WINDOW, or None (nothing counted) when `limit` tries were made already."""
+        now = _now()
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM password_change_failures WHERE at < ?", ((now - CHANGE_WINDOW).isoformat(),))
+            made = int(self._db.execute("SELECT COUNT(*) FROM password_change_failures WHERE user_id = ?",
+                                        (int(user_id),)).fetchone()[0])
+            if made >= limit:
+                return None
+            self._db.execute("INSERT INTO password_change_failures VALUES (?, ?)", (int(user_id), now.isoformat()))
+        return made + 1
+
+    def change_cleared(self, user_id: int) -> None:
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM password_change_failures WHERE user_id = ?", (int(user_id),))
 
     def cleared(self, email: str) -> None:
         with self._lock, self._db:

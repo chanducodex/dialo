@@ -1,0 +1,19 @@
+/* Recording policy, retention, the recording notice and the guest opt-out page */
+.policy-tick { margin-top:10px; }
+.policy-table { width:100%; border-collapse:collapse; }
+.policy-table th, .policy-table td { text-align:left; padding:6px 10px 6px 0; border-bottom:1px solid var(--line); vertical-align:top; }
+.policy-table tr:last-child td { border-bottom:0; }
+.policy-confirm { max-width:640px; }
+.policy-confirm h1 { margin-top:0; }
+.policy-actions { gap:10px; flex-wrap:wrap; }
+.notice-card { border-color:var(--accent); }
+.notice-card .notice-say { font-weight:600; margin:6px 0 10px; }
+.notice-card .notice-text { white-space:pre-line; margin:0 0 10px; }
+.notice-card .row { gap:8px; flex-wrap:wrap; }
+.retention-note dl { margin:0; }
+.retention-note dd { margin:0 0 6px; }
+.retention-note form { margin-top:8px; }
+.retention-limits { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:0 16px; }
+.optout-card { max-width:620px; margin:24px auto; }
+.optout-card .notice-text { white-space:pre-line; }
+.optout-card form { margin-top:14px; }

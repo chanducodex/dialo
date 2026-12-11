@@ -71,6 +71,10 @@ class FieldKind:
 FIELD_KINDS = {
     "notes": FieldKind("private meeting notes the person keeps for themselves.", (*GENERAL, "email")),
     "comment": FieldKind("a comment to colleagues about a meeting.", GENERAL),
+    "summary": FieldKind("the summary in a meeting's shared notes, which colleagues read.",
+                         ("improve", "grammar", "shorter")),
+    "follow-up": FieldKind("the body of a follow-up email to a customer after a call, which the person sends "
+                           "from their own mail app.", ("improve", "grammar", "shorter", "professional", "friendly")),
     "email-template": FieldKind("part of the person's template for follow-up emails to customers, such as their "
                                 "sign-off.", ("improve", "grammar", "shorter", "professional", "friendly")),
     "routine": FieldKind("a question Dialo AI answers on a schedule from the person's meetings. It must stay a "

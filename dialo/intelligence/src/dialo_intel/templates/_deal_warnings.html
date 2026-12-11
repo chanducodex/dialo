@@ -1,0 +1,15 @@
+{#- An account's deal warnings, worked out from the meetings the reader can see (deal_alerts.py, web_alerts.py).
+    Each names its severity and, apart from it, how sure the reading is, the meeting that shows it, and what to ask. -#}
+{% if deal_warnings is defined %}{% set found = deal_warnings(a) %}{% if found %}
+<section class="card deal-warnings" id="warnings" aria-labelledby="deal-warnings-title">
+  <h2 id="deal-warnings-title">Deal warnings <span class="muted small">{{ found|length }}</span></h2>
+  <ul class="deal-warning-list">
+    {% for w in found %}<li>
+      <div class="deal-warning-head"><span class="pill {{ warning_tone(w) }}">{{ w.severity|capitalize }}</span>
+        <strong>{{ w.label }}</strong> <span class="muted small">{{ w.confidence }} confidence</span></div>
+      <div class="small">{{ w.detail }}{% if w.meeting_id is not none %} Seen in <a href="/meetings/{{ w.meeting_id }}">{{ w.meeting_title }}</a>.{% endif %}</div>
+      <div class="small muted">Ask on the next call: {{ w.question }}</div>
+    </li>{% endfor %}
+  </ul>
+</section>
+{% endif %}{% endif %}

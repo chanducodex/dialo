@@ -10,6 +10,7 @@ def setup_world(tmp_path):
     world.client(SAM)
     sam = world.engine_of(SAM)
     sam.rows = [dict(ROW, id=40, user_id=sam.account, native_meeting_id="777", data={"title": "Sam's renewal call"})]
+    world.service.store.remember_meetings(sam.rows)       # as the background pass keeps everyone's meetings for Team
     return world
 
 

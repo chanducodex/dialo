@@ -6,7 +6,8 @@ under a per-install salt. Forgetting a meeting removes its grants and links.
 
 A clip link that includes the recording gets its own media file, cut on the server to only that range
 (share_clips.py). The files live in clips/ next to the database (Dialo's data dir), named by link id, and
-are deleted when their link is turned off or its meeting is forgotten; expired ones are swept.
+are deleted when their link is turned off, its meeting's recording is deleted or its meeting is forgotten; expired
+ones are swept.
 """
 from __future__ import annotations
 
@@ -15,7 +16,6 @@ import hmac
 import logging
 import re
 import secrets
-import sqlite3
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -23,6 +23,8 @@ from pathlib import Path
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+
+from dialo_intel.db import connect
 
 EXPIRY_DAYS = (1, 7, 30, 90)
 MIN_PASSWORD = 8
@@ -155,7 +157,7 @@ class ShareStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.clips_dir = clips_dir or path.parent / "clips"
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
+        self._db = connect(path)
         with self._lock, self._db:
             self._db.executescript(SCHEMA)
             for key in ("ip_salt", "cookie_key"):
@@ -277,11 +279,17 @@ class ShareStore:
         """Where a clip link's own cut of the recording lives once it is ready."""
         return self.clips_dir / f"{int(link_id)}.webm"
 
-    def set_clip(self, link_id: int, state: str, *, kind: str = "", error: str = "", now: datetime) -> None:
+    def set_clip(self, link_id: int, state: str, *, kind: str = "", error: str = "", now: datetime) -> bool:
+        """Record a clip's state; returns whether it changed. A clip becomes ready only while it is still being cut,
+        never once its cut was ended (its recording deleted)."""
         if state not in CLIP_STATES:
             raise ValueError(f"unknown clip state {state!r}")
-        self._write("UPDATE share_clips SET state = ?, kind = ?, error = ?, updated_at = ? WHERE link_id = ?",
-                    (state, kind or None, error[:300] or None, now.isoformat(), int(link_id)))
+        still_cutting = " AND state = 'preparing'" if state == "ready" else ""
+        with self._lock, self._db:
+            done = self._db.execute(f"UPDATE share_clips SET state = ?, kind = ?, error = ?, updated_at = ? "
+                                    f"WHERE link_id = ?{still_cutting}",
+                                    (state, kind or None, error[:300] or None, now.isoformat(), int(link_id)))
+        return done.rowcount == 1
 
     def preparing_clips(self) -> list[Link]:
         rows = self._rows(f"SELECT {self._COLUMNS} FROM {_FROM} WHERE state = 'preparing' ORDER BY id")
@@ -304,6 +312,20 @@ class ShareStore:
                     path.unlink(missing_ok=True)
                 except OSError as error:
                     log.warning("Couldn't delete clip file %s yet: %s", path.name, error)
+
+    def drop_meeting_clips(self, meeting_id: int, reason: str, now: datetime) -> list[int]:
+        """The meeting's recording is deleted: its clip links' cuts stop playing, with `reason` for their owners, a cut
+        under way stops, and the clip files go. The links stay on for the transcript part. Returns the links ended."""
+        with self._lock, self._db:
+            link_ids = [r[0] for r in self._db.execute("SELECT id FROM share_links WHERE meeting_id = ?",
+                                                       (int(meeting_id),)).fetchall()]
+            ended = [r[0] for r in self._db.execute(
+                "SELECT link_id FROM share_clips WHERE state IN ('preparing', 'ready') AND link_id IN "
+                "(SELECT id FROM share_links WHERE meeting_id = ?)", (int(meeting_id),)).fetchall()]
+            self._db.executemany("UPDATE share_clips SET state = 'failed', kind = NULL, error = ?, updated_at = ? "
+                                 "WHERE link_id = ?", [(reason[:300], now.isoformat(), i) for i in ended])
+        self.drop_clip_files(link_ids)
+        return ended
 
     @staticmethod
     def check_password(link: Link, password: str) -> bool:

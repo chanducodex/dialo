@@ -1,0 +1,17 @@
+{#- System health: meetings that ended in the last 24 h without notes, and why (analysis_health.py) -#}
+<div class="card" id="missing-notes">
+  <h2>Meetings without notes</h2>
+  {% if missing_notes %}{% set failed = missing_notes|selectattr("failed")|list|length %}
+  <p class="small">{{ missing_notes|length }} meeting{{ '' if missing_notes|length == 1 else 's' }} ended in the last 24 h without notes{% if failed %}, {{ failed }} after a failed analysis{% endif %}.</p>
+  <table>
+    <tr><th>Meeting</th><th>Recorded by</th><th>Ended</th><th>Why</th></tr>
+    {% for m in missing_notes %}<tr>
+      <td>{% if m.link %}<a href="/meetings/{{ m.meeting_id }}">{{ m.title }}</a>{% else %}{{ m.title }}{% endif %}</td>
+      <td>{{ m.owner }}</td>
+      <td class="small">{{ m.ended_at|ago }}</td>
+      <td class="small">{% if m.failed %}<span class="pill bad">failed</span> {% endif %}{{ m.reason }}
+        {% if m.failed and (m.retry_at or m.then) %}<span class="muted">· {% if m.retry_at %}next try {{ m.retry_at|local("%H:%M") }}{% else %}{{ m.then }}{% endif %}</span>{% endif %}</td>
+    </tr>{% endfor %}
+  </table>
+  {% else %}<p class="muted small">Every meeting that ended in the last 24 h has notes.</p>{% endif %}
+</div>

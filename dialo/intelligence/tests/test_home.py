@@ -5,8 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from dialo_intel.user_tz import server_zone      # the page's 'today' is the reader's (here the server's) day
 from dialo_intel import home_view as view
-from dialo_intel.email_log import EmailLog
+from dialo_intel.followup_store import SENT, FollowUpStore
 from dialo_intel.models import Analysis, MeetingRef, StoredAnalysis
 from tests.fakes import ORIGIN, ROW, World
 from tests.test_analyze import SAMPLE
@@ -270,7 +271,7 @@ def test_home_lists_next_best_actions_and_my_promises(world):
     now = datetime.now(timezone.utc)
     world.operator_engine.rows = []
     world.service.store.save(report(7, days_ago=1, now=now, actions=[
-        ("Atlas", "Send proposal", (now - timedelta(days=3)).date().isoformat()),
+        ("Atlas", "Send proposal", (now.astimezone(server_zone()) - timedelta(days=3)).date().isoformat()),
         ("Sam (Acme Health)", "Share the CAQH export", "tomorrow")]))
     world.service.store.save(report(8, days_ago=1, now=now, owner=2, actions=[("Atlas", "Colleague task", "")]))
     page = home_for(world)()
@@ -281,14 +282,14 @@ def test_home_lists_next_best_actions_and_my_promises(world):
     assert "all caught up" not in page
 
 
-def test_home_hides_a_follow_up_that_dialo_already_sent(world):
+def test_home_hides_a_follow_up_the_rep_marked_as_sent(world):
     now = datetime.now(timezone.utc)
     world.operator_engine.rows = []
     world.service.store.save(report(7, days_ago=1, now=now, actions=[]))
-    log = EmailLog(world.settings.data_dir / "dialo.db")
-    assert log.reserve("customer:7", "customer", ["x@example.test"], "Hi", ADMIN) is None
-    log.finish("customer:7", ok=True)
-    assert 'href="/emails/customer/7"' not in home_for(world)()
+    page = home_for(world)
+    assert 'href="/emails/customer/7"' in page()
+    FollowUpStore(world.settings.data_dir / "dialo.db").mark_follow_up(7, SENT, 1)     # sent from the rep's mail app
+    assert 'href="/emails/customer/7"' not in page()
 
 
 def test_home_flags_a_meeting_whose_analysis_failed(world):

@@ -6,7 +6,7 @@
   <div class="comment-head">
     <span class="avatar sm" aria-hidden="true">{{ (who.get(c.user_id, '?') or '?')[:1]|upper }}</span>
     <strong>{{ who.get(c.user_id, 'Former colleague') }}</strong>
-    <span class="muted small">{{ c.created_at[:16].replace('T', ' ') }} UTC{% if c.edited_at %} · edited{% endif %}</span>
+    <span class="muted small">{{ c.created_at|local }}{% if c.edited_at %} · edited{% endif %}</span>
     {% if c.at_seconds is not none %}<button type="button" class="moment small" data-seek="{{ '%.1f'|format(c.at_seconds) }}"
       aria-label="Play the recording {{ comment_moment(c.at_seconds) }}">&#9654; {{ comment_moment(c.at_seconds) }}</button>{% endif %}
   </div>
@@ -35,7 +35,7 @@
 <div class="card comments" id="comments">
   <h2>Comments <span class="muted small">{{ comment_count(ref.meeting_id) }}</span></h2>
   <form method="post" action="/meetings/{{ ref.meeting_id }}/comments" class="comment-form new-comment" data-pin-form>
-    <textarea name="body" rows="3" maxlength="2000" required data-mentions data-ai-assist="comment"
+    <textarea name="body" rows="3" maxlength="2000" required data-mentions data-ai-assist="comment" aria-label="Comment"
               placeholder="Add a comment… type @ to mention a colleague"></textarea>
     <input type="hidden" name="at" value="" data-pin-value>
     <div class="row between">

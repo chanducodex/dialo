@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from dialo_intel import meeting_view as view
-from dialo_intel.engine_client import parse_time
+from dialo_intel.engine_client import LIVE_STATUSES, parse_time
 from dialo_intel.recording_plan import TRUSTED_PLANS
 from dialo_intel.sharing import meeting_key, meeting_time
 
@@ -47,13 +47,20 @@ def is_manual_plan(row: dict) -> bool:
 
 
 def can_send_again(row: dict, now: datetime) -> bool:
-    """The notetaker didn't record this meeting, its link is known, and it was (or is) within three hours."""
-    if is_planned(row) or meeting_link(row) is None:
+    """The notetaker is out of the meeting (it left, dropped, was removed or never got in), the meeting's link is
+    known, and that was within three hours: the meeting may still be going, so it can be sent back in."""
+    status = (row.get("status") or "").lower()
+    if not status or status in LIVE_STATUSES or is_planned(row) or meeting_link(row) is None:
         return False
-    if view.not_recorded(row) is None:
-        return False
-    when = meeting_time(row)
-    return when is not None and abs(now - when) <= SEND_AGAIN_WINDOW
+    times = [t for t in (parse_time(row.get("end_time")), meeting_time(row)) if t is not None]
+    return bool(times) and abs(now - max(times)) <= SEND_AGAIN_WINDOW
+
+
+def send_again_note(row: dict) -> str:
+    """Why Send again is offered, in a line."""
+    if view.not_recorded(row) is not None:
+        return "The notetaker didn't record this meeting. If it's still going, send it back in."
+    return "The notetaker has left. If the meeting is still going, send it back in."
 
 
 def _when(stamp, start: datetime | None) -> datetime | None:
@@ -102,16 +109,22 @@ def _same_run(a: dict, b: dict) -> bool:
 
 def group_runs(entries: list[dict]) -> list[dict]:
     """Meetings-list entries (newest first) with repeat runs of one meeting folded into the newest one:
-    it gains `runs` (how many) and `other_runs` (the older row ids). Rows that aren't real runs pass through."""
+    it gains `runs` (how many) and `other_runs` (the older row ids). Rows that aren't real runs pass through.
+    Linear: each row's key and time are worked out once, and a row is compared only with earlier rows of its key."""
     out: list[dict] = []
+    leaders: dict[tuple, list[tuple[int, datetime]]] = {}       # run key -> (place in `out`, time) of each row kept
     for entry in entries:
-        if entry.get("link") and not is_planned(entry["row"]):
-            leader = next((i for i, e in enumerate(out) if e.get("link") and _same_run(e["row"], entry["row"])), None)
+        row = entry["row"]
+        key, when = _run_key(row), meeting_time(row)
+        timed = bool(entry.get("link")) and key is not None and when is not None
+        if timed and not is_planned(row):
+            leader = next((i for i, at in leaders.get(key, ()) if abs(at - when) <= REPEAT_WINDOW), None)
             if leader is not None:
                 kept = out[leader]
-                out[leader] = {**kept, "runs": kept["runs"] + 1,
-                               "other_runs": (*kept["other_runs"], entry["row"]["id"])}
+                out[leader] = {**kept, "runs": kept["runs"] + 1, "other_runs": (*kept["other_runs"], row["id"])}
                 continue
+        if timed:
+            leaders.setdefault(key, []).append((len(out), when))
         out.append({**entry, "runs": 1, "other_runs": ()})
     return out
 

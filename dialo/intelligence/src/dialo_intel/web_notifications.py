@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -27,6 +27,9 @@ from dialo_intel.web_meetings import MeetingAccess
 
 log = logging.getLogger("dialo.notifications")
 ACTION_WORDS = {"mention": "mentioned you", "reply": "replied to you", "comment": "commented on your meeting"}
+FRESH_ALERT = timedelta(minutes=20)      # a browser alert only for something this recent
+ALERT_KINDS = ("notetaker", "mention", "reply")     # what may pop up as a browser alert
+BELL_CHECK_MAX = timedelta(hours=12)     # how long one page load keeps checking the bell (at most half the idle time)
 
 
 def _title(row: dict) -> str:
@@ -40,13 +43,13 @@ class MentionMailer:
     def __init__(self, service: DialoService, accounts: Accounts, settings: Settings) -> None:
         from dialo_intel.email_log import EmailLog
         from dialo_intel.email_worker import EmailWorker
-        from dialo_intel.mailer import GraphMailer, load_mail_config
+        from dialo_intel.mailer import load_mail_config, make_mailer
         from dialo_intel.notify import Brand
 
         config = load_mail_config()
         self.base = os.environ.get("DIALO_PUBLIC_URL", "").strip() or f"http://dialo.localhost:{settings.port}"
         self.worker = (EmailWorker(service, accounts, settings, EmailLog(settings.data_dir / "dialo.db"),
-                                   GraphMailer(config), Brand(self.base, config.logo_url))
+                                   make_mailer(config), Brand(self.base, config.logo_url))
                        if config.configured else None)
 
     def email(self, user, actor, title: str, comment: Comment, link: str):
@@ -133,6 +136,18 @@ class Notifier:
             log.warning("report-ready notification for %s failed: %s", meeting_id, error.__class__.__name__)
 
 
+def _alert(note) -> dict | None:
+    """What a browser alert shows for a notification: fresh ones only, so an old unread one never pops up."""
+    if note is None:
+        return None
+    try:
+        made = datetime.fromisoformat(note.created_at)
+    except ValueError:
+        made = None
+    fresh = made is not None and datetime.now(timezone.utc) - made <= FRESH_ALERT
+    return {"id": note.id, "kind": note.kind, "text": note.text, "link": note.link, "fresh": fresh}
+
+
 def build_notifier(service: DialoService, accounts: Accounts, settings: Settings, access: MeetingAccess,
                    mailer=None) -> Notifier:
     data = settings.data_dir / "dialo.db"
@@ -156,6 +171,19 @@ def notifications_router(service: DialoService, accounts: Accounts, settings: Se
         return page(request, "notifications.html", items=items, names=names,
                     mentions_email=store.mentions_by_email(user.id), mail_on=notifier.mailer is not None
                     and getattr(notifier.mailer, "worker", True) is not None)
+
+    # Every check counts as using the session, so a tab left open checks for at most half the idle time: a forgotten
+    # tab can't keep a session alive much past the idle timeout an admin chose.
+    check_for = min(BELL_CHECK_MAX, timedelta(hours=settings.session_idle_hours) / 2)
+
+    @router.get("/unread.json")
+    def unread(request: Request):
+        """The bell's count for the frame script's 30-second check, the newest unread notification worth a browser
+        alert (a newer one of another kind never hides it), and how long the page should keep checking."""
+        user = current_user(request)
+        latest = next((n for n in store.recent(user.id, limit=20) if not n.read and n.kind in ALERT_KINDS), None)
+        return {"unread": store.unread_count(user.id), "latest": _alert(latest),
+                "check_for_s": int(check_for.total_seconds())}
 
     @router.post("/{notification_id}/open")
     def open_one(request: Request, notification_id: int):

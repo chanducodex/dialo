@@ -5,11 +5,12 @@ Every read and write is scoped to the person who owns the chat; a chat id alone 
 from __future__ import annotations
 
 import json
-import sqlite3
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+
+from dialo_intel.db import connect
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS chats (
@@ -83,7 +84,7 @@ class ChatStore:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
+        self._db = connect(path)
         with self._lock, self._db:
             self._db.executescript(SCHEMA)
 

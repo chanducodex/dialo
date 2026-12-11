@@ -1,0 +1,38 @@
+{# The customer follow-up (meeting.html's Follow-up email section and the customer draft on Emails). Set before
+   including: `followup_meeting` (the meeting id), `followup_invited` (the page's invite list, or none for Dialo's
+   copy) and `followup_next` (where the forms come back to). The rep edits the draft (kept with the notes), opens it
+   in their own mail app or copies it, then marks it sent. Dialo never emails customers. followup.js keeps the
+   mail link and the copied text in step with the boxes. #}
+{% set fu = followup_state(followup_meeting, followup_invited) if followup_state is defined else none %}
+{% set may_edit = can_act if can_act is defined else true %}
+{% if fu %}<div class="followup" data-followup>
+  {% if fu.mark %}<div class="followup-mark small">{{ icon("check") }}{{ 'Marked as sent' if fu.mark.state == 'sent' else 'Dismissed' }}{{ ' by ' ~ fu.marked_by if fu.marked_by }} · {{ fu.mark.at|ago }}
+    {% if may_edit %}<form method="post" action="/meetings/{{ fu.meeting_id }}/follow-up/sent" class="inline">
+      <input type="hidden" name="action" value="undo"><input type="hidden" name="next" value="{{ followup_next }}">
+      <button class="btn ghost small" type="submit">Undo</button></form>{% endif %}</div>{% endif %}
+  {% if may_edit %}<form method="post" action="/meetings/{{ fu.meeting_id }}/follow-up" class="followup-form" id="followup-form-{{ fu.meeting_id }}">
+    <input type="hidden" name="next" value="{{ followup_next }}"><input type="hidden" name="draft" value="1">
+    <label class="followup-field"><span class="small muted">Subject</span>
+      <input type="text" name="subject" value="{{ fu.subject }}" maxlength="200" required data-followup-subject></label>
+    <label class="followup-field"><span class="small muted">Email</span>
+      <textarea name="body" rows="12" maxlength="10000" required data-followup-body data-ai-assist="follow-up" data-ai-actions="improve grammar shorter professional friendly">{{ fu.body }}</textarea></label>
+    <div class="row">
+      <button class="btn ghost small" type="submit" name="action" value="save">Save draft</button>
+      {% if fu.edit %}<button class="btn ghost small" type="submit" name="action" value="restore" formnovalidate>Restore Dialo's draft</button>
+      <span class="edited-mark muted small">{{ icon("edit") }}Edited by {{ fu.edit.by }} · {{ fu.edit.at|ago }}</span>{% endif %}
+    </div>
+  </form>
+  {% else %}<p><strong data-followup-subject-text>{{ fu.subject }}</strong></p>
+  <pre class="email-draft">{{ fu.body }}</pre>{% endif %}
+  <div class="row followup-send">
+    <a class="btn" href="{{ fu.mailto or ('mailto:' ~ fu.to_param) }}" data-followup-mailto data-to="{{ fu.to_param }}"{{ ' hidden' if not fu.mailto }}>{{ icon("mail") }}Open in email</a>
+    <button class="btn ghost" type="button" data-copy="followup-text-{{ fu.meeting_id }}">{{ icon("copy") }}Copy subject and body</button>
+    {#- Mark as sent posts the draft's own form, so what was typed and sent is kept with the mark -#}
+    {% if may_edit and not (fu.mark and fu.mark.state == 'sent') %}<button class="btn ghost" type="submit" form="followup-form-{{ fu.meeting_id }}" formaction="/meetings/{{ fu.meeting_id }}/follow-up/sent" formnovalidate>{{ icon("check") }}Mark as sent</button>{% endif %}
+  </div>
+  <p class="muted small" data-followup-too-long{{ ' hidden' if fu.mailto }}>Too long to open in your mail app: copy it instead.</p>
+  <p class="muted small">To: {{ fu.to|join(", ") if fu.to else "nobody from the customer's side is on the invite: add them in your mail app" }}.
+    Dialo never emails customers: the follow-up goes from your own mail app.</p>
+  <pre hidden id="followup-text-{{ fu.meeting_id }}" data-followup-text>{{ fu.copy }}</pre>
+</div>
+<script src="/static/followup.js?v={{ asset_v }}" defer></script>{% endif %}

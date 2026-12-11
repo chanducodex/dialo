@@ -1,0 +1,15 @@
+{#- Dashboard: the reader's accounts with deal warnings, high ones first (web_alerts.py) -#}
+{% if dashboard_deal_warnings is defined %}{% set rows = dashboard_deal_warnings() %}{% if rows is not none %}
+<div class="card deal-warnings" id="deal-warnings">
+  <div class="row between"><h2>Deal warnings</h2><a class="small" href="/accounts">All accounts</a></div>
+  {% if rows %}<table class="accounts">
+    <tr><th>Account</th><th>Warnings</th><th>Last met</th><th>Owner</th></tr>
+    {% for acct, found in rows %}<tr>
+      <td><a class="meeting-title" href="/accounts/{{ acct.domain }}#warnings">{{ acct.name }}</a></td>
+      <td class="small">{% for w in found %}<span class="pill {{ warning_tone(w) }}" title="{{ w.detail }}">{{ w.label }}</span> {% endfor %}</td>
+      <td class="small nowrap">{{ acct.last_met|ago }}</td>
+      <td class="small">{{ acct.owners|join(", ") }}</td>
+    </tr>{% endfor %}
+  </table>{% else %}<p class="muted small">No deal warnings right now.</p>{% endif %}
+</div>
+{% endif %}{% endif %}

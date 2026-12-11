@@ -100,7 +100,7 @@ def test_search_stops_at_its_time_budget():
 # ---- the page ----------------------------------------------------------------------------------------
 class TwoWorkspaces(FakeWorkspace):
     def active(self):
-        return [{"slug": "", "name": "Personal", "primary": True}, {"slug": "chandu-b6628f", "name": "chandu-b6628f"}]
+        return [{"slug": "", "name": "Personal", "primary": True}, {"slug": "deal-room-b6628f", "name": "deal-room-b6628f"}]
 
     def tree(self, slug=None, hidden=False):
         return list(self.files) if slug else []
@@ -113,7 +113,7 @@ def test_an_empty_personal_workspace_opens_the_one_with_notes(world):
     world.workspace = TwoWorkspaces()
     browser = world.client(ADMIN)
     landed = browser.get("/workspace", follow_redirects=False)
-    assert landed.status_code == 303 and "slug=chandu-b6628f" in landed.headers["location"]
+    assert landed.status_code == 303 and "slug=deal-room-b6628f" in landed.headers["location"]
     own = browser.get("/workspace?personal=1")
     assert own.status_code == 200 and "Create my workspace" in own.text
 

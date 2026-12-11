@@ -153,7 +153,7 @@ def test_api_keys_show_scopes_use_and_expiry_and_everyone_sees_their_bot_limit(w
                                          "created_at": "2026-12-01T10:00:00", "last_used_at": None,
                                          "expires_at": "2027-12-01T10:00:00"}]
     page = admin.get("/profile").text
-    assert "bot, tx" in page and "2027-12-01" in page and "never" in page
+    assert "bot, tx" in page and "01 Dec 2027" in page and "never" in page
     assert "3 notetakers at once" in page
     sam = world.client(SAM)
     assert "notetakers at once" in sam.get("/profile").text

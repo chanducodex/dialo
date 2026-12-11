@@ -1,0 +1,17 @@
+{#- Cue cards while the call is live (included from meeting.html; cue-cards.js fills it from the transcript stream).
+    Only on the rep's own live page: the stream sends cues only to the person whose notetaker is in the call, and the
+    shared and public pages never include this. Needs `streams`, `ref` and `user` from meeting.html. -#}
+{% if streams and user and ref.owner_id is not none and ref.owner_id == user.engine_user_id
+      and cue_cards_on is defined and cue_cards_on() %}
+{% set shown = cue_log_for(ref.meeting_id, user) %}
+<link rel="stylesheet" href="/static/trackers.css?v={{ asset_v }}">
+<section class="card cue-cards" data-cue-cards aria-label="Cue cards">
+  <div class="row between"><h2>Cue cards</h2><span class="muted small">Only you see these</span></div>
+  <p class="muted small" data-cue-empty>A card shows here when someone mentions a tracked topic.</p>
+  <div class="cue-list" data-cue-list aria-live="polite"></div>
+  <details class="cue-log small"><summary>Cards shown in this call <span class="muted" data-cue-count>{{ shown|length }}</span></summary>
+    <ul data-cue-log>{% for c in shown %}<li>{{ c.name }} <span class="muted">at {{ c.label }}</span></li>{% endfor %}</ul>
+  </details>
+</section>
+<script src="/static/cue-cards.js?v={{ asset_v }}" defer></script>
+{% endif %}

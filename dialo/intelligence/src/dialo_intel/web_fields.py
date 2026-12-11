@@ -5,6 +5,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse
 
 from dialo_intel.accounts import Accounts
+from dialo_intel.company_context import field_targets
 from dialo_intel.config import Settings
 from dialo_intel.fields_store import (HUBSPOT_OBJECTS, MEETING_TYPES, OUTPUT_TYPES, PRODUCTS, WRITE_RULES,
                                       FieldError, FieldStore, clean_field)
@@ -26,6 +27,13 @@ def fields_router(service: DialoService, accounts: Accounts, settings: Settings,
     choices = {"output_types": OUTPUT_TYPES, "objects": HUBSPOT_OBJECTS, "rules": WRITE_RULES,
                "products": PRODUCTS, "meeting_types": MEETING_TYPES}
 
+    def _targets(field=None) -> dict:
+        """The products and meeting types a field may target: the Company context's once it is set up."""
+        if service.company_context is None:
+            return {"products": PRODUCTS, "meeting_types": MEETING_TYPES}
+        keep = (field.product, field.meeting_type) if field is not None else ()
+        return field_targets(service.company_context.current(), *keep)
+
     def _form(name, prompt, output_type, options, hubspot_object, hubspot_property, write_rule, product,
               meeting_type) -> dict:
         values = (name, prompt, output_type, options, hubspot_object, hubspot_property, write_rule, product,
@@ -38,7 +46,7 @@ def fields_router(service: DialoService, accounts: Accounts, settings: Settings,
     @router.get("", response_class=HTMLResponse)
     def list_fields(request: Request):
         _admin(request)
-        return page(request, "fields.html", fields=store.all(), editing=None, **choices)
+        return page(request, "fields.html", fields=store.all(), editing=None, **{**choices, **_targets()})
 
     @router.get("/{field_id}", response_class=HTMLResponse)
     def edit_field(request: Request, field_id: int):
@@ -46,7 +54,7 @@ def fields_router(service: DialoService, accounts: Accounts, settings: Settings,
         found = store.get(field_id)
         if found is None:
             return go(HERE, error="That field doesn't exist.")
-        return page(request, "fields.html", fields=store.all(), editing=found, **choices)
+        return page(request, "fields.html", fields=store.all(), editing=found, **{**choices, **_targets(found)})
 
     @router.post("")
     def add_field(request: Request, name: str = Form(""), prompt: str = Form(""), output_type: str = Form(""),
@@ -56,7 +64,7 @@ def fields_router(service: DialoService, accounts: Accounts, settings: Settings,
         form = _form(name, prompt, output_type, options, hubspot_object, hubspot_property, write_rule, product,
                      meeting_type)
         try:
-            added = store.add(clean_field(form))
+            added = store.add(clean_field(form, **_targets()))
         except FieldError as error:
             return go(HERE, error=str(error))
         accounts.users.log(actor.email, "custom field added", added.key, added.hubspot_property)
@@ -73,7 +81,7 @@ def fields_router(service: DialoService, accounts: Accounts, settings: Settings,
         form = _form(name, prompt, output_type, options, hubspot_object, hubspot_property, write_rule, product,
                      meeting_type)
         try:
-            updated = store.update(field_id, clean_field(form))
+            updated = store.update(field_id, clean_field(form, **_targets(store.get(field_id))))
         except FieldError as error:
             return go(f"{HERE}/{field_id}", error=str(error))
         accounts.users.log(actor.email, "custom field changed", updated.key, updated.hubspot_property)

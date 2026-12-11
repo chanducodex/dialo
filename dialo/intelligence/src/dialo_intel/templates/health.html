@@ -50,6 +50,12 @@
   </div>
 </div>
 
+{% include "_health_missing_notes.html" %}
+
+{% include "_health_ops.html" %}
+
+{% if bot_names is defined %}{% include "_bot_names.html" %}{% endif %}
+
 <div class="card">
   <h2>Calendar sync</h2>
   {% if calendars %}<table>

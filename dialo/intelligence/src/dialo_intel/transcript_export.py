@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+from dialo_intel.meeting_view import display_title
 from dialo_intel.models import Line, MeetingRef
 
 LAST_CUE_MS = 4000          # a cue with no next line still needs an end time
@@ -38,7 +39,7 @@ def _cue_text(text: str) -> str:
 
 
 def to_txt(ref: MeetingRef, lines: list[Line], source: str = "") -> str:
-    title = ref.title or f"{ref.platform} meeting {ref.native_id}"
+    title = display_title(ref.title, ref.platform, ref.started_at)       # never the engine's meeting id
     body = [f"[{_clock(start, '.')[:8]}] {line.speaker}: {_one_line(line.text)}"
             for start, _end, line in _offsets(lines, source)]
     return "\n".join([title, *([f"Started {ref.started_at:%Y-%m-%d %H:%M} UTC"] if ref.started_at else []), "", *body]) + "\n"

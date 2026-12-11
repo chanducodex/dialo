@@ -2,6 +2,7 @@
 {% from "_plan.html" import decision, switch %}
 {% block title %}Home{% endblock %}
 {% block content %}
+<link rel="stylesheet" href="/static/notes-edit.css?v={{ asset_v }}">
 <section class="hello">
   <div class="eyebrow">{{ local_now.strftime("%a · %d %b · %H:%M")|upper }} · {{ gmt }}</div>
   <h1>{{ greeting }}, {{ first_name }},<br><em>your day is ready</em></h1>
@@ -14,6 +15,7 @@
   </p>
 </section>
 
+{% if live_now is defined %}{% include "_live_now.html" %}{% endif %}
 {% if problem %}<div class="banner err">{{ problem }}</div>{% endif %}
 
 <section class="card askbox">
@@ -29,10 +31,12 @@
 <section class="card next-actions" aria-labelledby="next-actions-title">
   <div class="row between"><h2 id="next-actions-title">Next best actions</h2></div>
   {% if actions %}<ul class="actions">
-    {% for a in actions %}<li><a class="action" href="{{ a.href }}">
+    {% for a in actions %}<li{% if a.kind == "follow-up" and a.meeting_id %} class="has-dismiss"{% endif %}><a class="action" href="{{ a.href }}">
       <span class="pill action-kind {{ a.kind }}">{{ a.label }}</span>
       <span class="action-text"><strong>{{ a.text }}</strong> <span class="muted small">{{ a.detail }}</span></span>
-      <span class="action-go" aria-hidden="true">Open &rarr;</span></a></li>{% endfor %}
+      <span class="action-go" aria-hidden="true">Open &rarr;</span></a>
+      {%- if a.kind == "follow-up" and a.meeting_id %}<form method="post" action="/meetings/{{ a.meeting_id }}/follow-up/dismiss" class="action-dismiss">
+        <input type="hidden" name="next" value="/home"><button class="btn ghost small" type="submit" aria-label="Dismiss: {{ a.text }}">Dismiss</button></form>{% endif %}</li>{% endfor %}
   </ul>{% else %}<p class="caught-up"><strong>You're all caught up.</strong> <span class="muted small">No overdue promises, unsent follow-ups or stuck notes right now.</span></p>{% endif %}
 </section>
 
@@ -64,16 +68,21 @@
   <section class="card" id="promises">
     <div class="row between"><h2>My open promises</h2><a class="small" href="/digest">See all</a></div>
     {% if promises %}<ul class="list promises">
-      {% for p in promises %}<li><a href="/meetings/{{ p.meeting_id }}"><strong>{{ p.item.task }}</strong></a>
+      {% for p in promises %}<li class="promise">{% if p.key %}<form method="post" action="/actions/{{ p.key }}/done" class="tick" data-tick data-tick-hide>
+          <input type="hidden" name="meeting" value="{{ p.meeting_id }}"><input type="hidden" name="next" value="/home#promises">
+          <input type="checkbox" name="done" value="1" aria-label="Done: {{ p.item.task }}">
+          <noscript><button class="btn small" type="submit">Save</button></noscript></form>{% endif %}
+        <div><a href="/meetings/{{ p.meeting_id }}"><strong>{{ p.item.task }}</strong></a>
         <span class="pill {{ 'bad' if p.state == 'overdue' else ('warn' if p.state == 'soon' else '') }}">{{ p.label }}</span><br>
-        <span class="muted small">{{ p.title }}</span></li>{% endfor %}
-    </ul>{% else %}<p class="muted small">No open promises from your recent calls.</p>{% endif %}
+        <span class="muted small">{{ meeting_title(p.stored) }}</span></div></li>{% endfor %}
+    </ul>
+    <script src="/static/action-items.js?v={{ asset_v }}" defer></script>{% else %}<p class="muted small">No open promises from your recent calls.</p>{% endif %}
   </section>
   <section class="card">
     <div class="row between"><h2>Needs attention</h2><a class="small" href="/accounts">All accounts</a></div>
     {% if attention %}<ul class="list">
-      {% for item in attention %}<li><a href="/meetings/{{ item.stored.meeting.meeting_id }}"><strong>{{ item.stored.meeting.title or "Meeting" }}</strong></a>
-        <span class="pill {{ 'bad' if item.weight >= 4 else 'warn' }}">{{ item.stored.analysis.lead_score.score }}</span><br>
+      {% for item in attention %}<li><a href="/meetings/{{ item.stored.meeting.meeting_id }}"><strong>{{ meeting_title(item.stored) }}</strong></a>
+        <span class="pill {{ score_tone(item.stored.analysis.lead_score.score) }}">{{ item.stored.analysis.lead_score.score }}</span><br>
         <span class="muted small">{{ item.reason }} · {{ item.stored.meeting.started_at|ago }}</span></li>{% endfor %}
     </ul>{% else %}<p class="muted small">Nothing at risk in the last three weeks.</p>{% endif %}
   </section>
@@ -93,9 +102,9 @@
   <div class="row between"><h2>Recent meetings</h2><a class="small" href="/">All meetings</a></div>
   {% if recent %}<table>
     {% for s in recent %}<tr data-href="/meetings/{{ s.meeting.meeting_id }}">
-      <td><a class="meeting-title" href="/meetings/{{ s.meeting.meeting_id }}">{{ s.meeting.title or "Meeting" }}</a><br><span class="muted small">{{ s.analysis.meeting_type }}</span></td>
+      <td><a class="meeting-title" href="/meetings/{{ s.meeting.meeting_id }}">{{ meeting_title(s) }}</a><br><span class="muted small">{{ s.analysis.meeting_type }}</span></td>
       <td class="small">{{ s.meeting.started_at|local("%d %b, %H:%M") }}<br><span class="muted">{{ s.meeting.started_at|ago }}</span></td>
-      <td><span class="pill {{ 'hot' if s.analysis.lead_score.score >= 70 else ('warn' if s.analysis.lead_score.score >= 40 else '') }}">{{ s.analysis.lead_score.score }}</span></td>
+      <td><span class="pill {{ score_tone(s.analysis.lead_score.score) }}">{{ s.analysis.lead_score.score }}</span></td>
       <td class="small">{{ s.analysis.sentiment.overall }}</td>
     </tr>{% endfor %}
   </table>{% else %}<p class="muted small">No meeting reports yet. Send {{ bot_name }} to your next call, and the notes, scores and HubSpot update appear here.</p>{% endif %}

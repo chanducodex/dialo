@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Record anyway?{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/policy.css?v={{ asset_v }}">
+<div class="card policy-confirm">
+  <h1>This meeting isn't meant to be recorded</h1>
+  <p>{{ reason }}.</p>
+  <p class="muted">As an admin you can send {{ bot_name }} anyway. The override is written to the audit log.</p>
+  <div class="row policy-actions">
+    <a class="btn" href="{{ back or '/' }}">Don't send it</a>
+    <form method="post" action="{{ action }}" class="inline">
+      {% for name, value in (fields or {}).items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">
+      {% endfor %}<input type="hidden" name="override" value="1">
+      <button class="btn ghost" type="submit">Send anyway</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

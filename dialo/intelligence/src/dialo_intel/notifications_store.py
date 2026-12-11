@@ -3,13 +3,15 @@ meeting with you, or your meeting's report is ready. Each links to the exact pla
 notification per event and person, however many times the event is seen."""
 from __future__ import annotations
 
-import sqlite3
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-KINDS = ("mention", "comment", "reply", "shared", "analysis", "notetaker")
+from dialo_intel.db import connect
+
+KINDS = ("mention", "comment", "reply", "shared", "analysis", "notetaker", "security", "deal_risk")
+KINDS += ("tracker",)                  # a tracker came up in a meeting (tracker_alerts.py)
 MAX_TEXT = 300
 KEEP_READ = timedelta(days=90)
 
@@ -50,7 +52,7 @@ class NotificationStore:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
+        self._db = connect(path)
         with self._lock, self._db:
             self._db.executescript(SCHEMA)
 
@@ -92,6 +94,12 @@ class NotificationStore:
         at = (now or datetime.now(timezone.utc)).isoformat()
         return self._write("UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL",
                            (at, int(notification_id), int(user_id))) > 0
+
+    def mark_read_by_key(self, user_id: int, dedupe: str, now: datetime | None = None) -> bool:
+        """Mark the notification made under this dedupe key read (an alert that no longer needs the person)."""
+        at = (now or datetime.now(timezone.utc)).isoformat()
+        return self._write("UPDATE notifications SET read_at = ? WHERE dedupe = ? AND user_id = ? AND read_at IS NULL",
+                           (at, dedupe, int(user_id))) > 0
 
     def mark_all_read(self, user_id: int, now: datetime | None = None) -> int:
         at = (now or datetime.now(timezone.utc)).isoformat()

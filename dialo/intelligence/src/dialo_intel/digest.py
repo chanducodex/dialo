@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 
 from dialo_intel.accounts_view import MeetingFact, action_key, due_date
 from dialo_intel.models import ActionItem, StoredAnalysis
+from dialo_intel.user_tz import as_datetime, server_zone
 
 UNASSIGNED = "Unassigned"
 NOT_STATED = frozenset({"", "-", "—", "n/a", "na", "none", "unknown", "tbd", "not stated", "unassigned"})
@@ -46,10 +47,13 @@ class Digest:
         """The `accounts_view.action_key` of every action item here, to ask which are done."""
         return [action_key(MeetingFact(stored=a, row=None), item) for a, item in self.action_items]
 
-    def grouped_actions(self, mine: str = "", today: date | None = None) -> tuple[OwnerGroup, ...]:
+    def grouped_actions(self, mine: str = "", today: date | None = None,
+                        zone: tzinfo | None = None) -> tuple[OwnerGroup, ...]:
         """The open action items by owner: the person's own first, then owners with overdue items, then the
-        most to do; inside a group overdue items first (oldest due first), then dated, then undated."""
-        return group_actions(self.action_items, mine, today or datetime.now().astimezone().date())
+        most to do; inside a group overdue items first (oldest due first), then dated, then undated. Days are
+        counted in `zone`, the reader's (the server's when None)."""
+        zone = zone or server_zone()
+        return group_actions(self.action_items, mine, today or datetime.now(zone).date(), zone)
 
 
 def _norm(text: str) -> str:
@@ -66,19 +70,22 @@ def _is_mine(owner: str, mine: str) -> bool:
     return who == name or who.startswith(name + " ") or (len(first) >= 3 and who == first)
 
 
-def _owed(stored: StoredAnalysis, item: ActionItem, today: date) -> Owed:
-    when = stored.meeting.started_at or stored.analyzed_at
-    due_on = due_date(item.due, when.astimezone().date())
+def _owed(stored: StoredAnalysis, item: ActionItem, today: date, zone: tzinfo | None) -> Owed:
+    """The due words read against the meeting's own day in the reader's zone ('today' in a call at 01:30 in India
+    is that Indian day)."""
+    when = as_datetime(stored.meeting.started_at or stored.analyzed_at)
+    due_on = due_date(item.due, when.astimezone(zone or server_zone()).date())
     return Owed(stored, item, due_on, due_on is not None and due_on < today)
 
 
-def group_actions(items: list[tuple[StoredAnalysis, ActionItem]], mine: str, today: date) -> tuple[OwnerGroup, ...]:
+def group_actions(items: list[tuple[StoredAnalysis, ActionItem]], mine: str, today: date,
+                  zone: tzinfo | None = None) -> tuple[OwnerGroup, ...]:
     grouped: dict[str, tuple[str, list[Owed]]] = {}
     for stored, item in items:
         key = _norm(item.owner)
         key = "" if key in NOT_STATED else key
         shown, rows = grouped.setdefault(key, (item.owner.strip() if key else UNASSIGNED, []))
-        rows.append(_owed(stored, item, today))
+        rows.append(_owed(stored, item, today, zone))
     groups = []
     for key, (shown, rows) in grouped.items():
         order = {id(r): n for n, r in enumerate(rows)}

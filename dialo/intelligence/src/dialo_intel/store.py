@@ -3,14 +3,15 @@ from __future__ import annotations
 
 import json
 import logging
-import sqlite3
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 from pydantic import ValidationError
 
+from dialo_intel.db import columns, connect, migrate
 from dialo_intel.models import StoredAnalysis
+from dialo_intel.search_index import SearchIndex
 
 log = logging.getLogger("dialo.store")
 IN_BATCH = 500                    # values per IN (...) list: SQLite caps the parameters in one statement
@@ -56,20 +57,45 @@ def meeting_key(stored_or_id) -> str:
     return str(stored_or_id)
 
 
+def _utc(stamp: str) -> datetime | None:
+    try:
+        when = datetime.fromisoformat(stamp)
+    except (TypeError, ValueError):
+        return None
+    return when.replace(tzinfo=timezone.utc) if when.tzinfo is None else when.astimezone(timezone.utc)
+
+
+def _known_fields_only(payload: str, error: ValidationError) -> dict | None:
+    """The stored report without the fields this version doesn't know, when unknown fields are its only problem.
+    Stored models forbid extra fields (they validate Claude's answer too), so this is how a report saved by a newer
+    Dialo still loads after a rollback. None when anything else is wrong with it."""
+    problems = error.errors()
+    if not problems or any(p.get("type") != "extra_forbidden" for p in problems):
+        return None
+    try:
+        data = json.loads(payload)
+        for problem in problems:
+            *parents, field = problem["loc"]
+            holder = data
+            for step in parents:
+                holder = holder[step]
+            holder.pop(field, None)
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 class Store:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(path, check_same_thread=False, timeout=10)
+        self.path = path
+        self._db = connect(path)
         self._db.executescript(SCHEMA)
-        columns = {row[1] for row in self._db.execute("PRAGMA table_info(analyses)")}
-        self.added_owner_column = "owner_id" not in columns
-        if self.added_owner_column:         # added with sign-in: which engine account recorded it
-            with self._db:
-                self._db.execute("ALTER TABLE analyses ADD COLUMN owner_id INTEGER")
-        if "ai_title" not in columns:       # the short AI title of an untitled meeting: nullable, so old rows stay as they are
-            with self._db:
-                self._db.execute("ALTER TABLE analyses ADD COLUMN ai_title TEXT")
+        # owner_id came with sign-in: when this start adds it, the caller gives the old rows to their recorder
+        self.added_owner_column = "owner_id" not in columns(self._db, "analyses")
+        migrate(self._db)                   # owner_id, ai_title and the indexes (db.MIGRATIONS)
+        self.search = SearchIndex.for_store(self, path)      # full-text search over the reports, for Dialo AI
 
     def save(self, stored: StoredAnalysis) -> None:
         with self._lock, self._db:
@@ -77,6 +103,7 @@ class Store:
                              "VALUES (?, ?, ?, ?, ?)", (meeting_key(stored), stored.analyzed_at.isoformat(),
                                                         stored.model_dump_json(), stored.meeting.owner_id,
                                                         stored.analysis.ai_title or None))
+        self.search.add(stored, self.meeting_rows)
 
     def adopt_unowned(self, owner_id: int) -> int:
         """Give analyses saved before sign-in existed to the account that recorded them."""
@@ -103,7 +130,13 @@ class Store:
     def _load(payload: str) -> StoredAnalysis | None:
         try:
             return StoredAnalysis.model_validate_json(payload)
-        except ValidationError as error:   # e.g. written by an older Dialo version
+        except ValidationError as error:
+            known = _known_fields_only(payload, error)    # written by a newer Dialo (a rollback): drop what's new
+            if known is not None:
+                try:
+                    return StoredAnalysis.model_validate(known)
+                except ValidationError as again:
+                    error = again
             log.warning("skipping a stored analysis that no longer loads (%d errors)", error.error_count())
             return None
 
@@ -135,6 +168,13 @@ class Store:
         loaded = {key: self._load(payload) for key, payload in rows}
         return {key: value for key, value in loaded.items() if value is not None}
 
+    def analyzed_times(self, keys) -> dict[str, datetime]:
+        """When each of these meetings was last analysed, by meeting key, without loading the reports."""
+        rows = self._rows_in("SELECT meeting_key, analyzed_at FROM analyses WHERE meeting_key IN ({marks})",
+                             (meeting_key(k) for k in keys))
+        found = {key: _utc(at) for key, at in rows}
+        return {key: at for key, at in found.items() if at is not None}
+
     # ---- which account recorded which meeting (for "everyone in the meeting can open it") -------
     def remember_meetings(self, rows) -> None:
         keep = [(int(r["id"]), int(r["user_id"]), (r.get("platform") or "").lower(), str(r.get("native_meeting_id")),
@@ -142,9 +182,13 @@ class Store:
                                                    "start_time", "end_time", "data")}, ensure_ascii=False))
                 for r in rows if r.get("id") is not None and isinstance(r.get("user_id"), int)
                 and r.get("platform") and r.get("native_meeting_id")]
-        if keep:
+        if keep:                            # an unchanged row is left as it is: a page load mostly writes nothing
             with self._lock, self._db:
-                self._db.executemany("INSERT OR REPLACE INTO meetings VALUES (?, ?, ?, ?, ?)", keep)
+                self._db.executemany(
+                    "INSERT INTO meetings (meeting_id, owner_id, platform, native_id, payload) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT (meeting_id) DO UPDATE SET owner_id = excluded.owner_id, platform = excluded.platform, "
+                    "native_id = excluded.native_id, payload = excluded.payload "
+                    "WHERE meetings.payload IS NOT excluded.payload", keep)
 
     def meeting_owner(self, meeting_id: int) -> int | None:
         rows = self._rows("SELECT owner_id FROM meetings WHERE meeting_id = ?", (int(meeting_id),))
@@ -171,6 +215,22 @@ class Store:
                              (int(i) for i in meeting_ids if i is not None))
         return {meeting_id: json.loads(payload) for meeting_id, payload in rows}
 
+    def remembered(self, owners, limit: int, skip_statuses=()) -> list[dict]:
+        """The newest `limit` remembered rows of these engine accounts (by calendar time, else start, as
+        sharing.meeting_time dates them), leaving out rows in `skip_statuses`: the Team list pages through
+        colleagues' meetings here, so it never asks the engine once per person."""
+        owners = sorted({int(o) for o in owners if o is not None})
+        skip = tuple(str(s).lower() for s in skip_statuses)
+        if not owners:
+            return []
+        unless = f"AND lower(coalesce(json_extract(payload, '$.status'), '')) NOT IN ({', '.join('?' * len(skip))}) " \
+            if skip else ""
+        rows = self._rows(f"SELECT payload FROM meetings WHERE owner_id IN ({', '.join('?' * len(owners))}) " + unless +
+                          "ORDER BY coalesce(json_extract(payload, '$.data.scheduled_at'), "
+                          "json_extract(payload, '$.start_time'), '') DESC, meeting_id DESC LIMIT ?",
+                          (*owners, *skip, max(0, int(limit))))
+        return [json.loads(r[0]) for r in rows]
+
     def deal_ids(self, keys) -> dict[str, str]:
         """The HubSpot deal each meeting was last sent (or previewed) to, by meeting key."""
         rows = self._rows_in("SELECT meeting_key, deal_id FROM hubspot_syncs WHERE deal_id IS NOT NULL AND meeting_key IN "
@@ -188,6 +248,7 @@ class Store:
             for row_id, answer in self._db.execute("SELECT id, answer FROM questions WHERE scope = 'all'").fetchall():
                 if int(meeting_id) in (json.loads(answer).get("cites") or []):
                     self._db.execute("DELETE FROM questions WHERE id = ?", (row_id,))
+        self.search.forget(key)
 
     # ---- Dialo AI history ---------------------------------------------------------------------
     def save_question(self, user_id: int, scope: str, question: str, answer: dict) -> None:

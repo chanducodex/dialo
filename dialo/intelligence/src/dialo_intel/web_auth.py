@@ -2,23 +2,24 @@
 from __future__ import annotations
 
 import logging
-import threading
-import time
-from collections import defaultdict, deque
 
+import anyio
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
+from starlette.concurrency import run_in_threadpool
 
 from dialo_intel.account_auth import ASK_FOR_ACCESS, SignUpNeeded, SignUpRefused
 from dialo_intel.accounts import AccountError, Accounts, PermissionDenied, SignInError
 from dialo_intel.config import Settings
 from dialo_intel.engine_admin import EngineAdminError
+from dialo_intel.login_limiter import LoginLimiter  # noqa: F401 (re-exported)
 from dialo_intel.ms_auth import FlowStore, MicrosoftSignIn, MicrosoftSignInError
 from dialo_intel.users import ROLE_LABELS, ROLES
 from dialo_intel.web_common import Pages, go, require, safe_next
+from dialo_intel.web_login_code import code_routes
 from dialo_intel.web_passwords import link_url, mail_link
 
-FAILED_PER_EMAIL = 10               # failed sign-ins per email, per window (passwords.py also locks the email)
+FAILED_PER_EMAIL = 10               # failed sign-ins per email from one client address, per window
 FAILED_PER_ADDRESS = 100            # failed sign-ins per client address, per window: a whole office shares one
 MICROSOFT_STARTS = 300              # Microsoft sign-ins started per client address, per window
 LOGIN_WINDOW_S = 300
@@ -27,6 +28,7 @@ TOO_MANY = "Too many sign-in attempts. Wait a few minutes."
 SIGNED_UP = ("Someone, hopefully you, asked to join Dialo with this address. If it wasn't you, ignore this email: "
              "without this link nobody can choose a password for it.")
 MAIL_FAILED = "Dialo couldn't send the email. Ask a Dialo admin for a set-password link."
+PAUSE = anyio.sleep                 # how a slowed sign-in waits: without holding a worker thread
 log = logging.getLogger("dialo.auth")
 
 
@@ -36,66 +38,23 @@ def mail_ready() -> bool:
     return load_mail_config().configured
 
 
-class LoginLimiter:
-    """A sliding window per key: `failed` counts a failure, `blocked` reads, `allow` counts every request."""
-
-    def __init__(self, attempts: int = FAILED_PER_EMAIL, window_s: int = LOGIN_WINDOW_S, max_keys: int = 5000) -> None:
-        self.attempts, self.window_s, self.max_keys = attempts, window_s, max_keys
-        self._seen: dict[str, deque] = defaultdict(deque)
-        self._lock = threading.Lock()
-
-    def allow(self, *keys: str, now: float | None = None) -> bool:
-        """Count one attempt against every key; refuse (counting nothing) if any is spent."""
-        now = time.monotonic() if now is None else now
-        with self._lock:
-            if len(self._seen) > self.max_keys:
-                self._prune(now)
-            windows = [self._window(key, now) for key in keys]
-            if any(len(w) >= self.attempts for w in windows):
-                return False
-            for window in windows:
-                window.append(now)
-            return True
-
-    def blocked(self, *keys: str, now: float | None = None) -> bool:
-        """Whether any key has spent its window (reading never adds a key)."""
-        now = time.monotonic() if now is None else now
-        with self._lock:
-            return any(len(self._window(key, now)) >= self.attempts for key in keys if key in self._seen)
-
-    def failed(self, *keys: str, now: float | None = None) -> None:
-        now = time.monotonic() if now is None else now
-        with self._lock:
-            if len(self._seen) > self.max_keys:
-                self._prune(now)
-            for key in keys:
-                self._window(key, now).append(now)
-
-    def _window(self, key: str, now: float) -> deque:
-        seen = self._seen[key]
-        while seen and now - seen[0] > self.window_s:
-            seen.popleft()
-        return seen
-
-    def _prune(self, now: float) -> None:
-        self._seen = defaultdict(deque, {k: v for k, v in self._seen.items() if v and now - v[-1] <= self.window_s})
-
-
 class SignInGuard:
-    """Separate buckets: failed sign-ins per client address and per email (a success never counts, so colleagues
-    behind one office address don't use each other's allowance up), and Microsoft sign-ins started per address."""
+    """Separate buckets: failed sign-ins per client address and per (address, email) pair (a success never counts,
+    so colleagues behind one office address don't use each other's allowance up, and failures sent from somewhere
+    else never block a person's own address), and Microsoft sign-ins started per address. Failures per email from
+    every address only slow that email down (passwords.delay_s)."""
 
     def __init__(self) -> None:
-        self.addresses, self.emails = LoginLimiter(FAILED_PER_ADDRESS), LoginLimiter(FAILED_PER_EMAIL)
+        self.addresses, self.pairs = LoginLimiter(FAILED_PER_ADDRESS), LoginLimiter(FAILED_PER_EMAIL)
         self.starts = LoginLimiter(MICROSOFT_STARTS)
 
     def blocked(self, client: str, email: str = "") -> bool:
-        return self.addresses.blocked(client) or (bool(email) and self.emails.blocked(email))
+        return self.addresses.blocked(client) or (bool(email) and self.pairs.blocked(f"{client} {email}"))
 
     def failed(self, client: str, email: str = "") -> None:
         self.addresses.failed(client)
         if email:
-            self.emails.failed(email)
+            self.pairs.failed(f"{client} {email}")
 
 
 def microsoft_for(settings: Settings) -> MicrosoftSignIn | None:
@@ -119,6 +78,7 @@ def auth_router(accounts: Accounts, settings: Settings, page: Pages,
         extra = {key: value for key, value in (("error", error), ("message", message)) if value}
         return page(request, "login.html", status_code=status_code, next_path=next_path, domains=domains,
                     open_signup=settings.allow_registrations, first_run=accounts.needs_setup(),
+                    code_ready=mail_ready() and not accounts.needs_setup(),
                     setup_code_path=str(accounts.setup_code_path), microsoft=microsoft is not None,
                     ms_logout_url=microsoft.logout_url if microsoft else "", **extra)
 
@@ -138,11 +98,17 @@ def auth_router(accounts: Accounts, settings: Settings, page: Pages,
         return login_page(request, next_path=safe_next(request.query_params.get("next")))
 
     @router.post("/login")
-    def login(request: Request, email: str = Form(""), password: str = Form(""), setup_code: str = Form(""),
-              next_path: str = Form("/", alias="next")):
+    async def login(request: Request, email: str = Form(""), password: str = Form(""), setup_code: str = Form(""),
+                    next_path: str = Form("/", alias="next")):
         target, client, who = safe_next(next_path), _client(request), email.strip().lower()[:254]
-        if guard.blocked(client, who):
-            return login_page(request, TOO_MANY, target, 429)
+        if guard.blocked(client, who):                     # the page reads the database: off the event loop
+            return await run_in_threadpool(login_page, request, TOO_MANY, target, 429)
+        delay = await run_in_threadpool(accounts.passwords.delay_s, who)      # many recent failures: slower
+        if delay:
+            await PAUSE(delay)
+        return await run_in_threadpool(attempt, request, email, password, setup_code, target, client, who)
+
+    def attempt(request: Request, email: str, password: str, setup_code: str, target: str, client: str, who: str):
         try:
             if accounts.needs_setup():
                 _user, token = accounts.first_admin(email, password, setup_code)
@@ -184,6 +150,7 @@ def auth_router(accounts: Accounts, settings: Settings, page: Pages,
         response.delete_cookie(settings.session_cookie, path="/")
         return response
 
+    code_routes(router, accounts, settings, guard, login_page, signed_in, page, lambda: mail_ready())
     if microsoft is not None:
         _microsoft_routes(router, accounts, settings, microsoft, guard, login_page, signed_in,
                           flow_cookie, pending_cookie, page)
@@ -266,11 +233,12 @@ def _microsoft_routes(router, accounts, settings, microsoft, guard, login_page, 
 
 def users_router(accounts: Accounts, page: Pages, settings: Settings | None = None) -> APIRouter:
     router = APIRouter(prefix="/admin/users")
-
+    microsoft = settings is not None and settings.microsoft_configured     # Microsoft sign-in is offered
     def users_page(request: Request, actor, **extra):
         return page(request, "users.html", people=accounts.directory(actor), audit=accounts.audit(actor, 30),
                     roles=ROLES, role_labels=ROLE_LABELS, me=actor,
-                    has_password={u.id: accounts.users.has_password(u.id) for u in accounts.users.all()}, **extra)
+                    has_password={u.id: accounts.users.has_password(u.id) for u in accounts.users.all()},
+                    microsoft=microsoft, **extra)
 
     def act(request: Request, action) -> RedirectResponse:
         actor = require(request, "users.manage")
@@ -280,10 +248,12 @@ def users_router(accounts: Accounts, page: Pages, settings: Settings | None = No
             return go("/admin/users", error=str(error))
         return go("/admin/users", message=note)
 
-    def with_link(request: Request, actor, target, token: str, note: str):
+    def with_link(request: Request, actor, target, token: str, note: str, reset: bool = False):
         """Show a set-password link once, on this response only (never in a URL or log)."""
         url = link_url(settings, token)
-        emailed = mail_link(settings, target.email, url) if settings is not None else False
+        emailed = mail_link(settings, target.email, url, reset=reset) if settings is not None else False
+        accounts.users.log(actor.email, "emailed the set-password link" if emailed
+                           else "couldn't email the set-password link", target.email)
         return users_page(request, actor, message=note, link={"email": target.email, "url": url, "emailed": emailed})
 
     @router.get("", response_class=HTMLResponse)
@@ -298,8 +268,8 @@ def users_router(accounts: Accounts, page: Pages, settings: Settings | None = No
             target, token = accounts.password_link(actor, added.id)
         except (AccountError, PermissionDenied, EngineAdminError) as error:
             return go("/admin/users", error=str(error))
-        return with_link(request, actor, target, token, f"Added {target.email}. Send them the link below to set "
-                                                         "a password, or they can sign in with Microsoft.")
+        also = " They can also sign in with Microsoft." if microsoft else ""
+        return with_link(request, actor, target, token, f"Added {target.email}. Their set-password link is below.{also}")
 
     @router.post("/{user_id}/password-link")
     def password_link(request: Request, user_id: int):
@@ -309,7 +279,7 @@ def users_router(accounts: Accounts, page: Pages, settings: Settings | None = No
         except (AccountError, PermissionDenied) as error:
             return go("/admin/users", error=str(error))
         return with_link(request, actor, target, token, f"A new set-password link for {target.email} is below. "
-                                                         "Their earlier links no longer work.")
+                                                         "Their earlier links no longer work.", reset=True)
 
     @router.post("/{user_id}/role")
     def role(request: Request, user_id: int, role: str = Form("")):
@@ -327,7 +297,7 @@ def users_router(accounts: Accounts, page: Pages, settings: Settings | None = No
     def bot_limit(request: Request, user_id: int, limit: int = Form(...)):
         def run(actor):
             accounts.set_bot_limit(actor, user_id, limit)
-            return f"Bot limit set to {limit}."
+            return f"Notetaker limit set to {limit}."
         return act(request, run)
 
     return router

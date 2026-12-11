@@ -6,8 +6,10 @@ import subprocess
 
 import pytest
 
+from dialo_intel import web_workspace
 from dialo_intel.web_common import HERE
 from tests.fakes import World
+from tests.test_workspace_manage import FakeManaged
 
 ADMIN = "admin@example.test"
 STATIC = HERE / "static"
@@ -15,7 +17,10 @@ TEMPLATES = HERE / "templates"
 
 
 @pytest.fixture
-def world(tmp_path):
+def world(tmp_path, monkeypatch):
+    """A Dialo whose workspace pages read a fake workspace, so no page depends on a meeting engine being up."""
+    workspace = FakeManaged()
+    monkeypatch.setattr(web_workspace, "client_for", lambda settings, user: workspace)
     return World(tmp_path)
 
 

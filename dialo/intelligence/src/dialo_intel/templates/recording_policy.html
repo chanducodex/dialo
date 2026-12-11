@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Recording policy{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/policy.css?v={{ asset_v }}">
+<h1>Recording policy</h1>
+<p class="muted">Which meetings {{ bot_name }} records for everyone, which it never records, and what guests are told.
+  The policy comes before each person's own rule and switches.</p>
+{% if problem %}<div class="banner err">{{ problem }}</div>{% endif %}
+{% if not planning %}<div class="banner err">Dialo's recording planner is off (DIALO_PLAN_RECORDINGS), so the meeting
+  engine joins by itself and this policy can't be applied to calendar meetings.</div>{% endif %}
+
+<form method="post" action="/settings/recording-policy" class="field-form">
+  <div class="card">
+    <h2>Which meetings are recorded</h2>
+    <p class="muted small">For people who don't have a rule yet. Anyone who connected a calendar already has one.</p>
+    {% for key, label in rules.items() %}<label class="choice"><input type="radio" name="default_rule" value="{{ key }}" {{ 'checked' if key == policy.default_rule }}> {{ label }}</label>{% endfor %}
+    <label class="choice policy-tick"><input type="checkbox" name="apply_now"> Also move everyone whose rule records more than this down to it now</label>
+    <label class="choice policy-tick"><input type="checkbox" name="allow_wider" {{ 'checked' if policy.allow_wider }}> People may choose to record more than this</label>
+    <p class="muted small">Untick it to make this the most anyone records: a wider rule someone chose earlier stops applying.</p>
+  </div>
+
+  <div class="card">
+    <h2>Never record</h2>
+    <p class="muted small">A meeting is skipped for everyone when any of these matches, even if someone switched it on.
+      One per line, or separated by commas.</p>
+    <div class="field-grid">
+      <label>Title words<textarea name="keywords" rows="5" placeholder="{{ suggested|join(', ') }}">{{ policy.keywords|join("\n") }}</textarea></label>
+      <label>Email domains<textarea name="domains" rows="5" placeholder="lawfirm.example">{{ policy.domains|sort|join("\n") }}</textarea></label>
+      <label>Email addresses<textarea name="emails" rows="5" placeholder="someone@example.com">{{ policy.emails|sort|join("\n") }}</textarea></label>
+    </div>
+    <p class="muted small">Suggested title words: {{ suggested|join(", ") }}. Words match whole words in any case, so
+      "HR" matches "HR 1:1" but not "Three".</p>
+    <label class="choice policy-tick"><input type="checkbox" name="skip_private" {{ 'checked' if policy.skip_private }}> Skip invites the calendar marks private</label>
+  </div>
+  <div class="row"><button class="btn">Save policy</button></div>
+</form>
+
+<div class="card" id="notice">
+  <h2>Recording notice</h2>
+  <p class="muted small">Shown to the rep on a live meeting with a Copy button, and added to their prep notes for
+    meetings with outside guests. Say what is recorded, why, how to object, and who to ask about privacy.
+    Leave it empty to show no notice.</p>
+  <form method="post" action="/settings/recording-policy/notice" class="field-form">
+    <label>Notice<textarea name="notice" rows="5" maxlength="2000" placeholder="This call is recorded and transcribed by {{ bot_name }} so we keep accurate notes and follow up on what we agree. The recording stays inside our company. If you'd rather not be recorded, tell us at any time and we'll stop it.">{{ notice.text }}</textarea></label>
+    <label>What the rep says at the start<input name="say" maxlength="400" value="{{ notice.say }}" placeholder="{{ default_say }}"></label>
+    <label>Privacy contact <span class="muted small">(optional email address)</span><input name="contact" type="email" maxlength="254" value="{{ notice.contact }}" placeholder="privacy@example.com"></label>
+    <label class="choice policy-tick"><input type="checkbox" name="disclose" {{ 'checked' if notice.disclose }}> Email the notice to outside guests about an hour before each recorded call</label>
+    <p class="muted small">The email has a "Please don't record me" link. A guest who uses it before the call keeps
+      {{ bot_name }} out of that meeting; after the call, the meeting's owner and admins are asked to review the
+      recording. Guest emails need Dialo's email sending set up.</p>
+    <div class="row"><button class="btn ghost">Save notice</button></div>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Guests who asked not to be recorded</h2>
+  {% if objections %}<table class="policy-table">
+    <tr><th>When</th><th>Guest</th><th>Meeting</th><th></th></tr>
+    {% for o in objections %}<tr>
+      <td class="small nowrap">{{ o.objected_at|local("%d %b, %H:%M") }}</td>
+      <td>{{ o.email }}</td>
+      <td class="small">{{ o.at|local("%d %b, %H:%M") }}</td>
+      <td class="small">{% if o.state == "recorded" %}<a href="/meetings/{{ o.row_id }}">Already recorded: review it</a>{% else %}Not recorded{% endif %}</td>
+    </tr>{% endfor %}
+  </table>{% else %}<p class="muted small">Nobody yet.</p>{% endif %}
+</div>
+{% endblock %}

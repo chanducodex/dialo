@@ -18,7 +18,7 @@
 {%- endmacro %}
 
 {% macro score_pill(score) -%}
-<span class="pill {{ 'hot' if score >= 70 else ('warn' if score >= 40 else 'bad') }}">{{ score }}</span>
+<span class="pill {{ score_tone(score) }}">{{ score }}</span>
 {%- endmacro %}
 
 {% macro sentiment_bar(row) -%}

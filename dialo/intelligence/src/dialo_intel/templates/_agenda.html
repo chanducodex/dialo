@@ -1,0 +1,28 @@
+{# Live notes' agenda and timekeeping. Needs: plan (live_checklist.AgendaList), meeting_id, live. Shown beside "Still to
+   cover" inside the live-notes part, and alone as the answer to a tick (live.js puts it back where it was). #}
+<div class="ln-agenda" id="ln-agenda" data-meeting="{{ meeting_id }}">
+  <div class="row between"><h3>{{ 'Agenda' if plan.topics else 'Time' }}</h3>{% if live and plan.timing and plan.timing.label %}<span class="small ln-time{{ ' warn' if plan.timing.warn }}">{{ plan.timing.label }}</span>{% endif %}</div>
+  {% if plan.topics %}<p class="muted small ln-source">{{ 'From the calendar invite.' if plan.kind == 'invite' else 'Suggested from the prep brief: the invite has no agenda.' }}{% if plan.shown %} {{ plan.done }} of {{ plan.total }} covered.{% endif %}</p>{% endif %}
+  {% if live and plan.timing and plan.timing.nudge %}<p class="ln-nudge small" role="status">{{ plan.timing.nudge }}</p>{% endif %}
+  {% if plan.shown %}<ul class="ln-topics">
+    {% for t in plan.shown %}<li class="ln-topic {{ t.state }}" data-topic="{{ t.key }}">
+      {% if t.state == "auto" or (t.state == "ticked" and not live) %}<input type="checkbox" checked disabled aria-label="Covered">{% endif %}
+      <span class="ln-topic-text"><span class="muted small">{{ t.letter }}.</span> {{ t.label }}{% if t.state == "auto" %} <span class="muted small">Heard in the meeting.</span>{% endif %}</span>
+      {% if live %}<form method="post" action="/meetings/{{ meeting_id }}/live-notes/checklist" class="inline ln-topic-form" data-checklist>
+        <input type="hidden" name="topic" value="{{ t.key }}">
+        {% if t.state != "auto" %}<button class="btn ghost small ln-check" name="action" value="{{ 'untick' if t.state == 'ticked' else 'tick' }}" role="checkbox" aria-checked="{{ 'true' if t.state == 'ticked' else 'false' }}" aria-label="{{ t.label }}: covered" title="{{ 'Not covered after all' if t.state == 'ticked' else 'Mark as covered' }}"><span aria-hidden="true">{{ '&#9745;'|safe if t.state == 'ticked' else '&#9744;'|safe }}</span></button>{% endif %}
+        <button class="btn ghost small" name="action" value="hide" title="Hide this for this meeting">Hide</button>
+      </form>{% endif %}
+    </li>{% endfor %}
+  </ul>
+  {% elif plan.hidden %}<p class="muted small">Everything on the agenda is hidden.</p>{% endif %}
+  {% if plan.hidden %}<details class="ln-hidden"><summary class="muted small">Hidden ({{ plan.hidden|length }})</summary>
+    <ul class="ln-topics">{% for t in plan.hidden %}<li class="ln-topic hidden" data-topic="{{ t.key }}">
+      <span class="ln-topic-text">{{ t.label }}</span>
+      {% if live %}<form method="post" action="/meetings/{{ meeting_id }}/live-notes/checklist" class="inline ln-topic-form" data-checklist>
+        <input type="hidden" name="topic" value="{{ t.key }}">
+        <button class="btn ghost small" name="action" value="show">Show</button>
+      </form>{% endif %}
+    </li>{% endfor %}</ul>
+  </details>{% endif %}
+</div><!--/ln-agenda-->

@@ -1,0 +1,15 @@
+{# The meeting type's own sections (Company context), changing the type, and the context version the notes used
+   (included in meeting.html) #}
+{% from "_notes_fold.html" import fold with context %}
+{% set type_name = a.meeting_type or "meeting" %}
+{% call fold("meeting-type", type_name[:1]|upper ~ type_name[1:] ~ " notes", a.type_sections|length if a.type_sections else none) %}
+  {% if a.type_sections %}<dl class="kv">{% for s in a.type_sections %}<dt>{{ s.section }}</dt><dd>{{ s.answer }}</dd>{% endfor %}</dl>
+  {% else %}<p class="muted small">No questions for this meeting type in these notes.</p>{% endif %}
+  {% if can_act and not live and company_meeting_types is defined %}
+  <form method="post" action="/meetings/{{ ref.meeting_id }}/meeting-type" class="row">
+    <label class="small">Meeting type
+      <select name="meeting_type">{% for t in company_meeting_types() %}<option value="{{ t }}" {{ 'selected' if t|lower == a.meeting_type|lower }}>{{ t }}</option>{% endfor %}</select></label>
+    <button class="btn ghost small">Analyse again as this type</button>
+  </form>{% endif %}
+  <p class="muted small">{% if stored.context_version %}Company context version {{ stored.context_version }}{% elif stored.context_version == 0 %}Built-in company context{% else %}Analysed before company context versions{% endif %}</p>
+{% endcall %}

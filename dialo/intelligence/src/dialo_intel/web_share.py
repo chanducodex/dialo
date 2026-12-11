@@ -24,6 +24,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response,
                                StreamingResponse)
 
+from dialo_intel import audit_log
 from dialo_intel import meeting_view as view
 from dialo_intel.accounts import Accounts
 from dialo_intel.call_stats import call_stats, clock
@@ -305,6 +306,7 @@ def _public_routes(router: APIRouter, service: DialoService, accounts: Accounts,
         shown = (from_clip_start(shown, link) if link.is_clip and recording else shown)[:MAX_TRANSCRIPT_LINES_ON_PAGE]
         user = getattr(request.state, "user", None)
         store.opened(link, _address(request), viewer_user_id=getattr(user, "id", None), now=datetime.now(timezone.utc))
+        audit_log.record_read(accounts.users, user, audit_log.OPENED_SHARE_LINK, link.meeting_id, f"link {link.id}")
         ref = meeting_ref(row)
         clip = clips.state(link) if link.is_clip and link.show_recording else ""
         return render(request, "meeting", token=token, link=link, ref=ref, recording=recording, clip=clip,
@@ -339,6 +341,8 @@ def _public_routes(router: APIRouter, service: DialoService, accounts: Accounts,
         wants_file = download not in ("", "0", "false")
         if wants_file and (not link.allow_download or link.is_clip):
             return Response("Downloads are off for this link.", status_code=403)
+        audit_log.record_read(accounts.users, getattr(request.state, "user", None), audit_log.DOWNLOADED_SHARED_RECORDING
+                              if wants_file else audit_log.STREAMED_SHARED_RECORDING, link.meeting_id, f"link {link.id}")
         if link.is_clip:
             return clip_recording(link)
         try:
@@ -396,5 +400,7 @@ def _public_routes(router: APIRouter, service: DialoService, accounts: Accounts,
         except EngineError:
             return Response("The transcript isn't available right now.", status_code=502)
         text = export("txt", meeting_ref(loaded[1]), clip_lines(lines, source, link), "whisper")
+        audit_log.record(accounts.users, getattr(request.state, "user", None), audit_log.DOWNLOADED_SHARED_TRANSCRIPT,
+                         link.meeting_id, f"link {link.id}")
         return PlainTextResponse(text, headers={**PUBLIC_HEADERS,
                                                 "Content-Disposition": 'attachment; filename="shared-meeting.txt"'})

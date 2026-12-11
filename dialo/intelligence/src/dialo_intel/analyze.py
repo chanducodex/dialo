@@ -6,9 +6,11 @@ from datetime import datetime, timezone
 from functools import lru_cache
 
 from dialo_intel import prompts
+from dialo_intel.company_context import DEFAULT_CONTEXT, CompanyContext
 from dialo_intel.field_values import apply_fields, fields_prompt, fields_schema
 from dialo_intel.fields_store import FieldDef
 from dialo_intel.llm import JsonModel
+from dialo_intel.meeting_templates import apply_type, shape_schema, type_guide
 from dialo_intel.models import ACTION_TYPES, Analysis, Line, MeetingRef, StoredAnalysis
 from dialo_intel.transcript import render_for_prompt
 
@@ -22,17 +24,18 @@ ITEM_FIELDS = {"recommended_actions": ("type",), "competitors": ("context",), "q
                "risk_flags": ("impact",)}
 
 
-RECAP_GUIDE = """
+RECAP_TEMPLATE = """
 
 Recap sections (fill each from the transcript only; leave a list empty when nothing fits):
-- recommended_actions: 2-5 next actions for the Atlas rep, each typed (SET_UP_MEETING, SEND_EMAIL, SHARE_DOCUMENT,
+- recommended_actions: 2-5 next actions for the {short} rep, each typed (SET_UP_MEETING, SEND_EMAIL, SHARE_DOCUMENT,
   SEND_PROPOSAL, FOLLOW_UP_CALL, UPDATE_CRM, or MISCELLANEOUS).
 - prospect_info: the customer's company, size, current tools, and the stakeholders with their roles, as stated.
 - use_case, customer_reactions, pain_points, product_discussion: short bullets in plain words.
 - competitors: each competitor or alternative named, with what was said about them.
-- questions_asked: notable questions with who asked; by_seller is true when an Atlas person asked.
+- questions_asked: notable questions with who asked; by_seller is true when someone from {short} asked.
 - risk_flags: give each risk its impact on the deal.
 - decision_process_summary: how they will decide (steps, people, timing), or "not stated"."""
+RECAP_GUIDE = RECAP_TEMPLATE.format(short=DEFAULT_CONTEXT.short_name)
 
 
 def _no_defaults(node):
@@ -80,10 +83,12 @@ def _schema() -> dict:
     return schema
 
 
-def analysis_schema(fields: list[FieldDef] | None = None) -> dict:
+def analysis_schema(fields: list[FieldDef] | None = None, context: CompanyContext | None = None,
+                    meeting_type: str | None = None) -> dict:
     """The JSON schema Claude must follow. With the admin's fields, custom_fields asks for exactly those
-    keys, each a {value, quote} (dropdowns limited to their options)."""
-    schema = copy.deepcopy(_schema())
+    keys, each a {value, quote} (dropdowns limited to their options). The company context gives the meeting
+    types (only `meeting_type` when the rep chose it) and the product names."""
+    schema = shape_schema(_schema(), context or DEFAULT_CONTEXT, meeting_type)
     if fields is not None:              # an empty list means "no custom fields", not free-form ones
         schema["properties"]["custom_fields"] = fields_schema(fields)
     return schema
@@ -104,15 +109,20 @@ def build_stdin(meeting: MeetingRef, lines: list[Line], source: str) -> str:
 
 def analyze_meeting(meeting: MeetingRef, lines: list[Line], source: str, llm: JsonModel,
                     model_name: str = "claude", fields: list[FieldDef] | None = None,
-                    follow_up_style: str = "") -> StoredAnalysis:
+                    follow_up_style: str = "", context: CompanyContext | None = None,
+                    meeting_type: str | None = None) -> StoredAnalysis:
+    """`context` is the company context (the built-in one when None); `meeting_type` is the rep's choice, if any."""
     if not lines:
         raise ValueError("No transcript to analyse for this meeting yet.")
-    prompt = (prompts.INSTRUCTION + RECAP_GUIDE + prompts.TITLE_GUIDE + (fields_prompt(fields) if fields is not None else "")
+    context = context or DEFAULT_CONTEXT
+    prompt = (prompts.INSTRUCTION + RECAP_TEMPLATE.format(short=context.short_name) + prompts.TITLE_GUIDE
+              + (fields_prompt(fields) if fields is not None else "") + type_guide(context, meeting_type)
               + follow_up_style)
-    payload = llm.complete_json(system=prompts.SYSTEM, prompt=prompt,
-                                stdin_text=build_stdin(meeting, lines, source), schema=analysis_schema(fields))
-    analysis = Analysis.model_validate(payload)
+    payload = llm.complete_json(system=prompts.system_prompt(context), prompt=prompt,
+                                stdin_text=build_stdin(meeting, lines, source),
+                                schema=analysis_schema(fields, context, meeting_type))
+    analysis = apply_type(Analysis.model_validate(payload), context, meeting_type)
     if fields is not None:
         analysis = apply_fields(analysis, fields, lines)
     return StoredAnalysis(meeting=meeting, transcript_source=source, analysis=analysis,
-                          analyzed_at=datetime.now(timezone.utc), model=model_name)
+                          analyzed_at=datetime.now(timezone.utc), model=model_name, context_version=context.version)

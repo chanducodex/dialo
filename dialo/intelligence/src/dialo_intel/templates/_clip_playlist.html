@@ -1,0 +1,6 @@
+{#- Inside the clip form: send the same start and end to one of your playlists instead of making a link. -#}
+{% if playlists_for is defined %}{% set my_playlists = playlists_for(user, ref.meeting_id) %}{% if my_playlists %}
+      <input type="hidden" name="meeting_id" value="{{ ref.meeting_id }}">
+      <select name="playlist_id" aria-label="Playlist for this clip">{% for p in my_playlists %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select>
+      <button class="btn ghost small" formaction="/playlists/add">Add to playlist</button>
+{% endif %}{% endif %}

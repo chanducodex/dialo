@@ -32,7 +32,7 @@
         <span class="row-actions">
           {% if m.link %}<form method="post" action="/meetings/{{ m.row.id }}/send-now" class="inline"><button class="btn ghost small" type="submit">Send now</button></form>{% endif %}
           {% if m.manual %}<a class="small" href="/meetings/{{ m.row.id }}/plan">Edit</a>
-            <form method="post" action="/meetings/{{ m.row.id }}/plan/cancel" class="inline"><button class="linkbtn small" type="submit">Cancel</button></form>{% endif %}
+            <form method="post" action="/meetings/{{ m.row.id }}/plan/cancel" class="inline" data-confirm="The notetaker won't join this planned meeting." data-confirm-title="Cancel the planned notetaker?" data-confirm-action="Cancel it"><button class="linkbtn small" type="submit">Cancel</button></form>{% endif %}
         </span></td>
     </tr>{% endfor %}
   </table>
@@ -46,13 +46,13 @@
 {% set shown_n = shown_count if shown_count is defined else meetings|length %}
 <div class="card meetings-list">
   <div class="row list-head">
-    <h1 class="list-title">Meetings <span class="count muted small">{{ shown_n }}{% if shown_n != total %} of {{ total }}{% endif %}</span></h1>
+    <h1 class="list-title">Meetings {% if shown_n is not none %}<span class="count muted small">{{ shown_n }}{% if shown_n != total %} of {{ total }}{% endif %}</span>{% endif %}</h1>
     {% if can_team %}<span class="seg-switch small"><a href="/?scope=mine" class="{{ 'on' if not team }}" {{ 'aria-current="true"'|safe if not team }}>Mine</a><a href="/?scope=team" class="{{ 'on' if team }}" {{ 'aria-current="true"'|safe if team }}>Team</a></span>{% endif %}
   </div>
-  {#- One search box. It filters this list by name or ID; the link under it carries the same words to the transcript search -#}
+  {#- One search box. It filters this list by the title shown and the people and companies on the invite; the link under it carries the same words to the transcript search -#}
   <form method="get" action="/" class="filters" data-autosubmit role="search">
     {% if can_team %}<input type="hidden" name="scope" value="{{ 'team' if team else 'mine' }}">{% endif %}
-    <input type="search" name="q" value="{{ q }}" maxlength="200" placeholder="Search meetings by name or ID" aria-label="Search meetings">
+    <input type="search" name="q" value="{{ q }}" maxlength="200" placeholder="Search by meeting, company or person" aria-label="Search meetings">
     <select name="platform" aria-label="Platform"><option value="">All platforms</option>
       {% for p in platforms %}<option value="{{ p }}" {{ 'selected' if p == platform }}>{{ p|platform_name }}</option>{% endfor %}</select>
     <select name="status" aria-label="Status"><option value="">All statuses</option>
@@ -60,7 +60,7 @@
     <button class="btn ghost" type="submit">Search</button>
     {% if q or platform or status %}<a class="small" href="{{ '/?scope=team' if team else '/' }}">Clear</a>{% endif %}
   </form>
-  <p class="muted small search-hint">{% if q %}<a href="/search?q={{ q|urlencode }}{% if team %}&amp;scope=team{% endif %}">Search what was said in transcripts for “{{ q }}”</a>{% else %}Matches meeting names and IDs. <a href="/search{% if team %}?scope=team{% endif %}">Search what was said in transcripts</a>{% endif %}</p>
+  <p class="muted small search-hint">{% if q %}<a href="/search?q={{ q|urlencode }}{% if team %}&amp;scope=team{% endif %}">Search what was said in transcripts for “{{ q }}”</a>{% else %}Matches meeting names, the people invited and their companies. <a href="/search{% if team %}?scope=team{% endif %}">Search what was said in transcripts</a>{% endif %}</p>
   {% if not meetings %}<div class="empty-state"><div class="empty-icon">{{ icon("search" if total else "meetings") }}</div><p>{% if total %}No meetings match. <a href="{{ '/?scope=team' if team else '/' }}">Show all</a>{% if q %}, or <a href="/search?q={{ q|urlencode }}">search the transcripts for “{{ q }}”</a>{% endif %}.{% else %}No meetings yet. Paste a meeting link above, or <a href="/calendar">connect your calendar</a> and {{ bot_name }} joins your calls by itself.{% endif %}</p></div>{% else %}
   <table>
     <tr><th>Meeting</th><th>When</th><th class="num">Length</th><th>Status</th><th class="num">Lead score</th><th>Sentiment</th></tr>
@@ -78,12 +78,17 @@
       <td class="small num">{% if m.attempts %}—{% else %}{{ duration(m.ref.started_at, m.ref.ended_at) or "—" }}{% endif %}</td>
       <td class="small"><span class="dot {{ status_tone(m.status) }}"></span>{{ status_label(m.status) }}{% if m.reason %}<br><span class="muted">{{ m.reason }}</span>{% endif %}
         {% if m.send_again %}<form method="post" action="/meetings/{{ m.row.id }}/send-again" class="inline"><button class="btn ghost small" type="submit">Send again</button></form>{% endif %}</td>
-      <td class="num">{% if m.analysis %}<span class="pill {{ 'hot' if m.analysis.analysis.lead_score.score >= 70 else ('warn' if m.analysis.analysis.lead_score.score >= 40 else '') }}">{{ m.analysis.analysis.lead_score.score }}</span>
+      <td class="num">{% if m.analysis %}<span class="pill {{ score_tone(m.analysis.analysis.lead_score.score) }}">{{ m.analysis.analysis.lead_score.score }}</span>
           {% elif m.busy %}{{ loader("sm", "Analysing", text=True) }}{% else %}<span class="muted">—</span>{% endif %}</td>
       <td class="small">{% if m.analysis %}{{ m.analysis.analysis.sentiment.overall }}{% else %}<span class="muted">—</span>{% endif %}</td>
     </tr>
     {% endfor %}
   </table>
   {% endif %}
+  {% if paging is defined and (paging.first or paging.older_href or paging.newer_href or paging.searched) %}<nav class="pager small" aria-label="Pages of meetings">
+    <span class="muted">{% if paging.first %}Showing {{ paging.first }}–{{ paging.last }}{% if paging.total is not none %} of {{ paging.total }}{% endif %}{% endif %}{% if paging.searched %}{{ ' · searched' if paging.first else 'Searched' }} the latest {{ paging.searched }} recordings{% endif %}</span>
+    {% if paging.newer_href %}<a href="{{ paging.newer_href }}" rel="prev">Newer</a>{% endif %}
+    {% if paging.older_href %}<a href="{{ paging.older_href }}" rel="next">Older</a>{% endif %}
+  </nav>{% endif %}
 </div>
 {% endblock %}

@@ -12,8 +12,11 @@ from urllib.parse import quote, urlencode
 
 import httpx
 
+from dialo_intel import error_text
 from dialo_intel.captions import collapse_captions, parse_jsonl
+from dialo_intel.log_redact import endpoint
 from dialo_intel.models import Line, MeetingRef
+from dialo_intel.segment_time import first_clock_time, in_meeting_time
 
 Runner = Callable[..., subprocess.CompletedProcess]
 log = logging.getLogger("dialo.engine")
@@ -26,11 +29,13 @@ CALENDAR_ID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa
 
 
 class EngineError(RuntimeError):
-    """A failed engine call. `status` is the HTTP status, or None when the engine couldn't be reached."""
+    """A failed engine call. The message is for people (error_text); `detail` is the technical account for the log.
+    `status` is the HTTP status, or None when the engine couldn't be reached."""
 
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(self, message: str, status: int | None = None, detail: str = "") -> None:
         super().__init__(message)
         self.status = status
+        self.detail = detail or message
 
     @property
     def refused(self) -> bool:
@@ -101,18 +106,22 @@ class EngineClient:
             # a caller in a hurry (the colleague check) may cap this one call; otherwise the client's own timeout
             response = self._client.get(path, **({"timeout": timeout} if timeout is not None else {}))
         except httpx.HTTPError as error:
-            raise EngineError(f"Cannot reach the Dialo meeting engine ({error.__class__.__name__}). Is the stack up?") from error
+            raise EngineError(error_text.ENGINE_DOWN,
+                              detail=f"GET {endpoint(path)}: {error.__class__.__name__}") from error
         if response.status_code >= 400:
-            log.warning("GET %s -> %s: %s", path, response.status_code, response.text[:300])
-            raise EngineError(f"The Dialo meeting engine answered {response.status_code} for {path.split('?')[0]}.",
-                              response.status_code)
+            # the endpoint and status only: queries carry search words, bodies can echo links and passcodes
+            log.warning("GET %s -> %s", endpoint(path), response.status_code)
+            raise EngineError(error_text.engine_status(response.status_code), response.status_code,
+                              detail=f"GET {endpoint(path)} -> {response.status_code}")
         try:
             return response.json()
         except ValueError as error:
-            raise EngineError("The Dialo meeting engine returned something that isn't JSON.") from error
+            raise EngineError(error_text.ENGINE_TROUBLE, detail=f"GET {endpoint(path)}: not JSON") from error
 
-    def meetings(self, limit: int = 50) -> list[dict]:
-        payload = self._get(f"/meetings?limit={limit}")
+    def meetings(self, limit: int = 50, offset: int = 0) -> list[dict]:
+        """One page of this account's meetings, newest first: `limit` rows (the engine sends at most 100) after
+        skipping `offset`."""
+        payload = self._get(f"/meetings?limit={int(limit)}" + (f"&offset={int(offset)}" if offset else ""))
         rows = payload.get("meetings", payload) if isinstance(payload, dict) else payload
         return list(rows or [])
 
@@ -137,8 +146,22 @@ class EngineClient:
         return self._send("PATCH", f"/meetings/{int(meeting_id)}", {"auto_join": bool(on)})
 
     def segments(self, meeting_id: int) -> list[dict]:
+        """The meeting's transcript segments, timed in seconds from the meeting's start (the live pipeline stores
+        clock time: see segment_time)."""
         payload = self._get(f"/transcripts/by-id/{meeting_id}")
-        return list(payload.get("segments", []) if isinstance(payload, dict) else [])
+        raw = list(payload.get("segments", []) if isinstance(payload, dict) else [])
+        if first_clock_time(raw) is None:
+            return raw
+        return in_meeting_time(raw, self.meeting_start(meeting_id))
+
+    def meeting_start(self, meeting_id: int) -> float | None:
+        """When the meeting started, in epoch seconds; None when the engine can't say."""
+        try:
+            started = parse_time(self.meeting(meeting_id).get("start_time"))
+        except EngineError:
+            log.warning("start time of meeting %s unavailable; timing its transcript from the first line", meeting_id)
+            return None
+        return started.timestamp() if started else None
 
     def send_bot(self, meeting_url: str, bot_name: str, language: str | None = "en",
                  passcode: str | None = None) -> dict:
@@ -148,40 +171,40 @@ class EngineClient:
         try:
             response = self._client.post("/bots", json=body)
         except httpx.HTTPError as error:
-            raise EngineError("Cannot reach the Dialo meeting engine. Is the stack up?") from error
+            raise EngineError(error_text.ENGINE_DOWN, detail=f"POST /bots: {error.__class__.__name__}") from error
         if response.status_code >= 400:
-            # the body can echo the meeting link and passcode: log it, don't show it
-            log.warning("POST /bots -> %s: %s", response.status_code, response.text[:300])
-            if response.status_code >= 500:
-                raise EngineError("The meeting engine couldn't start the notetaker. Try again in a minute; if it keeps "
-                                  "failing, ask an admin to check System health.", response.status_code)
-            reason = {409: "a Dialo bot is already in that meeting", 403: "the bot limit was reached",
-                      422: "Dialo could not read that meeting link"}.get(response.status_code, "the engine refused it")
-            raise EngineError(f"The bot could not be sent ({response.status_code}: {reason}).", response.status_code)
+            # the body can echo the meeting link and passcode: the status only
+            log.warning("POST /bots -> %s", response.status_code)
+            raise EngineError(error_text.send_refused(response.status_code), response.status_code,
+                              detail=f"POST /bots -> {response.status_code}")
         return response.json()
 
     def stop_bot(self, platform: str, native_id: str) -> None:
         try:
             response = self._client.delete(f"/bots/{platform}/{quote(native_id, safe='')}")
         except httpx.HTTPError as error:
-            raise EngineError("Cannot reach the Dialo meeting engine. Is the stack up?") from error
+            raise EngineError(error_text.ENGINE_DOWN, detail=f"DELETE /bots: {error.__class__.__name__}") from error
         if response.status_code >= 400:
-            raise EngineError(f"The bot could not be stopped ({response.status_code}).", response.status_code)
+            log.warning("DELETE /bots -> %s", response.status_code)
+            raise EngineError(error_text.stop_refused(response.status_code), response.status_code,
+                              detail=f"DELETE /bots -> {response.status_code}")
 
     # ---- the signed-in person's account and calendar -----------------------------------------
     def _send(self, method: str, path: str, body: dict | None = None) -> dict:
         try:
             response = self._client.request(method, path, json=body)
         except httpx.HTTPError as error:
-            raise EngineError("Cannot reach the Dialo meeting engine. Is the stack up?") from error
+            raise EngineError(error_text.ENGINE_DOWN,
+                              detail=f"{method} {endpoint(path)}: {error.__class__.__name__}") from error
         if response.status_code >= 400:
             # calendar bodies can echo the secret feed link: log the status only
-            log.warning("%s %s -> %s", method, path, response.status_code)
-            raise EngineError(f"The Dialo meeting engine refused that ({response.status_code}).", response.status_code)
+            log.warning("%s %s -> %s", method, endpoint(path), response.status_code)
+            raise EngineError(error_text.engine_status(response.status_code), response.status_code,
+                              detail=f"{method} {endpoint(path)} -> {response.status_code}")
         try:
             return dict(response.json()) if response.content else {}
         except ValueError as error:
-            raise EngineError("The Dialo meeting engine returned something that isn't JSON.") from error
+            raise EngineError(error_text.ENGINE_TROUBLE, detail=f"{method} {endpoint(path)}: not JSON") from error
 
     def me(self) -> dict:
         """The engine account behind this key: {user_id, email, scopes}."""
@@ -255,6 +278,18 @@ class EngineClient:
                         "kind": "video" if media is video else "audio"}
         return None
 
+    def recording_ids(self, meeting_id: int) -> list[int]:
+        """The ids of every recording of this meeting (the retention run deletes them one by one)."""
+        payload = self._get(f"/recordings?meeting_id={int(meeting_id)}")
+        rows = payload.get("recordings", payload) if isinstance(payload, dict) else payload
+        return [int(r["id"]) for r in rows or [] if isinstance(r, dict) and r.get("meeting_id") == meeting_id
+                and r.get("id") is not None]
+
+    def delete_recording(self, recording_id: int) -> dict:
+        """Delete one recording's files and its record (the meeting and its transcript stay). The engine refuses
+        (409) while the meeting is still going, and answers 404 for a recording that isn't there."""
+        return self._send("DELETE", f"/recordings/{int(recording_id)}")
+
     def _finished(self, recording_id: int, media_id) -> bool:
         """Whether this media file's upload finished. Only a recording's detail says so (the list leaves
         upload bookkeeping out)."""
@@ -274,7 +309,7 @@ class EngineClient:
         try:
             response = self._client.send(request, stream=True)
         except httpx.HTTPError as error:
-            raise EngineError("Cannot reach the Dialo meeting engine.") from error
+            raise EngineError(error_text.ENGINE_DOWN, detail=f"GET recording media: {error.__class__.__name__}") from error
         keep = {k: v for k, v in response.headers.items()
                 if k.lower() in {"content-type", "content-length", "content-range", "accept-ranges"}}
 
@@ -356,6 +391,24 @@ class EngineClient:
 
     def calendar_status_one(self, calendar_id: str) -> dict:
         return self._send("GET", self._calendar_path(calendar_id, "/sync"))
+
+
+class CaptionsFolder:
+    """Teams captions saved as files, one folder per meeting: <root>/<meeting id>/*.captions.jsonl. For a server where
+    Dialo has no Docker access: the host copies each bot container's captions tape there (deploy: save-captions)."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = Path(root)
+
+    def lines(self, meeting_id: int) -> list[Line]:
+        folder = self.root / str(int(meeting_id))
+        if not folder.is_dir():
+            return []
+        records = []
+        for path in sorted(folder.glob("*.captions.jsonl")):
+            if path.is_file() and not path.is_symlink():
+                records += parse_jsonl(path.read_text(encoding="utf-8", errors="replace"))
+        return collapse_captions(records)
 
 
 class CaptionsSource:

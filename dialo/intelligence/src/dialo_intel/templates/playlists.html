@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Playlists{% endblock %}
+{% macro playlist_list(lists, empty, show_owner=false) -%}
+{% if lists %}<ul class="playlist-cards">
+  {% for p in lists %}<li><a href="/playlists/{{ p.id }}"><strong>{{ p.name }}</strong></a>
+    {% if p.team %}<span class="pill">Team</span>{% else %}<span class="pill">Private</span>{% endif %}<br>
+    <span class="muted small">{{ counts.get(p.id, 0) }} item{{ '' if counts.get(p.id, 0) == 1 else 's' }}{% if show_owner %} · by {{ owners.get(p.owner_id, "a colleague") }}{% endif %} · updated {{ p.updated_at|local("%d %b %Y") }}</span>
+    {% if p.about %}<p class="small">{{ p.about }}</p>{% endif %}</li>{% endfor %}
+</ul>{% else %}<p class="muted small">{{ empty }}</p>{% endif %}
+{%- endmacro %}
+{% block content %}
+<link rel="stylesheet" href="/static/playlists.css?v={{ asset_v }}">
+<h1>Playlists</h1>
+<p class="muted">Collect great calls and moments for onboarding and coaching. Each person sees a meeting in a playlist only if they can already open that meeting.</p>
+
+<div class="playlists-layout">
+  <section>
+    <div class="card"><h2>Your playlists</h2>
+      {{ playlist_list(mine, "No playlists yet. Make one here, or from any meeting page with Add to playlist.") }}</div>
+    <div class="card"><h2>Shared with you</h2>
+      {{ playlist_list(shared, "Nobody has shared a playlist with you yet.", show_owner=true) }}</div>
+    <div class="card"><h2>Team playlists</h2>
+      {{ playlist_list(team, "No team playlists yet.", show_owner=true) }}</div>
+  </section>
+  <aside class="card" id="new-playlist">
+    <h2>New playlist</h2>
+    <form method="post" action="/playlists" class="playlist-form">
+      <label>Name <input type="text" name="name" maxlength="80" required placeholder="For example: Pricing objections"></label>
+      <label>What it is for <span class="muted">(optional)</span>
+        <textarea name="about" rows="2" maxlength="500" placeholder="Calls where the rep handled a discount ask well"></textarea></label>
+      <label>Who can see it
+        <select name="visibility">{% for key, label in visibilities.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
+      <button class="btn">Make playlist</button>
+    </form>
+  </aside>
+</div>
+{% endblock %}

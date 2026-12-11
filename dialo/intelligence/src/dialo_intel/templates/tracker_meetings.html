@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ tracker.name }}: calls{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/trackers.css?v={{ asset_v }}">
+<div class="analytics">
+<a class="small" href="{{ link('/analytics', filters) if can_team else '/analytics' }}">← Dashboard</a>
+<h1>{{ tracker.name }}</h1>
+<p class="muted small tracker-sub">{{ tracker.category_label }} · last {{ filters.days }} days{% if filters.product %} · {{ filters.product }}{% endif %}{% if filters.meeting_type %} · {{ filters.meeting_type }}{% endif %}
+  · {{ calls|length }} call{{ '' if calls|length == 1 else 's' }}</p>
+<div class="card">
+  {% if calls %}<table>
+    <tr><th>Meeting</th><th>Rep</th><th>When</th><th class="num">Mentions</th><th>First moment</th></tr>
+    {% for c in calls %}{% set s = c.stored %}<tr>
+      <td><a class="meeting-title" href="/meetings/{{ s.meeting.meeting_id }}#trackers">{{ meeting_title(s) if meeting_title is defined else (s.meeting.title or "Meeting") }}</a></td>
+      <td class="small">{{ c.owner }}</td>
+      <td class="small">{{ when(s)|local("%d %b, %H:%M") }}</td>
+      <td class="num small">{{ c.hits|length }}</td>
+      <td class="small"><a href="/meetings/{{ s.meeting.meeting_id }}?t={{ c.first.seconds|int }}">{{ c.first.label }}</a> {{ c.first.speaker }}: “{{ c.first.quote }}”</td>
+    </tr>{% endfor %}
+  </table>{% else %}<p class="muted">No calls in this period mention it.</p>{% endif %}
+</div>
+</div>
+{% endblock %}

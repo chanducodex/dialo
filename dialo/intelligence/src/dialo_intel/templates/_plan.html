@@ -13,7 +13,7 @@
 <form method="post" action="/calendar/meetings/{{ m.row.id }}/record" class="inline">
   <input type="hidden" name="back" value="{{ back }}">
   {% if m.plan and m.plan.record %}<button class="btn ghost small" name="choice" value="off">Don't record</button>
-  {% elif not (m.plan and m.recorder) %}<button class="btn ghost small" name="choice" value="on">Record</button>{% endif %}
+  {% elif not (m.plan and m.recorder) and not m.blocked %}<button class="btn ghost small" name="choice" value="on">Record</button>{% endif %}
   {% if m.switch is not none %}<button class="linkbtn small" name="choice" value="auto">Use my rule</button>{% endif %}
 </form>
 {% endif %}

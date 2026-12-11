@@ -73,3 +73,12 @@ ol.acct-timeline li::before { content:""; position:absolute; left:-6px; top:4px;
 .acct-moods { margin-top:10px; line-height:2; }
 .acct-moods a.pill { text-decoration:none; }
 table.accounts .pill { white-space:nowrap; }
+/* Deal warnings: on an account, in the Accounts list and on the Dashboard (templates/_deal_warnings.html and friends) */
+.deal-warning-list { list-style:none; margin:0; padding:0; }
+.deal-warning-list li { padding:10px 0; border-top:1px solid var(--line); }
+.deal-warning-list li:first-child { border-top:0; padding-top:0; }
+.deal-warning-list .small { margin-top:4px; }
+.deal-warning-count { white-space:nowrap; }
+.deal-warning-count.bad { color:var(--bad); }
+.deal-warning-count.warn { color:var(--warn); }
+.deal-warnings td .pill { margin:0 4px 4px 0; }

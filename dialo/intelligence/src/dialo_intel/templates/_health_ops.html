@@ -1,0 +1,30 @@
+{#- System health: how Dialo is set up, its background loops, and live notetakers against the cap (health_ops.py) -#}
+{% set cap = ops.capacity %}
+<div class="grid">
+  <div class="card">
+    <h2>Configuration</h2>
+    <table class="kvtable">
+      {% for item in ops.integrations %}<tr><td>{{ item.name }}</td>
+        <td class="small"><span class="pill {{ 'good' if item.ready else 'warn' }}">{{ item.state }}</span>
+          {% if item.reason %}<span class="muted">{{ item.reason }}</span>{% endif %}</td></tr>
+      {% endfor %}
+    </table>
+    <p class="muted small">Dialo logs these lines when it starts. Change them with the <code>DIALO_*</code> settings and restart Dialo.</p>
+  </div>
+  <div class="card">
+    <h2>Notetakers and loops</h2>
+    <table class="kvtable">
+      <tr><td>Live notetakers</td><td class="small">
+        {% if cap.cap %}<span class="pill {{ 'bad' if cap.at_capacity else 'good' }}">{{ cap.live }} of {{ cap.cap }}</span>
+          {% if cap.at_capacity %}at capacity: new notetakers are refused until one leaves{% endif %}
+        {% else %}<span class="pill">{{ cap.live }}</span> no limit set{% endif %}
+        {% if not cap.complete %}<span class="muted">· some accounts didn't answer in time</span>{% endif %}</td></tr>
+      {% for worker in ops.loops %}<tr><td>{{ worker.name|capitalize }}</td>
+        <td class="small">{% if worker.stale %}<span class="pill bad">stalled</span>{% else %}<span class="pill good">running</span>{% endif %}
+          last pass {{ worker.when|ago }} · every {{ worker.every_s }} s</td></tr>
+      {% else %}<tr><td>Background loops</td><td class="muted small">None running in this process.</td></tr>
+      {% endfor %}
+    </table>
+    <p class="muted small">A loop with no pass for three times its interval (longer for loops that wait on Claude or send emails) has stalled, and <code>/readyz</code> then reports Dialo as not ready.</p>
+  </div>
+</div>

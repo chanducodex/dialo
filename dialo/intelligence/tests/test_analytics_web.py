@@ -45,7 +45,7 @@ def ids_of(email, world):
 # ---- the leadership dashboard ------------------------------------------------------------------------
 def test_leaders_see_tiles_leaderboard_heat_map_risks_and_competitors(world):
     page = unescape(world.client(ADMIN).get("/analytics").text)
-    assert "Sales leadership" in page and "Rep leaderboard" in page and "Qualification skills" in page
+    assert "<h1" in page and ">Dashboard</h1>" in page and "Rep leaderboard" in page and "Qualification skills" in page
     assert "asha.rao" in page and "ben.k" in page and "Availity" in page and "budget not confirmed" in page
     assert "Average lead score" in page and "/analytics/meetings?days=30&amp;metric=at_risk" not in page
     assert "/analytics/meetings?days=30&metric=at_risk" in page            # every number clicks through

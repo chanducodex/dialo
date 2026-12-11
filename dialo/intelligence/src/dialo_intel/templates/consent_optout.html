@@ -1,0 +1,47 @@
+{% import "_brand.html" as brand %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <title>Recording notice · Dialo</title>
+  <link rel="icon" href="/brand/dialo-icon-small.svg?v={{ asset_v }}" type="image/svg+xml">
+  <script src="/static/theme.js?v={{ asset_v }}"></script>
+  <link rel="stylesheet" href="/static/vendor/basecoat/basecoat-dialo.css?v={{ asset_v }}">
+  <link rel="stylesheet" href="/static/dialo.css?v={{ asset_v }}">
+  {% for sheet in ("brand", "share", "responsive", "policy") %}<link rel="stylesheet" href="/static/{{ sheet }}.css?v={{ asset_v }}">{% endfor %}
+</head>
+<body class="bare public-share">
+<header>{{ brand.lockup(href=None) }}</header>
+<main class="public-main">
+  <div class="card optout-card">
+  {% if mode == "invalid" %}
+    <h1>Recording notice</h1>
+    <p>This link isn't valid. Use the link in the email you were sent, or reply to that email to say you'd rather not
+      be recorded.</p>
+  {% elif mode == "busy" %}
+    <h1>Recording notice</h1>
+    <p>Too many tries just now. Wait a few minutes and open the link again.</p>
+  {% else %}
+    <h1>{{ "Recording notice" if mode in ("ask", "already") else "Thanks, we've got your request" }}</h1>
+    <p class="muted">Your call with {{ host }}{% if when %} on {{ when }}{% endif %}.</p>
+    {% if mode == "ask" %}
+      {% if notice.text %}<p class="notice-text">{{ notice.text }}</p>{% endif %}
+      {% if notice.contact %}<p class="small">Privacy questions: <a href="mailto:{{ notice.contact }}">{{ notice.contact }}</a></p>{% endif %}
+      <form method="post" action="/optout/{{ request.path_params.token }}">
+        <button class="btn" type="submit">Please don't record me</button>
+      </form>
+    {% elif mode == "already" %}
+      <p>You've already asked not to be recorded in this call, and {{ host }} has been told.</p>
+    {% elif mode == "planned" %}
+      <p>{{ bot_name }} won't join this call, and {{ host }} has been told. You don't need to do anything else.</p>
+    {% else %}
+      <p>This call was already recorded. We've asked {{ host }} and the company's admins to review the recording and
+        delete it if it should go.</p>
+    {% endif %}
+    {% if mode != "ask" and notice.contact %}<p class="small">Questions: <a href="mailto:{{ notice.contact }}">{{ notice.contact }}</a></p>{% endif %}
+  {% endif %}
+  </div>
+</main>
+</body>
+</html>

@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import logging
 import re
-from html import escape
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse
 
+from dialo_intel.account_auth import SessionEnded
+from dialo_intel.account_emails import link_email
 from dialo_intel.accounts import Accounts, SignInError
 from dialo_intel.config import Settings
 from dialo_intel.web_common import Pages, current_user, go
@@ -42,24 +43,17 @@ def link_url(settings: Settings | None, token: str) -> str:
     return f"{base}/set-password?token={token}"
 
 
-ADMIN_ADDED = "A Dialo admin set up your account."
-
-
-def mail_link(settings: Settings, address: str, url: str, reason: str = ADMIN_ADDED) -> bool:
-    """Email the link when Dialo's mail is set up; False (and nothing sent) otherwise or on failure.
-    `reason` opens the email: why this address got a link."""
-    from dialo_intel.mailer import GraphMailer, MailError, load_mail_config
-    from dialo_intel.notify import Email
+def mail_link(settings: Settings, address: str, url: str, reason: str = "", reset: bool = False) -> bool:
+    """Email the link (an invitation, or with `reset` a new link) through whichever mail transport is set up;
+    False (and nothing sent) when mail isn't set up or the send fails. `reason` (default: the admin
+    set it up, or made a new link) opens the email: why this address got a link."""
+    from dialo_intel.mailer import MailError, load_mail_config, make_mailer
     config = load_mail_config()
     if not config.configured:
         return False
-    html = (f"<p>{escape(reason)} Choose your password here (the link works once, "
-            f"for 24 hours):</p><p><a href=\"{escape(url, quote=True)}\">Set my Dialo password</a></p>"
-            f"<p>You can also sign in with your Microsoft work account.</p>")
-    text = f"{reason} Choose your Dialo password (the link works once, for 24 hours): {url}"
+    email = link_email(address, url, config.logo_url, reason, reset, settings.public_url)
     try:
-        GraphMailer(config).send(Email(kind="password-link", key=f"password-link:{address}", to=(address,),
-                                       subject="Set your Dialo password", html=html, text=text), [address])
+        make_mailer(config).send(email, [address])
     except MailError as error:
         log.warning("set-password email not sent: %s", error.__class__.__name__)
         return False
@@ -100,7 +94,9 @@ def password_router(accounts: Accounts, settings: Settings, page: Pages) -> APIR
     @router.get("/account/password", response_class=HTMLResponse)
     def change_form(request: Request):
         user = current_user(request)
-        return page(request, "change_password.html", has_password=accounts.users.has_password(user.id))
+        session = request.cookies.get(settings.session_cookie, "")
+        return page(request, "change_password.html", has_password=accounts.users.has_password(user.id),
+                    forced=user.must_change_password, need_current=accounts.needs_current_password(user, session))
 
     @router.post("/account/password")
     def change(request: Request, current: str = Form(""), password: str = Form(""), confirm: str = Form("")):
@@ -109,8 +105,14 @@ def password_router(accounts: Accounts, settings: Settings, page: Pages) -> APIR
             return go("/account/password", error="The two new passwords don't match.")
         try:
             accounts.change_password(user, current, password, keep_session=request.cookies.get(settings.session_cookie, ""))
+        except SessionEnded as error:                 # too many wrong current passwords: this session is over
+            response = go("/login", error=str(error))
+            response.delete_cookie(settings.session_cookie, path="/")
+            return response
         except SignInError as error:
             return go("/account/password", error=str(error))
+        if user.must_change_password:
+            return go("/home", message="Your new password is set. You're signed out everywhere else.")
         return go("/account/password", message="Password changed. You're signed out everywhere else.")
 
     return router

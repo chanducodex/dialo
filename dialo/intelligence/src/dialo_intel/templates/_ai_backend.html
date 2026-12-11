@@ -1,0 +1,7 @@
+{#- AI models: the Claude back end Dialo runs on and its data terms (ai_backend.py) -#}
+{% if backend.problem %}
+<div class="banner err">Dialo's AI can't run with these settings: {{ backend.problem }}</div>
+{% else %}
+<p class="muted"><span class="pill {{ 'good' if backend.kind == 'api' else 'warn' }}">{{ backend.label }}</span>
+  {{ backend.terms }} A model change applies from the next call; nothing restarts.</p>
+{% endif %}

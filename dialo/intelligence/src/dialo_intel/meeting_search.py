@@ -18,6 +18,7 @@ from markupsafe import Markup, escape
 from dialo_intel.call_stats import clock
 from dialo_intel.engine_client import meeting_ref
 from dialo_intel.meeting_view import display_title
+from dialo_intel.segment_time import offset_seconds
 from dialo_intel.sharing import meeting_time
 
 TERM = re.compile(r'"([^"]*)"|(\S+)')
@@ -90,11 +91,8 @@ def highlight(text: str, terms: tuple[str, ...], width: int = EXCERPT_WIDTH) -> 
     return (Markup("…") if start > 0 else Markup("")) + body + (Markup("…") if end < len(raw) else Markup(""))
 
 
-def _hit(raw: dict, terms: tuple[str, ...]) -> Hit:
-    try:
-        seconds = max(0, int(float(raw.get("start") or 0)))
-    except (TypeError, ValueError):
-        seconds = 0
+def _hit(raw: dict, terms: tuple[str, ...], meeting_start: float | None = None) -> Hit:
+    seconds = int(offset_seconds(raw.get("start"), meeting_start))     # clock time becomes time into the meeting
     return Hit(seconds=seconds, clock=clock(seconds * 1000), speaker=str(raw.get("speaker") or "").strip(),
                excerpt=highlight(str(raw.get("text") or ""), terms), text=str(raw.get("text") or ""))
 
@@ -116,7 +114,8 @@ def group_hits(raw_hits: list[dict], rows: dict[int, dict], terms: tuple[str, ..
             order.append(meeting_id)
             grouped[meeting_id] = []
         if len(grouped[meeting_id]) < per_meeting:
-            grouped[meeting_id].append(_hit(raw, terms))
+            started = meeting_ref(rows[meeting_id]).started_at
+            grouped[meeting_id].append(_hit(raw, terms, started.timestamp() if started else None))
     results = []
     for meeting_id in order:
         row = rows[meeting_id]

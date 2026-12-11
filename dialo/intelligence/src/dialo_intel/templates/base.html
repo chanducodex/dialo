@@ -18,11 +18,12 @@
   <link rel="stylesheet" href="/static/vendor/basecoat/basecoat-dialo.css?v={{ asset_v }}">
   <link rel="stylesheet" href="/static/dialo.css?v={{ asset_v }}">
   {% for sheet in ("brand", "home", "video", "accounts", "analytics", "notify", "fields", "workspace", "chat",
-                    "routines", "settings", "share", "extras", "skills", "palette", "comments", "ai-assist", "loader", "responsive") %}<link rel="stylesheet" href="/static/{{ sheet }}.css?v={{ asset_v }}">
+                    "routines", "settings", "share", "extras", "skills", "palette", "comments", "ai-assist", "loader", "live-call", "responsive") %}<link rel="stylesheet" href="/static/{{ sheet }}.css?v={{ asset_v }}">
   {% endfor %}
   {#- The loader: its drawing exists once (templates/_loader.html); scripts copy it with DialoLoader.node() #}
   <template id="dialo-loader-template">{{ loader("sm", "Loading…") }}</template>
   <script src="/static/loader.js?v={{ asset_v }}" defer></script>
+  <script src="/static/ask-queue.js?v={{ asset_v }}" defer></script>
   <script src="/static/dialo.js?v={{ asset_v }}" defer></script>
   <script src="/static/skills.js?v={{ asset_v }}" defer></script>
   <script src="/static/ui.js?v={{ asset_v }}" defer></script>

@@ -29,6 +29,21 @@
       {% if first_run %}<input type="text" name="setup_code" placeholder="Setup code, e.g. 1A2B-3C4D-5E6F" autocomplete="off" required aria-label="Setup code">{% endif %}
       <button class="btn {{ 'ghost' if microsoft }}" type="submit">Sign in with email</button>
     </form>
+    {% if not first_run %}
+    <div class="signin-or"><span>or</span></div>
+    {% if code_ready %}
+    <form method="post" action="/login/code/send" class="signin-form" aria-labelledby="code-heading">
+      <h2 id="code-heading" class="signin-sub">Email me a code</h2>
+      <input type="hidden" name="next" value="{{ next_path }}">
+      <label class="sr-only" for="code-email">Work email</label>
+      <input id="code-email" type="email" name="email" placeholder="you@company.com" autocomplete="email" required maxlength="254">
+      <button class="btn ghost" type="submit">Email me a code</button>
+      <p class="muted small">Dialo emails a 6-digit code that works once, for 10 minutes. No password needed.</p>
+    </form>
+    {% else %}
+    <p class="muted small" role="note"><strong>Email me a code:</strong> Email is not set up yet.</p>
+    {% endif %}
+    {% endif %}
   </div>
   {% if not first_run %}<p class="muted small">No password yet, or forgot it? Ask a Dialo admin for a set-password link{% if microsoft %}, or sign in with Microsoft{% endif %}.</p>{% endif %}
   {% if open_signup and not first_run %}<p class="muted small">New here? Enter just your work email: Dialo emails you a link to choose your password.</p>{% endif %}

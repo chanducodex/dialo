@@ -2,7 +2,8 @@
 
 A chat can be pinned to one meeting (?meeting=), one customer account (?account=) or one workspace file
 (?file=), or re-pinned later from its Context panel (pin=meeting:6, account:acme.com, file:path or all); otherwise
-it answers from every meeting report you may read. Text files can be attached. Every chat belongs to one person:
+it answers from the reports and transcript moments that best match each question, among every meeting you may read
+(ask_retrieval). Text files can be attached. Every chat belongs to one person:
 nobody else can open, rename, re-pin, delete or attach to it. The page's script sends questions with fetch and asks
 for JSON ({"location": ...}) so it can show a "thinking" row; without script the same forms post and redirect.
 """
@@ -18,12 +19,15 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from dialo_intel.accounts import Accounts
 from dialo_intel.accounts_view import outside_domains, own_domains
+from dialo_intel.ask_retrieval import Retriever
 from dialo_intel.chat_ai import (MAX_ATTACHMENT_BYTES, SUGGESTIONS, Material, Turn, answer_turn, clean_attachment,
-                                 file_material, meeting_material, reports_material, with_attachments)
+                                 file_material, found_material, meeting_material, with_attachments)
 from dialo_intel.chat_store import MAX_ATTACHMENTS, ChatStore
 from dialo_intel.chat_view import chat_groups, cited_meetings, matching, shown_messages
 from dialo_intel.config import Settings
 from dialo_intel.engine_client import EngineError, meeting_ref
+from dialo_intel.log_redact import describe_error
+from dialo_intel.notes_overlay import edited
 from dialo_intel.service import DialoService, is_settled
 from dialo_intel.skills_store import SkillStore, expand
 from dialo_intel.web_common import Pages, current_user, go
@@ -105,8 +109,11 @@ def chat_router(service: DialoService, accounts: Accounts, settings: Settings, p
     router = APIRouter(prefix="/chat")
     chats = store or ChatStore(settings.data_dir / "dialo.db")
     saved = skills or SkillStore(settings.data_dir / "dialo.db")
+    retriever = Retriever(service, accounts, settings, access)
 
-    def material_for(request: Request, context: dict) -> Material:
+    def material_for(request: Request, context: dict, question: str = "", earlier: str = "") -> Material:
+        """What this chat answers from. Across meetings (all, or one account's) that is the reports and transcript
+        moments that best match the question, with the person's previous question as extra words to search for."""
         kind, user = context_kind(context), current_user(request)
         if kind == "meeting":
             try:
@@ -114,7 +121,8 @@ def chat_router(service: DialoService, accounts: Accounts, settings: Settings, p
                 _source, lines = service.transcript(engine, int(context["meeting"]), settled=is_settled(row))
             except EngineError as error:
                 raise ContextError(NOT_FOUND if error.refused else str(error)) from error
-            return meeting_material(meeting_ref(row), lines, service.store.get(int(context["meeting"])))
+            return meeting_material(meeting_ref(row), lines,          # the notes with people's edits (notes_overlay)
+                                    edited(service, service.store.get(int(context["meeting"]))))
         if kind == "file":
             try:
                 text = client_for_key(settings.engine_url, user.engine_key).file(context["file"])
@@ -130,8 +138,10 @@ def chat_router(service: DialoService, accounts: Accounts, settings: Settings, p
             seen = [s for s in seen if context["account"] in outside_domains(rows.get(s.meeting.meeting_id), own)]
             if not seen:
                 raise ContextError("There's no account by that name among the meetings you can see.")
-            return reports_material(seen, f"Account {context['account']}")
-        return reports_material(seen, "All the meetings you can see")
+            found = retriever.for_question(request, question, seen=seen, moments_within_seen=True, context=earlier)
+            return found_material(list(found.reports), list(found.moments), f"Account {context['account']}")
+        found = retriever.for_question(request, question, seen=seen, context=earlier)
+        return found_material(list(found.reports), list(found.moments), "All the meetings you can see")
 
     def pin_choices(request: Request) -> dict:
         """What the Context panel offers to pin: the accounts and the newest meetings this person may see."""
@@ -142,7 +152,7 @@ def chat_router(service: DialoService, accounts: Accounts, settings: Settings, p
         meetings = [{"id": s.meeting.meeting_id, "title": s.meeting.title or s.meeting.native_id,
                      "when": s.meeting.started_at.strftime("%d %b") if s.meeting.started_at else ""}
                     for s in seen[:MAX_PIN_MEETINGS]]
-        return {"accounts": domains, "meetings": meetings}
+        return {"accounts": domains, "meetings": meetings, "seen": len(seen)}
 
     def pinned_view(context: dict, choices: dict) -> dict:
         """The pinned context as the panel shows it: a name, a detail line and a link to open it."""
@@ -158,8 +168,11 @@ def chat_router(service: DialoService, accounts: Accounts, settings: Settings, p
             path = quote(context["file"])
             return {"kind": kind, "label": context["file"].rsplit("/", 1)[-1], "detail": context["file"],
                     "href": f"/workspace?open={path}&f={path}", "open": "Open the file"}
+        seen = choices.get("seen", 0)
         return {"kind": "", "label": "All the meetings you can see",
-                "detail": "Their reports: summaries, decisions, action items, risks and signals", "href": "", "open": ""}
+                "detail": f"For each question, the reports and transcript moments that best match it, from the "
+                          f"{seen} analysed meeting{'' if seen == 1 else 's'} you can see",
+                "href": "", "open": ""}
 
     def show(request: Request, chat, context: dict, status_code: int = 200):
         user = current_user(request)
@@ -201,8 +214,10 @@ def chat_router(service: DialoService, accounts: Accounts, settings: Settings, p
         context = chat.context if chat else clean_context(meeting, account, file)
         if asked is None:
             return reply(request, go(f"/chat/{chat.id}" if chat else "/chat", error="Type a question first."))
+        said = chats.messages(user.id, chat.id) if chat else []
+        earlier = next((m.content for m in reversed(said) if m.role == "user"), "")      # "and their budget?"
         try:
-            material = material_for(request, context)
+            material = material_for(request, context, asked, earlier)
         except ContextError as error:
             return reply(request, go(f"/chat/{chat.id}" if chat else "/chat", error=str(error)))
         asked, skill = expand(saved, user.id, asked, skill_values(context, material))     # '/deal-risk ...'
@@ -213,7 +228,7 @@ def chat_router(service: DialoService, accounts: Accounts, settings: Settings, p
             with ASK_GATE.turn(user.id):
                 answer, links = answer_turn(service.ask_llm, asked, history, with_attachments(material, attached))
         except (RuntimeError, ValueError) as error:
-            log.warning("chat %s turn failed: %s", chat.id, error)
+            log.warning("chat %s turn failed: %s", chat.id, describe_error(error))
             return reply(request, go(f"/chat/{chat.id}", error=ASK_BUSY if str(error) == ASK_BUSY else ASK_FAILED))
         chats.add_message(user.id, chat.id, "user", asked)
         chats.add_message(user.id, chat.id, "assistant", answer.answer,

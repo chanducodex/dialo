@@ -9,7 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 LIST_CAPS = {"key_points": 12, "decisions": 12, "action_items": 15, "next_steps": 10,
              "risk_flags": 10, "buying_signals": 10, "products_discussed": 6, "custom_fields": 20,
              "recommended_actions": 8, "prospect_info": 10, "use_case": 8, "competitors": 8,
-             "customer_reactions": 8, "pain_points": 10, "product_discussion": 10, "questions_asked": 15}
+             "customer_reactions": 8, "pain_points": 10, "product_discussion": 10, "questions_asked": 15,
+             "type_sections": 12}
 TITLE_WORDS = 10                       # the prompt asks for about 8; this is the most one may keep
 TITLE_CHARS = 80
 ACTION_TYPES = ("SET_UP_MEETING", "SEND_EMAIL", "SHARE_DOCUMENT", "SEND_PROPOSAL", "FOLLOW_UP_CALL", "UPDATE_CRM",
@@ -126,6 +127,11 @@ class FollowUpEmail(Strict):
     body: str
 
 
+class TypeSection(Strict):
+    section: str = Field(description="The section's name, exactly as the meeting type lists it")
+    answer: str = Field(description="What the call said about it, or 'Not discussed'")
+
+
 class Analysis(Strict):
     meeting_type: str = Field(description="discovery | demo | follow-up | QBR | internal | RFP review | other")
     summary: str
@@ -158,6 +164,9 @@ class Analysis(Strict):
         "Notable questions, with who asked them; by_seller is true for Atlas people"))
     decision_process_summary: str = Field(default="", description=(
         "How the customer will decide: steps, people, timing. 'not stated' if unknown"))
+    # The meeting type's own sections from the company context, in its order. Optional, so older analyses still load.
+    type_sections: list[TypeSection] = Field(default_factory=list, description=(
+        "The sections listed for this meeting type, each answered from the transcript or 'Not discussed'"))
     # Filled from custom_fields' {value, quote} answers, never asked for directly (scope MAP-07: every value
     # keeps its source quote and where it was said, in seconds from the first transcript line)
     custom_field_quotes: dict[str, str] = Field(default_factory=dict)
@@ -213,3 +222,4 @@ class StoredAnalysis(Strict):
     analysis: Analysis
     analyzed_at: datetime
     model: str = "claude"
+    context_version: int | None = None     # the company context version the analysis used (0: built-in defaults)

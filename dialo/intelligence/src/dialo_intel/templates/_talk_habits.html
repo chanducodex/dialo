@@ -1,0 +1,11 @@
+{#- Talk habits under "Who talked" (included from meeting.html): the Dialo user's own numbers, and each speaker's
+    questions and filler words. From the transcript (call_stats.py), no AI. -#}
+<link rel="stylesheet" href="/static/speakers.css?v={{ asset_v }}">
+{% if stats.rep is defined and stats.rep %}<p class="small talk-rep"><strong>{{ stats.rep.speaker }}</strong>: talk share {{ stats.rep.share }}% · longest monologue {{ clock(stats.rep.longest_monologue_ms) }} · longest listen {{ clock(stats.rep.longest_listen_ms) }}</p>{% endif %}
+<details class="small talk-habits"><summary>Questions and filler words</summary>
+  <table class="small">
+    <tr><th>Speaker</th><th class="num">Questions per 5 min</th><th class="num">Filler words per 100 words</th></tr>
+    {% for s in stats.speakers %}<tr><td class="spk{{ s.colour }}">{{ s.speaker }}</td><td class="num">{{ s.questions_per_5min }}</td><td class="num">{{ s.filler_rate }}</td></tr>{% endfor %}
+  </table>
+  <p class="muted small">A question is a line that ends with a question mark. Filler words: um, uh, like, you know, sort of, kind of, basically, actually.</p>
+</details>

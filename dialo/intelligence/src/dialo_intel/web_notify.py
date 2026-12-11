@@ -3,7 +3,7 @@ and each person's follow-up email template.
 
 Everyone can preview their own recaps and weekly summary, and choose what they receive. Admins see every
 recap, the manager and leadership digests, turn automatic sending on or off, and can send any email to
-themselves as a test. Nothing is sent unless Microsoft Graph is set up (see `mailer`).
+themselves as a test. Nothing is sent unless a mail transport (Microsoft Graph or Gmail) is set up (see `mailer`).
 """
 from __future__ import annotations
 
@@ -22,12 +22,15 @@ from dialo_intel.email_log import AUDIENCES, PREP_HOURS, REFUSALS, EmailLog
 from dialo_intel.engine_client import EngineError, parse_time
 from dialo_intel.followup_store import TONES, FollowUpStore, StyleError, clean_style
 from dialo_intel.email_worker import EmailWorker, worker_loop
-from dialo_intel.mailer import GraphMailer, load_mail_config, valid_address
+from dialo_intel.mailer import load_mail_config, valid_address
+from dialo_intel.mailer import make_mailer as transport_mailer
 from dialo_intel.models import StoredAnalysis
+from dialo_intel.notes_overlay import edited, edited_all
 from dialo_intel.notify import KINDS, Brand, Email, customer_draft, leadership_weekly, manager_weekly, rep_weekly
 from dialo_intel.service import DialoService
 from dialo_intel.web_common import Pages, current_user, go, require
 from dialo_intel.web_meetings import MeetingAccess
+from dialo_intel.workers import start_watched
 
 RECENT = timedelta(days=14)
 PREP_AHEAD = timedelta(days=7)
@@ -57,8 +60,8 @@ def _number(ref: str) -> bool:
     return ref.isascii() and ref.isdigit()
 
 
-def make_mailer(config) -> GraphMailer:
-    return GraphMailer(config)
+def make_mailer(config):
+    return transport_mailer(config)
 
 
 def notify_router(service: DialoService, accounts: Accounts, settings: Settings, page: Pages,
@@ -81,8 +84,8 @@ def notify_router(service: DialoService, accounts: Accounts, settings: Settings,
         done = threading.Event()
         running = mailer is not None and _claim_sender()
         if running:
-            threading.Thread(target=worker_loop, args=(worker, WORKER_EVERY_S, done), daemon=True,
-                             name="dialo-emails").start()
+            start_watched(_app, threading.Thread(target=worker_loop, args=(worker, WORKER_EVERY_S, done), daemon=True,
+                                                 name="dialo-emails"))      # joined with Dialo's workers at shutdown
         try:
             yield
         finally:
@@ -104,9 +107,11 @@ def notify_router(service: DialoService, accounts: Accounts, settings: Settings,
         user = current_user(request)
         if kind not in WEEKLY or (WEEKLY[kind] and not user.can(WEEKLY[kind])):
             return None
-        now, analyses = worker.local(datetime.now(timezone.utc)), access.privacy.analyses(user, service.store.all())
+        now = datetime.now(timezone.utc).astimezone(worker.zone_of(user))         # the reader's own week
+        analyses = edited_all(service, access.privacy.analyses(user, service.store.all()))     # with people's edits
         if kind == "rep":
-            return rep_weekly(analyses, user.engine_user_id, user.display_name, (user.email,), brand, now)
+            return rep_weekly(analyses, user.engine_user_id, user.display_name, (user.email,), brand, now,
+                              styles.done_keys)
         if kind == "manager":
             names = {u.engine_user_id: u.display_name for u in accounts.users.all()}
             return manager_weekly(analyses, names, (user.email,), brand, now)
@@ -130,7 +135,9 @@ def notify_router(service: DialoService, accounts: Accounts, settings: Settings,
             stored = stored_for(request, int(ref)) if _number(ref) else None
             if stored is None:
                 return None
-            return worker.recap(stored, email_log.settings()["recap_audience"]) if kind == "recap" else customer_draft(stored)
+            if kind == "customer":
+                return customer_draft(edited(service, stored))        # the draft as the rep edited it
+            return worker.recap(stored, email_log.settings()["recap_audience"])
         return weekly_email(request, ref) if kind == "weekly" else None
 
     @router.get("", response_class=HTMLResponse)
@@ -147,7 +154,8 @@ def notify_router(service: DialoService, accounts: Accounts, settings: Settings,
                     prep_hours=PREP_HOURS,
                     borrowed=BORROWED if config.borrowed and admin else "",
                     unsettled=email_log.unsettled() if admin else [],
-                    sender=config.sender if config.configured else "", admin=admin, settings=email_log.settings(),
+                    sender=config.sender_label if config.configured else "", provider=config.provider,
+                    transport=config.transport, admin=admin, settings=email_log.settings(),
                     audiences=AUDIENCES, prefs=email_log.preferences(user.id),
                     log=email_log.entries(None if admin else user.email, limit=30))
 
@@ -188,6 +196,8 @@ def notify_router(service: DialoService, accounts: Accounts, settings: Settings,
     def retry(request: Request, key: str = Form("")):
         """An admin's retry of an email whose outcome is unknown, or that Dialo gave up on."""
         user = require(request, "users.manage")
+        if key.startswith(("teams:", "deal_risk:")):      # Teams posts and deal warning emails retry on their own page
+            return go("/settings/alerts", message="Post or send it again from this page.", anchor="#posts")
         if mailer is None:
             return go("/emails", error="Email isn't set up yet, so Dialo can only preview.")
         email = worker.email_for_key(key[:200])

@@ -13,9 +13,14 @@
       </form>{% endif %}
     </div>
   </div>
-  {% if ln and ln.error %}<p class="muted small">{{ ln.error }} Trying again at the next update.</p>{% endif %}
+  {% if ln and ln.error %}<p class="muted small">{{ ln.error }}{% if ln.status == "on" %} Trying again at the next update.{% endif %}</p>{% endif %}
   {% set todo = still_to_cover(request, ref.meeting_id) if still_to_cover is defined and request is defined and ref.meeting_id is not none else none %}
-  {% if todo %}{% set meeting_id = ref.meeting_id %}{% include "_still_to_cover.html" %}{% endif %}
+  {% set plan = live_agenda(request, ref.meeting_id) if live_agenda is defined and request is defined and ref.meeting_id is not none else none %}
+  {% set show_plan = plan and (plan.topics or (live and plan.timing and plan.timing.label)) %}
+  {% if todo or show_plan %}{% set meeting_id = ref.meeting_id %}<div class="ln-plan">
+    {% if show_plan %}{% include "_agenda.html" %}{% endif %}
+    {% if todo %}{% include "_still_to_cover.html" %}{% endif %}
+  </div>{% endif %}
   {% if ln and ln.notes %}{% set n = ln.notes %}
     {% if n.summary %}<p>{{ n.summary }}</p>{% endif %}
     {% if n.notes %}<ul class="ln-points">{% for p in n.notes %}<li>{{ p.point }} <q class="muted small">{{ p.quote }}</q></li>{% endfor %}</ul>{% endif %}
@@ -28,6 +33,6 @@
       <div><h3>Open questions</h3>{% if n.open_questions %}<ul>{% for q in n.open_questions %}<li>{{ q.question }}</li>{% endfor %}</ul>{% else %}<p class="muted small">None yet.</p>{% endif %}</div>
     </div>
   {% elif ln and ln.status == "on" %}<p class="muted small">The first notes appear once people have said something.</p>
-  {% else %}<p class="muted small">Dialo writes clean notes, the people and companies mentioned, action items and open questions as the meeting goes. Every quote is checked against the transcript.</p>{% endif %}
+  {% else %}<p class="muted small">Dialo writes clean notes, the people and companies mentioned, action items and open questions as the meeting goes. Every quote is checked against the transcript.{% if live %} To have them start by themselves, choose <a href="/profile#live-call">live notes in every call</a>.{% endif %}</p>{% endif %}
 </div>
 {% endif %}

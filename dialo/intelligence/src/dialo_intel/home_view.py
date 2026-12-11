@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 
-from dialo_intel.accounts_view import is_known
+from dialo_intel.accounts_view import MeetingFact, action_key, is_known
 from dialo_intel.engine_client import meeting_ref, platform_name
 from dialo_intel.models import ActionItem, StoredAnalysis
 
@@ -187,7 +187,7 @@ def parse_due(said: str, base: date) -> date | None:
 
 
 # ---- my open promises -------------------------------------------------------------------------------------
-PROMISE_DAYS = 30                # Dialo keeps no "done" mark yet, so a promise stays open for a month
+PROMISE_DAYS = 30                # a promise from a call older than this drops off Home (ticked-off ones go at once)
 SELLER_WORDS = ("atlas",)
 SELLER_LABELS = frozenset({"atlas", "atlas systems", "atlas team", "we", "us", "me", "i", "our team", "team", "rep"})
 
@@ -200,6 +200,7 @@ class Promise:
     overdue: bool
     label: str                   # "Overdue by 4 days", "Due today", "Due Tue 15 Dec", "No date"
     state: str                   # overdue | soon | later | none
+    key: str = ""                # its action key, for the tick box (accounts_view.action_key)
 
     @property
     def meeting_id(self) -> int | None:
@@ -239,22 +240,23 @@ def _due_label(due: date | None, said: str, today: date) -> tuple[str, str]:
 
 
 def promises(analyses: list[StoredAnalysis], owner_id: int | None, display_name: str, today: date, limit: int = 5,
-             tz: tzinfo | None = None) -> list[Promise]:
+             tz: tzinfo | None = None, done: frozenset[str] = frozenset()) -> list[Promise]:
     """This person's own open follow-up items from their own recent meetings: overdue first (the most overdue
-    first), then by due date, then the ones with no date (newest meeting first)."""
+    first), then by due date, then the ones with no date (newest meeting first). `done` holds the action keys
+    people ticked off (FollowUpStore.done_keys), which are no longer open."""
     found, seen = [], set()
     for stored in sorted(analyses, key=lambda s: _when(s), reverse=True):
         said_on = _when(stored).astimezone(tz).date() if tz else _when(stored).date()
         if stored.meeting.owner_id != owner_id or (today - said_on).days > PROMISE_DAYS:
             continue
         for item in stored.analysis.action_items:
-            task = " ".join(item.task.lower().split())
-            if not task or task in seen or not is_mine(item.owner, display_name):
+            task, key = " ".join(item.task.lower().split()), action_key(MeetingFact(stored=stored, row=None), item)
+            if not task or task in seen or key in done or not is_mine(item.owner, display_name):
                 continue
             seen.add(task)
             due = parse_due(item.due, said_on)
             label, state = _due_label(due, item.due, today)
-            found.append(Promise(stored, item, due, state == "overdue", label, state))
+            found.append(Promise(stored, item, due, state == "overdue", label, state, key))
     rank = {"overdue": 0, "soon": 1, "later": 1, "none": 2}
     found.sort(key=lambda p: (rank[p.state], p.due or date.max, -_when(p.stored).timestamp()))
     return found[:limit]
@@ -275,6 +277,7 @@ class Action:
     text: str
     detail: str
     href: str
+    meeting_id: int | None = None    # a follow-up's meeting, for its Dismiss button
 
 
 @dataclass(frozen=True)
@@ -299,13 +302,15 @@ def overdue_actions(found: list[Promise]) -> list[Action]:
 
 
 def follow_up_actions(analyses: list[StoredAnalysis], sent_ids, now: datetime) -> list[Action]:
-    """Customer calls from the last few days whose follow-up email Dialo hasn't sent: the draft is ready to review."""
+    """Customer calls from the last few days whose follow-up the rep hasn't marked as sent or dismissed (`sent_ids`,
+    FollowUpStore.settled_follow_ups): the draft is ready to review and send from their own mail app."""
     recent = [s for s in recent_reports(analyses, now, FOLLOW_UP_DAYS)
               if s.analysis.meeting_type != "internal" and s.meeting.meeting_id is not None
               and s.meeting.meeting_id not in sent_ids and s.analysis.follow_up_email.body.strip()]
     recent.sort(key=lambda s: _when(s), reverse=True)
     return [Action("follow-up", "Follow-up", f"Review the follow-up for {s.meeting.title or 'a customer call'}",
-                   f"{_ago(_when(s), now)} · Dialo hasn't sent it", f"/emails/customer/{s.meeting.meeting_id}")
+                   f"{_ago(_when(s), now)} · not marked as sent", f"/emails/customer/{s.meeting.meeting_id}",
+                   s.meeting.meeting_id)
             for s in recent]
 
 

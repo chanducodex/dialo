@@ -1,29 +1,34 @@
 {% extends "base.html" %}
 {% from "_loader.html" import loader %}
 {% from "_answer.html" import answer %}
-{% block title %}{{ ref.title or ref.native_id }}{% endblock %}
+{% block title %}{{ title }}{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="/static/meeting-page.css?v={{ asset_v }}">
+<link rel="stylesheet" href="/static/notes-edit.css?v={{ asset_v }}">
 {% set streams = live and source != "teams-captions" %}
 {# Just ended: the notes and the recording (video after audio) arrive within minutes, so keep checking for a while #}
 {% set ended_min = minutes_since(ref.ended_at) %}
 {% set arriving = not live and not busy and ended_min is not none and ended_min < 30
                   and (not stored or not recording or recording.kind != 'video') %}
-<div hidden data-live-state="{{ 'live' if live else status }}|{{ 'analysing' if busy }}|{{ stored.analyzed_at if stored }}|{{ recording.kind if recording }}|{{ 'failed' if failure }}|{{ 'captions' if source == 'teams-captions' else 'audio' }}"{% if live or busy %} data-live-poll="10"{% elif arriving %} data-live-poll="20"{% endif %}{% if streams %} data-live-stream="/meetings/{{ ref.meeting_id }}/live/stream"{% endif %}></div>
-<div class="pagehead">
+<div hidden data-live-state="{{ 'live' if live else status }}|{{ 'analysing' if busy }}|{{ stored.analyzed_at if stored }}|{{ recording.kind if recording }}|{{ 'failed' if failure }}|{{ 'captions' if source == 'teams-captions' else 'audio' }}"{% if live or busy %} data-live-poll="10"{% elif arriving %} data-live-poll="20"{% endif %}{% if streams %} data-live-stream="/meetings/{{ ref.meeting_id }}/live/stream"{% endif %}{% if streams and live_sig is defined %} data-live-sig="{{ live_sig(ref.meeting_id, status, busy, failure, stored) }}" data-live-sig-url="/meetings/{{ ref.meeting_id }}/live/state"{% endif %}></div>
+<div class="head-sentinel" data-head-sentinel aria-hidden="true"></div>
+<div class="pagehead meeting-head" data-meeting-head>
   <div>
     <a class="back" href="/">&larr; Meetings</a>
-    <h1>{{ ref.title or (ref.platform|platform_name ~ " meeting " ~ ref.native_id) }}</h1>
+    <h1>{{ title }}</h1>
     <div class="muted small" data-live-region="status"><span class="dot {{ facts.tone }}"></span>{{ facts.status }} · {{ facts.platform }} · {{ ref.started_at|local }}{% if facts.duration %} · {{ facts.duration }}{% endif %}
       {% if not can_act %} · <span class="pill">Recorded by {{ recorded_by or "a colleague" }} · read only</span>{% endif %}</div><!--/live:status-->
+    {% if can_act and send_again %}<p class="muted small send-again-note">{{ send_again_note }}</p>{% endif %}
   </div>
   {#- One primary action (Share; or Analyse while there are no notes yet), the rest behind "⋯" -#}
   <div class="row page-actions">
     {% set locked = is_private(ref.meeting_id) if is_private is defined else false %}
     {% if locked %}<span class="pill private lock" title="Only the people who were part of this meeting can open it">{{ icon("lock") }} Private</span>{% endif %}
-    {% if can_act and not stored %}<form method="post" action="/meetings/{{ ref.meeting_id }}/analyze" class="inline">
-      <button class="btn" {{ 'disabled' if busy or not lines }}>{% if busy %}{{ loader("sm", "") }}{% else %}{{ icon("ask") }}{% endif %}{{ 'Analysing…' if busy else 'Analyse with Claude' }}</button>
+    {% if can_act and not stored and not live %}<form method="post" action="/meetings/{{ ref.meeting_id }}/analyze" class="inline">
+      <button class="btn" {{ 'disabled' if busy or not lines }}>{% if busy %}{{ loader("sm", "") }}{% else %}{{ icon("ask") }}{% endif %}{{ 'Analysing…' if busy else 'Analyse with Dialo AI' }}</button>
     </form>{% endif %}
+    {% if can_act and send_again %}<form method="post" action="/meetings/{{ ref.meeting_id }}/send-again" class="inline">
+      <button class="btn" type="submit" title="{{ send_again_note }}">{{ icon("bot") }}Send again</button></form>{% endif %}
     {% if can_act %}<a class="btn{{ ' ghost' if not stored }}" href="/meetings/{{ ref.meeting_id }}/share">{{ icon("share") }}Share</a>{% endif %}
     <details class="drop actions-menu">
       <summary class="btn ghost" aria-label="More actions" title="More actions">{{ icon("more") }}</summary>
@@ -31,8 +36,10 @@
         <div class="menu-label">Download</div>
         {% for f in formats %}<a href="/meetings/{{ ref.meeting_id }}/transcript.{{ f }}">{{ icon("file") }}Transcript ({{ f|upper }})</a>{% endfor %}
         {% if recording %}<a href="/meetings/{{ ref.meeting_id }}/recording?download=true">{{ icon("download") }}{{ 'Recording (video)' if recording.kind == 'video' else 'Audio recording' }}</a>{% endif %}
+        {% if stored %}<a href="/meetings/{{ ref.meeting_id }}/notes.md">{{ icon("file") }}Notes (Markdown)</a>
+        <a href="/meetings/{{ ref.meeting_id }}/notes/print" target="_blank" rel="noopener">{{ icon("file") }}Notes to print or save as PDF</a>{% endif %}
         {% if can_act %}<hr>
-        {% if stored %}<form method="post" action="/meetings/{{ ref.meeting_id }}/analyze">
+        {% if stored and not live %}<form method="post" action="/meetings/{{ ref.meeting_id }}/analyze">
           <button class="item" {{ 'disabled' if busy or not lines }}>{% if busy %}{{ loader("sm", "") }}{% else %}{{ icon("refresh") }}{% endif %}{{ 'Analysing…' if busy else 'Re-analyse' }}</button></form>{% endif %}
         {% if is_private is defined %}<form method="post" action="/meetings/{{ ref.meeting_id }}/private">
           <input type="hidden" name="private" value="{{ '' if locked else 'on' }}">
@@ -44,17 +51,20 @@
   </div>
 </div>
 
-<div data-live-region="live-banner">{% if live %}
-<div class="card" style="border-color:var(--accent)">
-  <div class="row" style="justify-content:space-between">
-    <div>{{ loader("sm", "") }} <strong>Live</strong> · the notetaker is {{ status_label(status)|lower }}.{% if streams %} The transcript appears as people speak.{% else %} This page updates every 10 seconds.{% endif %}</div>
-    {% if can_act %}<form method="post" action="/meetings/{{ ref.meeting_id }}/stop"><button class="btn ghost">Stop the notetaker</button></form>{% endif %}
+<div class="live-bar-slot" data-live-region="live-banner">{% if live %}
+{% set lb = live_banner(status, ref.platform) if live_banner is defined else {"text": "The notetaker is " ~ status_label(status)|lower ~ ".", "warn": false} %}
+<div class="card live-banner{{ ' warn' if lb.warn }}"{% if lb.warn %} role="alert"{% endif %}>
+  <div class="row between">
+    <div>{{ loader("sm", "") }} <strong>Live</strong> · {{ lb.text }}{% if streams %} The transcript appears as people speak.{% else %} This page updates every 10 seconds.{% endif %}</div>
+    {% if can_act %}<form method="post" action="/meetings/{{ ref.meeting_id }}/stop" data-confirm="The notetaker leaves the call now and stops recording. It can't rejoin on its own." data-confirm-title="Stop the notetaker?" data-confirm-action="Stop"><button class="btn ghost">Stop the notetaker</button></form>{% endif %}
   </div>
 </div>
 {% endif %}</div><!--/live:live-banner-->
+{% include "_recording_notice.html" %}
 <div data-live-region="live-notes">{% include "_live_notes.html" %}</div><!--/live:live-notes-->
+{% include "_cue_cards.html" %}
 
-<div class="split">
+<div class="split{{ ' is-live' if live }}">
   <div>
     {% if recording and recording.kind == 'video' %}<div class="card player video-player"><video id="player" controls preload="metadata" playsinline src="/meetings/{{ ref.meeting_id }}/recording"></video></div>
     {% elif recording %}<div class="card player"><audio id="player" controls preload="metadata" src="/meetings/{{ ref.meeting_id }}/recording"></audio></div>{% endif %}
@@ -76,6 +86,7 @@
       </tr>{% endfor %}
       </table>
       </div>
+      {% include "_talk_habits.html" %}
       <p class="muted small" style="margin:6px 0 0">Worked out from the transcript: each line's length is estimated from its words.{% if recording %} Click a bar to play that moment.{% endif %}</p>
     </div>{% endif %}</div><!--/live:talk-->
     {% if recording and can_act %}<details class="clip-fold small"><summary>Share a clip</summary>
@@ -86,12 +97,14 @@
       <button type="button" class="btn ghost small" data-clip-mark="end">End here</button>
       <input type="number" name="clip_end" min="0" step="0.1" placeholder="to (s)" aria-label="Clip end in seconds" data-clip-input="end" required>
       <button class="btn small">Create clip link</button>
+      {% include "_clip_playlist.html" %}
       <span class="muted">Play to the moment, then press Start here and End here.</span>
     </form></details>{% endif %}
     <div class="tabs" role="tablist">
-      <button type="button" role="tab" data-tab="notes" aria-selected="true">AI notes</button>
-      <button type="button" role="tab" data-tab="transcript" aria-selected="false">Transcript <span class="muted small" data-live-region="count-transcript" data-live-streamed>{{ lines|length }}</span><!--/live:count-transcript--></button>
-      <button type="button" role="tab" data-tab="chat" aria-selected="false">Meeting chat <span class="muted small" data-live-region="count-chat">{{ (chat or [])|length }}</span><!--/live:count-chat--></button>
+      {#- While live the call opens on its transcript (dialo.js shows the tab marked data-tab-default) -#}
+      <button type="button" role="tab" data-tab="notes" aria-selected="{{ 'false' if live else 'true' }}">AI notes</button>
+      <button type="button" role="tab" data-tab="transcript" aria-selected="{{ 'true' if live else 'false' }}"{% if live %} data-tab-default{% endif %}>Transcript <span class="muted small" data-live-region="count-transcript" data-live-streamed>{{ lines|length }}</span><!--/live:count-transcript--></button>
+      {% if chat or live %}<button type="button" role="tab" data-tab="chat" aria-selected="false">Meeting chat <span class="muted small" data-live-region="count-chat">{{ (chat or [])|length }}</span><!--/live:count-chat--></button>{% endif %}
       {% if comments_for is defined %}<button type="button" role="tab" data-tab="comments" aria-selected="false">Comments <span class="muted small">{{ comment_count(ref.meeting_id) }}</span></button>{% endif %}
       <button type="button" role="tab" data-tab="ask" aria-selected="false">Dialo AI</button>
     </div>
@@ -101,8 +114,9 @@
 {% if not stored %}
   <div class="card">
     {% if busy %}<div class="loading-panel" role="status">{{ loader("lg", "") }}<p>Dialo is analysing this meeting. The notes appear here as soon as they're ready.</p></div>
-    {% elif lines %}<p>Not analysed yet. Dialo analyses finished meetings automatically, or press <strong>Analyse with Claude</strong>.</p>
-    {% else %}<p class="muted">No transcript yet: the meeting hasn't been recorded, or the bot heard nothing.</p>{% endif %}
+    {% elif live %}<p>Notes are written when the call ends; live notes are above.</p>
+    {% elif lines %}<p>Not analysed yet. Dialo analyses finished meetings automatically, or press <strong>Analyse with Dialo AI</strong>.</p>
+    {% else %}<p class="muted">No transcript yet: the meeting hasn't been recorded, or the notetaker heard nothing.</p>{% endif %}
   </div>
 {% else %}{% set a = stored.analysis %}{% set notes_index = [] %}
 {% from "_notes_fold.html" import fold with context %}
@@ -122,15 +136,13 @@
 {% set body %}
 {% call fold("summary", "Summary") %}
   <p class="muted small" style="margin:0 0 8px">{{ a.meeting_type }}{% for p in a.products_discussed %} · {{ p }}{% endfor %}</p>
-  <p>{{ a.summary }}</p>
+  {% include "_notes_summary.html" %}
   {% if a.key_points %}<h3>Key points</h3><ul>{% for k in a.key_points %}<li>{{ k }}</li>{% endfor %}</ul>{% endif %}
   {% if a.decisions %}<h3>Decisions</h3><ul>{% for d in a.decisions %}<li>{{ d }}</li>{% endfor %}</ul>{% endif %}
 {% endcall %}
 
 {% call fold("action-items", "Action items", a.action_items|length) %}
-  {% if a.action_items %}<table><tr><th>Task</th><th>Owner</th><th>Due</th><th>From the call</th></tr>
-  {% for i in a.action_items %}<tr><td>{{ i.task }}</td><td>{{ i.owner }}</td><td>{{ i.due or "—" }}</td><td class="small muted">"{{ i.quote }}"</td></tr>{% endfor %}
-  </table>{% else %}<p class="muted">No action items.</p>{% endif %}
+  {% include "_notes_items.html" %}
   {% if a.next_steps %}<h3>Next steps</h3><ul>{% for s in a.next_steps %}<li>{{ s }}</li>{% endfor %}</ul>{% endif %}
 {% endcall %}
 
@@ -144,6 +156,7 @@
 {% endcall %}
 
 {% include "_notes_sections.html" %}
+{% include "_meeting_type.html" %}
 
 {% call fold("score", "Lead score") %}
   <p style="margin:0"><span class="score">{{ a.lead_score.score }}</span> <span class="muted small">/ 100 · sentiment {{ a.sentiment.overall }}, {{ a.sentiment.score }}/100</span></p>
@@ -162,9 +175,7 @@
   {% for k, v in a.custom_fields.items() %}<dt>{{ k.replace('_', ' ') }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% endcall %}{% endif %}
 
 {% call fold("followup", "Follow-up email") %}
-  <p><strong>{{ a.follow_up_email.subject }}</strong></p>
-  <pre id="email">{{ a.follow_up_email.body }}</pre>
-  <button class="btn ghost" type="button" data-copy="email">{{ icon("copy") }}Copy email</button>
+  {% with followup_meeting = ref.meeting_id, followup_invited = people.invited, followup_next = "/meetings/" ~ ref.meeting_id %}{% include "_followup_draft.html" %}{% endwith %}
 {% endcall %}
 
 {% if can_act %}{% call fold("hubspot", "HubSpot") %}<div id="hubspot">
@@ -177,7 +188,7 @@
   <details class="small"><summary>What gets sent</summary>
     <p class="muted" style="margin:6px 0 0">Dialo logs the meeting with its notes, creates a task per action item (due in 3 days) and writes the scores to the deal (properties starting with <code>dialo_</code>; run "Set up HubSpot fields" once first).</p></details>
   {% if sync %}
-    <p class="small">Last {{ sync.mode }} · {{ sync.created_at[:16].replace('T', ' ') }} UTC{% if sync.deal_id %} · deal {{ sync.deal_id }}{% endif %}</p>
+    <p class="small">Last {{ sync.mode }} · {{ sync.created_at|local }}{% if sync.deal_id %} · deal {{ sync.deal_id }}{% endif %}</p>
     {% for w in sync.plan.warnings %}<div class="banner err small">{{ w }}</div>{% endfor %}
     {% if sync.results %}<details class="small"><summary>HubSpot's answer</summary><pre>{{ sync.results|pretty }}</pre></details>{% endif %}
     <details class="small"><summary>The {{ sync.plan.steps|length }} HubSpot API calls</summary><pre>{{ sync.plan.steps|pretty }}</pre></details>
@@ -186,7 +197,7 @@
 {% endset %}
 <nav class="notes-index" data-notes-index aria-label="Sections in these notes">{% for s in notes_index %}<a href="#sec-{{ s.key }}">{{ s.title }}</a>{% endfor %}</nav>
 {{ body }}
-<p class="muted small">Analysed {{ stored.analyzed_at|local }} by {{ stored.model }} from the {{ stored.transcript_source }} transcript.</p>
+<p class="muted small">Notes written {{ stored.analyzed_at|local }} by Dialo AI from the {{ "Teams captions" if stored.transcript_source == "teams-captions" else "Dialo transcript" }}.</p>
 {% endif %}
     </section>
 
@@ -197,15 +208,15 @@
           <select id="transcript-speaker" aria-label="Speaker" data-live-region="speakers" data-live-streamed><option value="">Everyone</option>
             {% for s in blocks|map(attribute="speaker")|unique %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select><!--/live:speakers-->
           <span class="muted small" id="transcript-count"></span>
-          {% if recording %}<label class="small follow"><input type="checkbox" id="transcript-follow" data-follow checked> Follow the recording</label>{% endif %}
+          {% if recording and not live %}<label class="small follow"><input type="checkbox" id="transcript-follow" data-follow checked> Follow the recording</label>{% endif %}
         </div>
-        <div class="seg-list{{ ' follow-box' if recording }}" data-live-region="segments" data-live-streamed aria-live="off">
+        <div class="seg-list{{ ' follow-box' if recording or live }}"{% if recording or live %} tabindex="0" aria-label="Transcript"{% endif %} data-live-region="segments" data-live-streamed aria-live="off">
         {% for b in blocks %}
         <div class="seg" data-speaker="{{ b.speaker }}" data-colour="{{ b.colour }}" data-starts="{{ b.starts|join(' ') }}" data-text="{{ (b.speaker ~ ' ' ~ b.texts|join(' '))|lower }}">
           <div>{% if recording %}<button type="button" class="when" data-seek="{{ b.seek_s }}" title="Play from here">{{ b.label }}</button>{% else %}<span class="muted small">{{ b.label }}</span>{% endif %}</div>
           <div><div class="who spk{{ b.colour }}">{{ b.speaker }}</div>{% for t in b.texts %}<p>{{ t }}</p>{% endfor %}</div>
         </div>
-        {% else %}<p class="muted">No transcript yet: the meeting hasn't been recorded, or the bot heard nothing.</p>{% endfor %}
+        {% else %}<p class="muted">No transcript yet: the meeting hasn't been recorded, or the notetaker heard nothing.</p>{% endfor %}
         </div><!--/live:segments-->
         {% if transcript_cut %}<p class="muted small">Showing the {{ 'latest' if live else 'first' }} {{ blocks|length }} parts; downloads and the analysis use the whole call.</p>{% endif %}
         <p class="muted small" style="margin-bottom:0">Source: {{ "Teams live captions" if source == "teams-captions" else "Dialo transcription" }}.</p>
@@ -219,8 +230,8 @@
       <div class="card">
         <h2>Ask about this meeting <a class="small" href="/chat?meeting={{ ref.meeting_id }}">Continue in chat</a></h2>
         <form method="post" action="/meetings/{{ ref.meeting_id }}/ask#ask" class="row">
-          <input type="text" name="question" maxlength="500" placeholder="e.g. What did they say about budget? Or type / for a skill" required style="flex:1; min-width:260px"{% if skills_for is defined %} data-skills='{{ skills_for(user)|tojson }}' data-skill-meeting="{{ ref.title or 'this meeting' }}"{% endif %}>
-          <button class="btn" {{ 'disabled' if not lines }}>Ask Claude</button>
+          <input type="text" name="question" maxlength="500" placeholder="e.g. What did they say about budget? Or type / for a skill" aria-label="Ask about this meeting" required style="flex:1; min-width:260px"{% if skills_for is defined %} data-skills='{{ skills_for(user)|tojson }}' data-skill-meeting="{{ ref.title or 'this meeting' }}"{% endif %}>
+          <button class="btn" {{ 'disabled' if not lines }}>Ask Dialo AI</button>
         </form>
         {% if suggested is defined and suggested %}<div class="ask-suggest" role="group" aria-label="Suggested questions">{% for q in suggested %}<button type="button" class="chip" data-ask-fill="{{ q }}">{{ q }}</button>{% endfor %}</div>{% endif %}
         <p class="muted small">Answers come only from this meeting's transcript, with the moments they come from. About 20 seconds.</p>
@@ -250,7 +261,11 @@
         <ul class="small" style="margin:4px 0 0; padding-left:18px">{% for name in people.heard %}<li>{{ name }}</li>{% endfor %}</ul>{% endif %}
       {% if not people.invited and not people.heard %}<p class="muted small" style="margin:0">Nobody recorded yet.</p>{% endif %}
     </div></div><!--/live:people-->
+    {% include "_speakers.html" %}
+    {% include "_tracker_hits.html" %}
     {% include "_meeting_notes.html" %}
+    {% include "_retention_note.html" %}
+    {% include "_add_to_playlist.html" %}
     {% if other_runs %}<div class="card"><h2>Other runs <span class="muted small">{{ other_runs|length }}</span></h2>
       <p class="muted small" style="margin:0 0 6px">The notetaker was in this meeting more than once (for example after a dropped call).</p>
       <ul class="small" style="margin:0; padding-left:18px">{% for r in other_runs %}<li><a href="/meetings/{{ r.id }}">{{ r.when|local("%d %b, %H:%M") if r.when else ("#" ~ r.id) }}</a> <span class="muted">{{ status_label(r.status) }}</span></li>{% endfor %}</ul>
@@ -258,9 +273,6 @@
     <div data-live-region="timeline"><div class="card"><details><summary>Notetaker timeline <span class="muted small">{{ history|length }}</span></summary>
       {% if history %}<ul class="small" style="margin:8px 0 0; padding-left:18px">{% for h in history %}<li>{{ h.at|local("%H:%M:%S") }} · {{ h.to }}</li>{% endfor %}</ul>
       {% else %}<p class="muted small">No timeline.</p>{% endif %}</details></div></div><!--/live:timeline-->
-    {% if can_act and send_again %}<div class="card"><form method="post" action="/meetings/{{ ref.meeting_id }}/send-again">
-        <button class="btn" type="submit">Send again</button>
-        <span class="muted small">The notetaker didn't record this meeting; send it back in.</span></form></div>{% endif %}
     {% if can_act %}<div class="card"><details id="manage"><summary>Rename or delete</summary>
       <form method="post" action="/meetings/{{ ref.meeting_id }}/rename" class="row" style="margin-top:10px">
         <input type="text" name="title" value="{{ ref.title or '' }}" maxlength="200" placeholder="Meeting name" required aria-label="Meeting name" style="flex:1">

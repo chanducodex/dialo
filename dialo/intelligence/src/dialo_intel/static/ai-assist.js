@@ -23,7 +23,9 @@
   var DEFAULTS = {                     // the same lists the server allows for each kind of box (writing.py)
     notes: GENERAL.concat(["email"]), chat: ["improve", "grammar"],
     "email-template": ["improve", "grammar", "shorter", "professional", "friendly"],
-    "ai-field": ["improve", "grammar", "shorter", "longer", "professional"]
+    "ai-field": ["improve", "grammar", "shorter", "longer", "professional"],
+    summary: ["improve", "grammar", "shorter"],
+    "follow-up": ["improve", "grammar", "shorter", "professional", "friendly"]
   };
   var counter = 0, openMenu = null;
 

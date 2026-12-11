@@ -7,16 +7,22 @@ colleague's meeting they may read (search) or, for admins, act on (MeetingAccess
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from datetime import datetime, timedelta, timezone
+from functools import partial
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
+from dialo_intel import capacity, error_text
 from dialo_intel import meeting_extras_view as extras
 from dialo_intel.accounts import Accounts
 from dialo_intel.config import Settings
 from dialo_intel.send_guard import Resender, after_conflict, ask_before_sending, bell_resender
 from dialo_intel.engine_client import SEARCH_QUERY_CAP, EngineClient, EngineError, meeting_ref
+from dialo_intel.log_redact import describe_error
+from dialo_intel.engine_fanout import CALL_TIMEOUT_S, fan_out
 from dialo_intel.meeting_search import MeetingResult, group_hits, query_terms
 from dialo_intel.notes_store import MAX_NOTE, NotesStore, clean_note
 from dialo_intel.service import DialoService
@@ -25,6 +31,7 @@ from dialo_intel.sharing import meeting_time
 from dialo_intel.web_common import Pages, current_user, go
 from dialo_intel.web_meeting_tools import ASK_BUSY, ASK_FAILED, ASK_GATE
 from dialo_intel.web_meetings import NOT_FOUND, MeetingAccess, clean_meeting_url
+from dialo_intel.web_policy import policy_refusal
 
 log = logging.getLogger("dialo.web")
 OWN_HITS = 50
@@ -32,6 +39,9 @@ SHARED_MEETINGS_SEARCHED = 25
 HITS_PER_SHARED_MEETING = 5
 TEAM_HITS_PER_PERSON = 20
 UNKNOWN_ROWS_FETCHED = 20
+SEARCH_DEADLINE_S = 8.0                    # colleagues' searches run side by side; the page shows what came back by then
+KEEP_RESULTS_S = 120.0                     # a search's results, for answering from its moments without searching again
+KEPT_SEARCHES = 64
 MAX_TITLE = 200
 MAX_OFFSET_MIN = 14 * 60
 PLAN_HORIZON = timedelta(days=366)
@@ -91,71 +101,132 @@ class TranscriptSearch:
             return colleague.display_name if colleague else "a colleague"
         return label
 
-    @staticmethod
-    def _rows_for(engine: EngineClient, hits: list[dict], known: dict[int, dict]) -> dict[int, dict]:
-        """The engine rows behind the hits: the known ones, plus up to a few fetched (the engine searched
-        only that account's own transcripts, so these are its meetings)."""
-        rows = dict(known)
-        missing = [h.get("meeting_db_id") for h in hits if h.get("meeting_db_id") not in rows]
-        for meeting_id in list(dict.fromkeys(missing))[:UNKNOWN_ROWS_FETCHED]:
-            try:
-                rows[int(meeting_id)] = engine.meeting(int(meeting_id))
-            except (EngineError, TypeError, ValueError):
-                continue
+    def _rows_for(self, engine: EngineClient, hits: list[dict], known: dict[int, dict], *, fetch_unknown: bool,
+                  locked: frozenset[int] = frozenset()) -> dict[int, dict]:
+        """The rows behind the hits (the engine searched only that account's own transcripts, so these are its
+        meetings): the known ones, then Dialo's own table of meetings, then for the rest the hit's own fields.
+        A few are read from the engine instead (side by side): all the rest for your own search (`fetch_unknown`, for
+        their titles) and, always, a private meeting's, since whether you may see it depends on its invite."""
+        ids = list(dict.fromkeys(i for i in (_meeting_id(h) for h in hits) if i is not None))
+        rows = {**self.access.service.store.meeting_rows([i for i in ids if i not in known]), **known}
+        fetch = [i for i in ids if i not in rows and (fetch_unknown or i in locked)][:UNKNOWN_ROWS_FETCHED]
+        reads = fan_out([partial(engine.meeting, i) for i in fetch], deadline_s=CALL_TIMEOUT_S)
+        rows.update({i: read.value for i, read in zip(fetch, reads) if read.ok and isinstance(read.value, dict)})
+        for hit in hits:
+            meeting_id = _meeting_id(hit)
+            if meeting_id is not None and meeting_id not in rows and meeting_id not in locked:
+                rows[meeting_id] = _row_from_hit(hit, meeting_id)
         return rows
 
     def own(self, request: Request, query: str, terms, user) -> tuple[list[MeetingResult], list[dict]]:
         engine = self.access.own(request)
         own_rows = self.access.rows_of(engine)
-        hits = engine.search_transcripts(query, limit=OWN_HITS)
-        rows = self._rows_for(engine, hits, {r["id"]: r for r in own_rows if r.get("id") is not None})
+        hits = [{**h, "user_id": user.engine_user_id} for h in engine.search_transcripts(query, limit=OWN_HITS)]
+        rows = self._rows_for(engine, hits, {r["id"]: r for r in own_rows if r.get("id") is not None},
+                              fetch_unknown=True)
         return group_hits(hits, rows, terms, self.recorded_by(user)), own_rows
 
-    def shared(self, own_rows: list[dict], query: str, terms, user) -> list[MeetingResult]:
-        results = []
-        for row in self.access.shared_with(own_rows, user)[:SHARED_MEETINGS_SEARCHED]:
-            engine = self.accounts.engine_for_account(row.get("user_id")) if row.get("user_id") is not None else None
-            if engine is None:
-                continue
-            try:     # the owner's key, limited to this one meeting the person may read
-                hits = engine.search_transcripts(query, limit=HITS_PER_SHARED_MEETING, meeting_id=int(row["id"]))
-            except (EngineError, KeyError, TypeError, ValueError):
-                continue
-            results += group_hits(hits, {int(row["id"]): row}, terms, self.recorded_by(user))
-        return results
+    def _search_one(self, row: dict, query: str) -> list[dict]:
+        """The owner's key, limited to this one meeting the person may read."""
+        engine = self.accounts.engine_for_account(row.get("user_id"))
+        return engine.search_transcripts(query, limit=HITS_PER_SHARED_MEETING, meeting_id=int(row["id"])) if engine else []
 
-    def team(self, query: str, terms, user, seen: set[int]) -> list[MeetingResult]:
-        results = []
-        for colleague in self.accounts.users.all():
-            if colleague.id == user.id or not colleague.active or not colleague.engine_key:
+    def shared(self, own_rows: list[dict], query: str, terms, user) -> list[MeetingResult]:
+        rows = [r for r in self.access.shared_with(own_rows, user)[:SHARED_MEETINGS_SEARCHED]
+                if r.get("user_id") is not None and r.get("id") is not None]
+        reads = fan_out([partial(self._search_one, row, query) for row in rows], deadline_s=SEARCH_DEADLINE_S)
+        return [result for row, read in zip(rows, reads) if read.ok and read.value
+                for result in group_hits(read.value, {int(row["id"]): row}, terms, self.recorded_by(user))]
+
+    def team(self, query: str, terms, user, seen: set[int]) -> "TeamResults":
+        """The team's matching moments, every colleague searched at once; a colleague whose engine account errs or
+        doesn't answer in time is left out (counted in `late`). Never another person's private meeting."""
+        colleagues = [c for c in self.accounts.users.all() if c.id != user.id and c.active and c.engine_key]
+        reads = fan_out([partial(lambda c: self.accounts.engine_for(c).search_transcripts(
+            query, limit=TEAM_HITS_PER_PERSON), colleague) for colleague in colleagues], deadline_s=SEARCH_DEADLINE_S)
+        locked = self.access.private.private_ids()
+        results = TeamResults()
+        for colleague, read in zip(colleagues, reads):
+            if not read.ok:
+                results.late += int(read.late)
                 continue
-            try:
-                engine = self.accounts.engine_for(colleague)
-                hits = [h for h in engine.search_transcripts(query, limit=TEAM_HITS_PER_PERSON)
-                        if h.get("meeting_db_id") not in seen]
-                rows = self._rows_for(engine, hits, {})
-            except EngineError:
-                continue
-            hits = [h for h in hits if not self.access.privacy.hides(       # never another person's private meeting
-                user, h.get("meeting_db_id"), colleague.engine_user_id, rows.get(h.get("meeting_db_id")))]
+            owner = colleague.engine_user_id
+            hits = [{**h, "user_id": owner} for h in read.value or [] if _meeting_id(h) not in seen]
+            rows = self._rows_for(self.accounts.engine_for(colleague), hits, {}, fetch_unknown=False, locked=locked)
+            hits = [h for h in hits if not self.access.privacy.hides(user, _meeting_id(h), owner,
+                                                                      rows.get(_meeting_id(h)), locked)]
             results += group_hits(hits, rows, terms, self.recorded_by(user))
         return results
 
 
-def _find(searcher: TranscriptSearch, request: Request, query: str, team: bool) -> tuple[list[MeetingResult], str]:
-    """The search's results (one per meeting) and, when the engine can't be reached, what went wrong."""
+class TeamResults(list):
+    """Team search results, and how many colleagues' accounts didn't answer in time."""
+    late: int = 0
+
+
+def _meeting_id(hit: dict) -> int | None:
+    try:
+        return int(hit.get("meeting_db_id"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _row_from_hit(hit: dict, meeting_id: int) -> dict:
+    """A meeting row from a search hit's own fields (its id, account, platform and link id): enough to list it."""
+    return {"id": meeting_id, "user_id": hit.get("user_id"), "platform": hit.get("platform") or "",
+            "native_meeting_id": hit.get("native_meeting_id") or "", "status": "", "start_time": None,
+            "end_time": None, "data": {}}
+
+
+LATE_NOTE = "Some colleagues' meetings didn't answer in time, so these results may be missing a few. Search again shortly."
+
+
+def _find(searcher: TranscriptSearch, request: Request, query: str, team: bool) -> tuple[list[MeetingResult], str, str]:
+    """The search's results (one per meeting), what went wrong when the engine can't be reached, and a note when
+    some colleagues' accounts didn't answer in time."""
     user, terms = current_user(request), query_terms(query)
     try:
         results, own_rows = searcher.own(request, query, terms, user)
     except EngineError as error:
-        return [], str(error)
+        return [], str(error), ""
     results = [*results, *searcher.shared(own_rows, query, terms, user)]
+    late = 0
     if team:
-        results = [*results, *searcher.team(query, terms, user, {r.meeting_id for r in results})]
-    return list({r.meeting_id: r for r in results}.values()), ""
+        found = searcher.team(query, terms, user, {r.meeting_id for r in results})
+        results, late = [*results, *found], getattr(found, "late", 0)
+    return list({r.meeting_id: r for r in results}.values()), "", LATE_NOTE if late else ""
+
+
+class RecentSearches:
+    """Each person's latest searches for a couple of minutes, so answering from a search's moments doesn't run the
+    whole search again. Kept per person, query and scope, server-side: never anything the browser sends."""
+
+    def __init__(self, keep_s: float = KEEP_RESULTS_S, size: int = KEPT_SEARCHES) -> None:
+        self.keep_s, self.size = keep_s, size
+        self._kept: dict[tuple, tuple[float, list]] = {}
+        self._lock = threading.Lock()
+
+    def keep(self, user_id: int, query: str, team: bool, results: list) -> None:
+        with self._lock:
+            kept = {k: v for k, v in self._kept.items() if v[0] > time.monotonic()}
+            kept[(user_id, query, team)] = (time.monotonic() + self.keep_s, list(results))
+            self._kept = dict(sorted(kept.items(), key=lambda item: item[1][0])[-self.size:])
+
+    def get(self, user_id: int, query: str, team: bool) -> list | None:
+        with self._lock:
+            found = self._kept.get((user_id, query, team))
+        return list(found[1]) if found and found[0] > time.monotonic() else None
+
+
+def _holds_private(searcher: TranscriptSearch, results: list) -> bool:
+    """Whether any of these results is a private meeting now."""
+    locked = searcher.access.private.private_ids()
+    return any(r.meeting_id in locked for r in results)
 
 
 def _search_router(router: APIRouter, page: Pages, searcher: TranscriptSearch, service: DialoService) -> None:
+    recent = RecentSearches()
+
     def team_scope(request: Request, scope: str) -> bool:
         return scope == "team" and current_user(request).can("team.read")
 
@@ -170,14 +241,17 @@ def _search_router(router: APIRouter, page: Pages, searcher: TranscriptSearch, s
         team = team_scope(request, scope)
         if not query:
             return search_page(request, query, team, [])
-        results, problem = _find(searcher, request, query, team)
-        return search_page(request, query, team, results, problem)
+        results, problem, late = _find(searcher, request, query, team)
+        if not problem:
+            recent.keep(current_user(request).id, query, team, results)
+        return search_page(request, query, team, results, problem, late_note=late)
 
     @router.post("/search/answer")
     def answer_from_moments(request: Request, q: str = Form(""), scope: str = Form("")):
-        """Answer the search from its top moments. The moments come from a fresh search for this person (never from
-        the browser), so they can only be from meetings this person may read. The page's script asks for the
-        answer alone (X-Requested-With: fetch); a plain form post gets the results page back with the answer in it."""
+        """Answer the search from its top moments. The moments come from this person's own search, run here a moment
+        ago (kept a couple of minutes) or afresh, never from the browser, so they can only be from meetings this
+        person may read. The page's script asks for the answer alone (X-Requested-With: fetch); a plain form post
+        gets the results page back with the answer in it."""
         in_place = request.headers.get("x-requested-with") == "fetch"
         query, team = q.strip()[:SEARCH_QUERY_CAP], team_scope(request, scope)
 
@@ -189,7 +263,10 @@ def _search_router(router: APIRouter, page: Pages, searcher: TranscriptSearch, s
         results: list = []
         if not query:
             return refuse("Type words to search for first.", 400)
-        results, problem = _find(searcher, request, query, team)
+        kept = recent.get(current_user(request).id, query, team)
+        if kept is not None and _holds_private(searcher, kept):
+            kept = None                     # one may have turned private since: search afresh, with the checks
+        results, problem, _late = (kept, "", "") if kept is not None else _find(searcher, request, query, team)
         if problem:
             return refuse(problem, 502)
         moments = moments_of(results)
@@ -197,7 +274,7 @@ def _search_router(router: APIRouter, page: Pages, searcher: TranscriptSearch, s
             with ASK_GATE.turn(current_user(request).id):
                 found = ask_moments(service.ask_llm, query, moments)
         except (RuntimeError, ValueError) as error:
-            log.warning("Dialo AI on search moments failed: %s", error)
+            log.warning("Dialo AI on search moments failed: %s", describe_error(error))
             busy = str(error) == ASK_BUSY
             return refuse(ASK_BUSY if busy else ASK_FAILED, 429 if busy else 502)
         if in_place:
@@ -314,7 +391,7 @@ def _send_refused(error: EngineError, engine, link: str, settings: Settings, req
     outcome = (after_conflict(engine, link, settings.bot_name, current_user(request).id, resender, back=back)
                if error.status == 409 else None)
     if outcome is None:
-        return go(back, error=str(error))
+        return go(back, error=error_text.for_send(error, engine))      # at the limit: how many are in calls
     return go(outcome.path, message=outcome.message, error=outcome.error)
 
 
@@ -335,7 +412,7 @@ def _send_routes(router: APIRouter, settings: Settings, page: Pages, access: Mee
                     back=back, fields={})
 
     @router.post("/meetings/{meeting_id}/send-now")
-    def send_now(request: Request, meeting_id: int, anyway: str = Form("")):
+    def send_now(request: Request, meeting_id: int, anyway: str = Form(""), override: str = Form("")):
         found, refused = _acted_on(request, access, meeting_id)
         if refused:
             return refused
@@ -343,6 +420,11 @@ def _send_routes(router: APIRouter, settings: Settings, page: Pages, access: Mee
         link = clean_meeting_url(extras.meeting_link(row) or "")
         if not extras.is_planned(row) or link is None:
             return go("/", error="Only a planned meeting with a Teams, Google Meet, Zoom or Jitsi link can be sent now.")
+        if held := policy_refusal(request, page, settings, access.accounts.users, row, back="/", override=override,
+                                  action=f"/meetings/{meeting_id}/send-now", fields={"anyway": anyway}):
+            return held                                              # the company recording policy excludes it
+        if full := capacity.refusal(access.accounts, settings):     # DIALO_MAX_LIVE_NOTETAKERS
+            return go("/", error=full)
         asked = None if anyway == "1" else ask_first(request, row, link, f"/meetings/{meeting_id}/send-now", "/")
         if asked is not None:
             return asked
@@ -353,7 +435,7 @@ def _send_routes(router: APIRouter, settings: Settings, page: Pages, access: Mee
         return go("/", message=f"{settings.bot_name} is on its way. Admit it from the lobby.")
 
     @router.post("/meetings/{meeting_id}/send-again")
-    def send_again(request: Request, meeting_id: int, anyway: str = Form("")):
+    def send_again(request: Request, meeting_id: int, anyway: str = Form(""), override: str = Form("")):
         found, refused = _acted_on(request, access, meeting_id)
         if refused:
             return refused
@@ -361,8 +443,13 @@ def _send_routes(router: APIRouter, settings: Settings, page: Pages, access: Mee
         link = clean_meeting_url(extras.meeting_link(row) or "")
         if link is None or not extras.can_send_again(row, datetime.now(timezone.utc)):
             return go(f"/meetings/{meeting_id}", error="This meeting can't be sent again: the notetaker only goes back "
-                                                       "to a meeting it couldn't record, within three hours.")
+                                                       "to a meeting it has left, within three hours.")
         back = f"/meetings/{meeting_id}"
+        if held := policy_refusal(request, page, settings, access.accounts.users, row, back=back, override=override,
+                                  action=f"{back}/send-again", fields={"anyway": anyway}):
+            return held                                              # the company recording policy excludes it
+        if full := capacity.refusal(access.accounts, settings):     # DIALO_MAX_LIVE_NOTETAKERS
+            return go(back, error=full)
         asked = None if anyway == "1" else ask_first(request, row, link, f"{back}/send-again", back)
         if asked is not None:
             return asked

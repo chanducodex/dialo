@@ -1,13 +1,15 @@
 """Live notes on the meeting page: turn them on while a meeting is live; they update about every 90 s.
 
 Anyone who may read the meeting can turn them on or off. The notes are stored, so the last version stays
-on the meeting page after the call.
+on the meeting page after the call. Beside "Still to cover", the call's agenda (from the invite, else the reader's
+prep brief) ticks off the same way, with time left until the scheduled end.
 """
 from __future__ import annotations
 
 import logging
 import threading
 import time
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import PlainTextResponse
@@ -15,9 +17,11 @@ from fastapi.responses import PlainTextResponse
 from dialo_intel.account_prep import Prep, prep_brief
 from dialo_intel.accounts import Accounts
 from dialo_intel.accounts_view import own_domains
+from dialo_intel.agenda import invite_agenda
 from dialo_intel.config import Settings
 from dialo_intel.engine_client import EngineError
-from dialo_intel.live_checklist import ACTIONS, Checklist, build_checklist
+from dialo_intel.live_checklist import (ACTIONS, AGENDA_PREFIX, AgendaList, Checklist, build_agenda, build_checklist,
+                                        call_plan)
 from dialo_intel.live_notes import EVERY_S, LIVE_STATES, TOPICS, LiveNotesRunner, LiveNotesStore
 from dialo_intel.service import DialoService
 from dialo_intel.web_accounts import accounts_from
@@ -50,8 +54,23 @@ class _Briefs:
             self._kept = {**(fresh if len(fresh) < MAX_KEPT else {}), key: (time.monotonic(), prep)}
 
 
+def owner_agenda(service: DialoService, accounts: Accounts, settings: Settings):
+    """What Claude ticks off in a call: the invite's agenda, else the recording owner's prep-brief topics (from the
+    meetings the owner may read: the notes are theirs)."""
+    def agenda_for(owner_id: int, row: dict) -> tuple[str, ...]:
+        invited = invite_agenda(row)
+        owner = accounts.users.by_engine_account(owner_id) if not invited else None
+        if invited or owner is None:
+            return invited
+        from dialo_intel.notify import Brand
+        from dialo_intel.prep_emails import PrepEmails
+        return tuple(PrepEmails(service, accounts, settings, Brand(settings.public_url)).brief(owner, row).agenda)
+    return agenda_for
+
+
 def build_live_notes_runner(service: DialoService, accounts: Accounts, settings: Settings) -> LiveNotesRunner:
-    return LiveNotesRunner(service, accounts, LiveNotesStore(settings.data_dir / "dialo.db"))
+    return LiveNotesRunner(service, accounts, LiveNotesStore(settings.data_dir / "dialo.db"),
+                           agenda_for=owner_agenda(service, accounts, settings))
 
 
 def live_notes_router(service: DialoService, accounts: Accounts, settings: Settings, page: Pages,
@@ -90,6 +109,35 @@ def live_notes_router(service: DialoService, accounts: Accounts, settings: Setti
             return None
 
     page.templates.env.globals["still_to_cover"] = still_to_cover
+    plans = _Briefs()                     # each person's plan for the call, kept like their brief
+
+    def plan_for(request: Request, meeting_id: int, row: dict | None = None):
+        key = (current_user(request).id, meeting_id)
+        kept = plans.get(key)
+        if kept is not None:
+            return kept
+        if row is None:
+            _engine, row = access(request, meeting_id)
+        plan = call_plan(row, prep_for(request, meeting_id, row))
+        plans.put(key, plan)
+        return plan
+
+    def agenda_for(request: Request, meeting_id: int, row: dict | None = None) -> AgendaList:
+        state = runner.store.state(meeting_id)
+        covered = (frozenset(AGENDA_PREFIX + h.key for h in state.notes.agenda_covered) if state and state.notes
+                   else frozenset())
+        marks = runner.store.marks(meeting_id, current_user(request).id)
+        return build_agenda(plan_for(request, meeting_id, row), covered, marks, datetime.now(timezone.utc))
+
+    def live_agenda(request: Request, meeting_id) -> AgendaList | None:
+        """The meeting page's agenda and time left; the page itself never fails because of it."""
+        try:
+            return agenda_for(request, int(meeting_id))
+        except Exception as error:                 # noqa: BLE001  an unreadable meeting shows the page's own error
+            log.warning("agenda for %s unavailable: %s", meeting_id, error.__class__.__name__)
+            return None
+
+    page.templates.env.globals["live_agenda"] = live_agenda
 
     @router.post("/meetings/{meeting_id}/live-notes")
     def toggle(request: Request, meeting_id: int, action: str = Form("on")):
@@ -120,14 +168,19 @@ def live_notes_router(service: DialoService, accounts: Accounts, settings: Setti
             problem = NOT_FOUND if error.refused else str(error)
             return (PlainTextResponse(problem, status_code=404 if error.refused else 502) if in_place
                     else go(here, error=problem))
-        if topic not in TOPICS or action not in ACTIONS:
+        on_agenda = topic.startswith(AGENDA_PREFIX)
+        known = topic in plan_for(request, meeting_id, row).keys if on_agenda else topic in TOPICS
+        if not known or action not in ACTIONS:
             return PlainTextResponse(NOT_A_TOPIC, status_code=400) if in_place else go(here, error=NOT_A_TOPIC,
                                                                                       anchor="#live-notes")
         runner.store.set_mark(meeting_id, current_user(request).id, topic, ACTIONS[action])
         if not in_place:
             return go(here, anchor="#live-notes")
+        live = (row.get("status") or "").lower() in LIVE_STATES
+        if on_agenda:
+            return page.templates.TemplateResponse(request, "_agenda.html", {
+                "plan": agenda_for(request, meeting_id, row), "meeting_id": meeting_id, "live": live})
         return page.templates.TemplateResponse(request, "_still_to_cover.html", {
-            "todo": checklist_for(request, meeting_id, row), "meeting_id": meeting_id,
-            "live": (row.get("status") or "").lower() in LIVE_STATES})
+            "todo": checklist_for(request, meeting_id, row), "meeting_id": meeting_id, "live": live})
 
     return router

@@ -1,0 +1,24 @@
+{#- Who each speaker is (included from meeting.html). `speaker_chips`, `speaker_people` come from speakers_view.py.
+    People who can act on the meeting name a speaker; everyone else sees the names. By label only, no voiceprints. -#}
+{% if speaker_chips is defined and speaker_chips %}
+<link rel="stylesheet" href="/static/speakers.css?v={{ asset_v }}">
+<div class="card speakers" id="speakers"><h2>Speakers</h2>
+  {% if can_act %}<p class="muted small speakers-hint">Say who a speaker is: talk stats, downloads and Dialo AI use the name.{% if live %} Names show in the transcript once the call is over.{% endif %}</p>{% endif %}
+  <ul class="speaker-chips">
+  {% for c in speaker_chips %}<li>
+    {% if can_act %}<details class="speaker-chip" data-speaker-chip>
+      <summary class="chip"><span class="spk{{ c.colour }}">{{ c.shown }}</span>{% if c.person and c.person.reused %} <span class="muted small">named on another run</span>{% elif c.person %} <span class="muted small">was {{ c.label }}</span>{% endif %}</summary>
+      <form method="post" action="/meetings/{{ ref.meeting_id }}/speakers" class="speaker-form">
+        <input type="hidden" name="label" value="{{ c.label }}">
+        <label class="small">Who is “{{ c.label }}”?
+          <input type="text" name="person" list="speaker-people" maxlength="200" value="{{ c.value }}" placeholder="Name or email" autocomplete="off" required></label>
+        <button class="btn small" name="action" value="save">Save</button>
+        {% if c.person %}<button class="linkbtn small" name="action" value="clear" formnovalidate>Show “{{ c.label }}” again</button>{% endif %}
+      </form>
+    </details>
+    {% else %}<span class="chip"><span class="spk{{ c.colour }}">{{ c.shown }}</span></span>{% endif %}
+  </li>{% endfor %}
+  </ul>
+  {% if can_act %}<datalist id="speaker-people">{% for p in speaker_people %}<option value="{{ p }}">{% endfor %}</datalist>{% endif %}
+</div>
+{% endif %}

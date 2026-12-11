@@ -16,6 +16,7 @@ import httpx
 from dialo_intel.fields_store import DEFAULT_FIELDS, FieldDef
 from dialo_intel.hubspot_fields import (FIELD_KINDS, NEEDS_CURRENT, PROPERTY_GROUP, field_writes, merge_with_current,
                                         missing_property, property_step_bodies)
+from dialo_intel.meeting_templates import type_notes
 from dialo_intel.models import StoredAnalysis
 
 API = "https://api.hubapi.com"
@@ -75,6 +76,7 @@ def meeting_body_html(stored: StoredAnalysis) -> str:
     parts = [f"<p><strong>Summary</strong></p><p>{html.escape(a.summary)}</p>",
              _list_html("Key points", a.key_points), _list_html("Decisions", a.decisions),
              _list_html("Action items", actions), _list_html("Next steps", a.next_steps),
+             _list_html(*type_notes(a)),
              f"<p><em>Recorded and summarised by Dialo · lead score {a.lead_score.score}/100 · "
              f"sentiment {html.escape(a.sentiment.overall)} · source {html.escape(stored.transcript_source)}</em></p>"]
     return "".join(p for p in parts if p)
@@ -216,6 +218,15 @@ def send_plan(plan: SyncPlan, token: str, client: httpx.Client | None = None, sk
         if own:
             client.close()
     return results
+
+
+def meeting_logged(results: list[dict]) -> bool:
+    """Whether a live send's meeting is in HubSpot. It is the plan's first step, so it is there when this send
+    made it, or when this send resumed past it (an earlier send made it)."""
+    if not results:
+        return False
+    first = results[0]
+    return int(first.get("index", 0)) > 0 or bool(first.get("ok"))
 
 
 def plan_as_dict(plan: SyncPlan) -> dict:

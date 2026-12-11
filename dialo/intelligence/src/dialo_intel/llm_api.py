@@ -5,7 +5,7 @@ material, and a JSON schema the answer must match (structured outputs). The SDK 
 connection errors with backoff. The API key comes only from ANTHROPIC_API_KEY or the file named by
 DIALO_ANTHROPIC_KEY_FILE; it is never logged and never shown by repr().
 
-`build_backends` picks the back end: DIALO_LLM=api or cli; unset means the API when a key is
+`build_backends` picks the back end: DIALO_LLM=api or cli; unset or auto means the API when a key is
 configured, else the Claude Code CLI. Either way the model and time limit come from the admins' AI
 settings (`settings_store`) on every call.
 """
@@ -32,6 +32,7 @@ ALIASES = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "c
 MODEL_ID = re.compile(r"claude-[a-z0-9][a-z0-9.\-]{2,60}")
 MAX_TOKENS = 16000             # room for the full meeting report; non-streaming stays well inside SDK timeouts
 MAX_RETRIES = 3
+ANALYSIS_RETRIES = 1           # a meeting's analysis is bounded at two tries; its queue retries outages itself, later
 FALLBACK_BETA = "server-side-fallback-2026-07-01"   # a policy decline is retried on Anthropic's default fallback
 
 ClientFactory = Callable[..., Any]
@@ -184,13 +185,14 @@ def build_backends(store: SettingsStore, *, cli_model: str, analysis_timeout_s: 
     """(analysis back end, Dialo AI back end, label for stored reports) from DIALO_LLM and the key settings."""
     env = os.environ if env is None else env
     mode = (env.get("DIALO_LLM") or "").strip().lower()
-    if mode not in ("", "api", "cli"):
-        raise LlmError("DIALO_LLM must be 'api' or 'cli'.")
+    if mode not in ("", "auto", "api", "cli"):
+        raise LlmError("DIALO_LLM must be 'api' or 'cli' (or 'auto').")
     key = read_api_key(env) if mode != "cli" else None
     if mode == "api" and not key:
         raise LlmError("DIALO_LLM=api needs ANTHROPIC_API_KEY or DIALO_ANTHROPIC_KEY_FILE.")
     if key:
-        return (StoredApiBackend(store, "analysis", key, DEFAULT_MODEL, analysis_timeout_s, client_factory),
+        return (StoredApiBackend(store, "analysis", key, DEFAULT_MODEL, analysis_timeout_s, client_factory,
+                                 max_retries=ANALYSIS_RETRIES),
                 StoredApiBackend(store, "ask", key, DEFAULT_MODEL, ask_timeout_s, client_factory),
                 "claude-api")
     return (StoredModelBackend(store, "analysis", cli_model, analysis_timeout_s),

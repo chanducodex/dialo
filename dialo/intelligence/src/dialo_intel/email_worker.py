@@ -14,22 +14,27 @@ import threading
 import uuid
 from datetime import datetime, timedelta, timezone, tzinfo
 
+from dialo_intel import heartbeat
 from dialo_intel.accounts import Accounts
 from dialo_intel.config import Settings
+from dialo_intel.consent_email import send_due_disclosures
 from dialo_intel.email_log import REFUSALS, EmailLog
 from dialo_intel.engine_client import EngineError
+from dialo_intel.followup_store import FollowUpStore
 from dialo_intel.mailer import MailError, MailUncertain, valid_address
 from dialo_intel.models import StoredAnalysis
+from dialo_intel.notes_overlay import edited_all, outbound
 from dialo_intel.notify import Brand, Email, leadership_weekly, manager_weekly, recap_email, rep_weekly, week_of
 from dialo_intel.prep_emails import PrepEmails
 from dialo_intel.private_store import Privacy
 from dialo_intel.recording_plan import company_domains, is_external
 from dialo_intel.service import DialoService
+from dialo_intel.user_tz import person_zone
 from dialo_intel.users import User
 
 log = logging.getLogger("dialo.email")
 RECAP_WITHIN = timedelta(hours=24)            # measured from when the meeting ended (or started)
-WEEKLY_HOUR = 9                               # Monday 9:00, local time
+WEEKLY_HOUR = 9                               # Monday 9:00, in each recipient's own time zone
 LEASE = timedelta(minutes=5)
 
 
@@ -41,7 +46,10 @@ class EmailWorker:
         self.owner = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
         self.prep = PrepEmails(service, accounts, settings, brand, local_tz)
         self._lock = threading.Lock()
+        self.stopping = threading.Event()        # Dialo is shutting down: the pass under way sends nothing more
         self.privacy = Privacy.at(settings.data_dir, service.store)    # team digests skip private meetings
+        self.followups = (getattr(service, "follow_up_styles", None)     # action items people ticked off
+                          or FollowUpStore(settings.data_dir / "dialo.db"))
 
     def local(self, now: datetime) -> datetime:
         return now.astimezone(self.local_tz) if self.local_tz else now.astimezone()
@@ -77,32 +85,67 @@ class EmailWorker:
                 user = by_email.get(address)
                 if user is not None and user.email not in to and self._receives_recaps(user, domains):
                     to.append(user.email)
-        return recap_email(stored, rep.display_name, tuple(to), self.brand)
+        return recap_email(outbound(self.service, stored), rep.display_name, tuple(to), self.brand,
+                           zone=self.zone_of(rep))           # with people's edits to the notes (notes_overlay)
 
-    def weekly(self, local_now: datetime) -> list[Email]:
-        people = [u for u in self.accounts.users.all() if u.active]
-        analyses = self.service.store.all()
-        names = {u.engine_user_id: u.display_name for u in self.accounts.users.all()}
-        out = []
-        for user in (u for u in people if self.log.preferences(u.id)["weekly"]):
-            out.append(rep_weekly(analyses, user.engine_user_id, user.display_name, (user.email,), self.brand,
-                                  local_now))
-            seen = self.privacy.analyses(user, analyses) if user.can("team.read") else []
-            if user.can("team.read"):
-                out.append(_for(manager_weekly(seen, names, (user.email,), self.brand, local_now), user.email))
-            if user.can("users.manage"):
-                out.append(_for(leadership_weekly(seen, (user.email,), self.brand, local_now), user.email))
+    def zone_of(self, user: User | None) -> tzinfo:
+        """A person's own zone (saved from their browser or chosen on Profile), else the worker's."""
+        return person_zone(user, self.local_tz)
+
+    def _weekly_people(self) -> list[User]:
+        return [u for u in self.accounts.users.all() if u.active and self.log.preferences(u.id)["weekly"]]
+
+    def _names(self) -> dict[int, str]:
+        return {u.engine_user_id: u.display_name for u in self.accounts.users.all()}
+
+    def _reports(self) -> list[StoredAnalysis]:
+        """Every meeting report, with people's edits to its notes (notes_overlay), for the weekly emails."""
+        return edited_all(self.service, self.service.store.all())
+
+    def weekly_for(self, user: User, local_now: datetime, analyses: list, names: dict[int, str]) -> list[Email]:
+        """One person's weekly emails for the week of `local_now`, their own local time (the key names that week)."""
+        out = [rep_weekly(analyses, user.engine_user_id, user.display_name, (user.email,), self.brand, local_now,
+                          self.followups.done_keys)]
+        seen = self.privacy.analyses(user, analyses) if user.can("team.read") else []
+        if user.can("team.read"):
+            out.append(_for(manager_weekly(seen, names, (user.email,), self.brand, local_now), user.email))
+        if user.can("users.manage"):
+            out.append(_for(leadership_weekly(seen, (user.email,), self.brand, local_now), user.email))
         return out
 
+    def weekly(self, local_now: datetime) -> list[Email]:
+        """Everyone's weekly emails for the week of `local_now`."""
+        analyses, names = self._reports(), self._names()
+        return [e for user in self._weekly_people() for e in self.weekly_for(user, local_now, analyses, names)]
+
+    def due_weekly(self, now: datetime) -> list[Email]:
+        """The weekly emails due now: each person's from 09:00 on Monday in their own zone, for their local week."""
+        local = [(u, now.astimezone(self.zone_of(u))) for u in self.accounts.users.all() if u.active]
+        due = [(u, when) for u, when in local if when.weekday() == 0 and when.hour >= WEEKLY_HOUR
+               and self.log.preferences(u.id)["weekly"]]
+        if not due:
+            return []
+        analyses, names = self._reports(), self._names()
+        return [e for user, when in due for e in self.weekly_for(user, when, analyses, names)]
+
+    def _weekly_by_key(self, key: str, now: datetime) -> Email | None:
+        analyses, names = self._reports(), self._names()
+        for user in self._weekly_people():
+            local = now.astimezone(self.zone_of(user))
+            if week_of(local) in key:
+                found = next((e for e in self.weekly_for(user, local, analyses, names) if e.key == key), None)
+                if found is not None:
+                    return found
+        return None
+
     def email_for_key(self, key: str, now: datetime | None = None) -> Email | None:
-        """Rebuild an email from its send key, for an admin's manual retry (weekly ones only this week)."""
-        local_now = self.local(now or datetime.now(timezone.utc))
+        """Rebuild an email from its send key, for an admin's manual retry (weekly ones only in the recipient's
+        current local week)."""
+        now = now or datetime.now(timezone.utc)
         if key.startswith("recap:") and key[6:].isascii() and key[6:].isdigit():
             stored = self.service.store.get(int(key[6:]))
             return self.recap(stored, self.log.settings()["recap_audience"]) if stored else None
-        if key.startswith("weekly:") and week_of(local_now) in key:
-            return next((e for e in self.weekly(local_now) if e.key == key), None)
-        return None
+        return self._weekly_by_key(key, now) if key.startswith("weekly:") else None
 
     # ---- sending ---------------------------------------------------------------------------------
     def send(self, email: Email, to: list[str], sent_by: str, key: str | None = None, manual: bool = False,
@@ -142,6 +185,9 @@ class EmailWorker:
         return due
 
     def _try(self, build, now: datetime) -> int:
+        if self.stopping.is_set():
+            return 0
+        heartbeat.progress("emails")                 # a pass of many emails is long, but not stalled
         try:
             email = build()
             if email is None or not email.to or self.log.already_sent(email.key):
@@ -165,9 +211,9 @@ class EmailWorker:
                     sent += self._try(lambda s=stored: self.recap(s, settings["recap_audience"]), now)
             if settings["auto_prep"]:
                 sent += self._send_prep(now, settings)
-            local_now = self.local(now)
-            if settings["auto_weekly"] and local_now.weekday() == 0 and local_now.hour >= WEEKLY_HOUR:
-                for email in self._weekly_or_none(local_now):
+            sent += send_due_disclosures(self, now)          # recording notices to outside guests (when switched on)
+            if settings["auto_weekly"]:
+                for email in self._weekly_or_none(now):
                     sent += self._try(lambda e=email: e, now)
             return sent
 
@@ -183,14 +229,15 @@ class EmailWorker:
             return 0
         return sum(self._try(lambda d=item: self.prep.email(d.user, d.row, d.tag), now) for item in due)
 
-    def _weekly_or_none(self, local_now: datetime) -> list[Email]:
+    def _weekly_or_none(self, now: datetime) -> list[Email]:
         try:
-            return self.weekly(local_now)
+            return self.due_weekly(now)
         except Exception as error:
             log.warning("weekly emails skipped: %s", error.__class__.__name__)
             return []
 
     def stop(self) -> None:
+        self.stopping.set()
         self.log.release_lease(self.owner)
 
 
@@ -201,6 +248,7 @@ def _for(email: Email, recipient: str) -> Email:
 
 def worker_loop(worker: EmailWorker, every_s: int, done: threading.Event) -> None:
     while not done.wait(every_s):
+        heartbeat.beat("emails", every_s, stale_after_s=max(3 * every_s, 900))   # a pass may send many emails
         try:
             worker.run_once()
         except Exception as error:           # the loop must survive anything one pass hits

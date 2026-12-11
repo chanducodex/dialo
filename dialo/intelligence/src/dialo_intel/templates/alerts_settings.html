@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{#- Admin: deal warnings (deal_alerts.py), the team's Teams channel and what Teams posts may include (web_alerts.py) -#}
+{% block title %}Deal warnings and Teams{% endblock %}
+{% block content %}
+<h1>Deal warnings and Teams</h1>
+<p class="muted small">Dialo checks every account after each meeting is analysed and once a day. When a deal turns risky it tells the rep who owns the account under the bell, by email if you turn that on, and in their Teams channel. High warnings also go to managers. Private meetings never raise or show a warning.</p>
+
+<div class="card">
+  <h2>Settings</h2>
+  <form method="post" action="/settings/alerts" class="alerts-form">
+    <label class="choice"><input type="checkbox" name="warnings" {{ 'checked' if options.warnings }}> Warn reps when a deal turns risky</label>
+    <label class="choice alerts-days">A deal is quiet after <input type="number" name="quiet_days" value="{{ options.quiet_days }}" min="{{ quiet_range[0] }}" max="{{ quiet_range[1] }}" required aria-label="Days without a meeting"> days without a meeting</label>
+    <label class="choice"><input type="checkbox" name="email" {{ 'checked' if options.email }}> Email warnings too{% if not mail_on %} <span class="muted small">(email isn't set up yet, so none are sent)</span>{% endif %}</label>
+    <h3 class="fold-sub">Teams channels</h3>
+    <label class="choice"><input type="checkbox" name="teams_recaps" {{ 'checked' if options.teams_recaps }}> Post meeting recaps</label>
+    <label class="choice"><input type="checkbox" name="teams_warnings" {{ 'checked' if options.teams_warnings }}> Post deal warnings</label>
+    <label class="choice"><input type="checkbox" name="teams_quotes" {{ 'checked' if options.teams_quotes }}> Include words said in the call</label>
+    <label class="choice"><input type="checkbox" name="teams_scores" {{ 'checked' if options.teams_scores }}> Include lead score and sentiment</label>
+    <p class="muted small">Posts go to the team channel below and to channels people save on their Profile. Without a saved channel nothing is posted.</p>
+    <button class="btn">Save</button>
+  </form>
+</div>
+
+<div class="card" id="team-channel">
+  <h2>Team channel</h2>
+  <p class="muted small">Once it's saved, every meeting recap and new deal warning goes here. Private meetings never do. In Teams, open the channel's menu, choose Workflows, add “Post to a channel when a webhook request is received” and paste its link.</p>
+  {% if team_label %}<p class="small">Posting to <strong>{{ team_label }}</strong></p>{% endif %}
+  <form method="post" action="/settings/alerts/teams" class="row teams-link-form">
+    <input type="url" name="url" value="" required autocomplete="off" aria-label="Team channel workflow link"
+           placeholder="{{ 'Paste a new link to replace the saved one' if team_label else 'https://…logic.azure.com/workflows/…' }}">
+    <button class="btn ghost">Save</button>
+  </form>
+  {% if team_label %}<div class="row teams-actions">
+    <form method="post" action="/settings/alerts/teams/test"><button class="btn ghost small">Send test</button></form>
+    <form method="post" action="/settings/alerts/teams/remove" data-confirm="Dialo stops posting recaps and deal warnings to the team channel." data-confirm-title="Remove the team channel?" data-confirm-action="Remove channel"><button class="linkbtn small" type="submit">Remove</button></form>
+  </div>{% endif %}
+</div>
+
+<div class="card">
+  <h2>Open warnings</h2>
+  {% if warnings %}<table>
+    <tr><th>Account</th><th>Warning</th><th>Since</th><th>Seen in</th></tr>
+    {% for w in warnings %}<tr>
+      <td><a href="/accounts/{{ w.domain }}#warnings">{{ w.account_name }}</a></td>
+      <td><span class="pill {{ warning_tone(w) }}">{{ w.label }}</span><br><span class="muted small">{{ w.detail }}</span></td>
+      <td class="small nowrap">{{ w.first_seen|local("%d %b") }}</td>
+      <td class="small">{% if w.meeting_id is not none %}<a href="/meetings/{{ w.meeting_id }}">{{ w.meeting_title }}</a>{% endif %}</td>
+    </tr>{% endfor %}
+  </table>{% else %}<p class="muted small">No open warnings.</p>{% endif %}
+  <details class="alerts-rules">
+    <summary class="small">What Dialo warns about</summary>
+    <ul class="small">{% for r in rules %}<li><strong>{{ r.label }}</strong> · {{ r.severity }} severity, {{ r.confidence }} confidence. Next call: {{ r.question }}</li>{% endfor %}</ul>
+  </details>
+</div>
+
+<div class="card" id="posts">
+  <h2>Recent Teams posts</h2>
+  {% if stuck %}<h3 class="fold-sub">Needs a look</h3><table>
+    <tr><th>Post or email</th><th>To</th><th>Status</th><th></th></tr>
+    {% for s in stuck %}{% set emailed = s.kind == "deal_risk" %}<tr>
+      <td class="small">{{ s.subject }}</td>
+      <td class="small">{{ s.to|join(", ") }}</td>
+      <td class="small">{% if s.status == "sending" %}<span class="pill warn">Unknown: check the {{ 'mailbox' if emailed else 'channel' }}</span>
+        {% elif s.status == "gave_up" %}<span class="pill bad">Gave up</span>
+        {% else %}<span class="pill">Retrying {{ s.next_try_at|local("%H:%M", "") }}</span>{% endif %}
+        {% if s.error %}<br><span class="muted">{{ s.error }}</span>{% endif %}</td>
+      <td>{% if s.status in ("sending", "gave_up") %}<form method="post" action="/settings/alerts/retry">
+        <input type="hidden" name="key" value="{{ s.key }}"><button class="btn ghost small">{{ 'Send again' if emailed else 'Post again' }}</button></form>{% endif %}</td>
+    </tr>{% endfor %}
+  </table>{% endif %}
+  {% if posts %}<table>
+    <tr><th>When</th><th>Post</th><th>Channel</th><th></th></tr>
+    {% for p in posts %}<tr>
+      <td class="small nowrap">{{ p.sent_at|local }}</td>
+      <td class="small">{{ p.subject }}</td>
+      <td class="small">{{ p.to|join(", ") }}</td>
+      <td class="small">{% if p.ok %}<span class="pill good">Posted</span>{% else %}<span class="pill bad">Failed</span><br><span class="muted">{{ p.error }}</span>{% endif %}</td>
+    </tr>{% endfor %}
+  </table>{% elif not stuck %}<p class="muted small">Nothing posted yet.</p>{% endif %}
+</div>
+{% endblock %}

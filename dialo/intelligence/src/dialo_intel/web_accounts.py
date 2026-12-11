@@ -20,11 +20,13 @@ from dialo_intel.accounts_view import (MeetingFact, action_key, action_rows, bui
 from dialo_intel.ask import ask_across, citation_number, clean_question
 from dialo_intel.config import Settings
 from dialo_intel.engine_client import EngineError
+from dialo_intel.log_redact import describe_error
 from dialo_intel.followup_store import FollowUpStore
 from dialo_intel.service import DialoService
 from dialo_intel.store import meeting_key
 from dialo_intel.web_calendar import upcoming
 from dialo_intel.web_common import Pages, current_user, go
+from dialo_intel.user_tz import request_zone
 from dialo_intel.web_meeting_tools import ASK_BUSY, ASK_FAILED, ASK_GATE, visible_analyses
 from dialo_intel.web_meetings import MeetingAccess
 
@@ -49,15 +51,16 @@ def _visible_accounts(service: DialoService, accounts: Accounts, settings: Setti
     return accounts_from(service, accounts, settings, visible_analyses(service, access, request))
 
 
-def accounts_from(service: DialoService, accounts: Accounts, settings: Settings, analyses: list) -> list:
+def accounts_from(service: DialoService, accounts: Accounts, settings: Settings, analyses: list,
+                  now: datetime | None = None) -> list:
     """The customer accounts in these meeting reports, which the caller has already limited to what the person
-    may read (see `visible_analyses`)."""
+    may read (see `visible_analyses`), as they stand at `now` (the present when None)."""
     rows = service.store.meeting_rows(s.meeting.meeting_id for s in analyses)
     deals = service.store.deal_ids(analyses)
     facts = [MeetingFact(stored=s, row=rows.get(s.meeting.meeting_id), deal_id=deals.get(meeting_key(s)))
              for s in analyses]
     colleagues = tuple(u.display_name for u in accounts.users.all())     # their voices aren't the prospect's
-    return build_accounts(facts, _own(settings, accounts), _names(accounts), colleagues)
+    return build_accounts(facts, _own(settings, accounts), _names(accounts), colleagues, now=now)
 
 
 def _history(service: DialoService, user_id: int, domain: str, meeting_ids: set[int]) -> list[dict]:
@@ -123,7 +126,8 @@ def accounts_router(service: DialoService, accounts: Accounts, settings: Setting
         done = styles.done_keys(action_key(m, i) for m, i in found.action_items)
         return page(request, "account.html", a=found, history=_history(service, current_user(request).id, domain, ids),
                     chart=trend_chart(found.trend), suggestions=suggested_questions(found), prep=prep_for(request, domain),
-                    action_rows=action_rows(found, done, datetime.now().astimezone().date()))
+                    action_rows=action_rows(found, done, datetime.now(request_zone(request)).date(),
+                                            zone=request_zone(request)))
 
     @router.post("/{domain}/ask")
     def ask(request: Request, domain: str, question: str = Form("")):
@@ -141,7 +145,7 @@ def accounts_router(service: DialoService, accounts: Accounts, settings: Setting
             with ASK_GATE.turn(user.id):
                 answer, links = ask_across(service.ask_llm, asked, [m.stored for m in found.meetings])
         except (RuntimeError, ValueError) as error:
-            log.warning("Dialo AI about an account failed: %s", error)
+            log.warning("Dialo AI about an account failed: %s", describe_error(error))
             return go(here, error=ASK_BUSY if str(error) == ASK_BUSY else ASK_FAILED, anchor="#ask")
         cited = [links.get(n) for n in (citation_number(c.where) for c in answer.citations)]
         service.store.save_question(user.id, f"account:{domain}", asked,
@@ -163,7 +167,7 @@ def accounts_router(service: DialoService, accounts: Accounts, settings: Setting
             with ASK_GATE.turn(user.id):
                 answer, links = brief_account(service.ask_llm, found, done)
         except (RuntimeError, ValueError) as error:
-            log.warning("Dialo AI brief for an account failed: %s", error)
+            log.warning("Dialo AI brief for an account failed: %s", describe_error(error))
             busy = str(error) == ASK_BUSY
             if in_place(request):
                 return PlainTextResponse(ASK_BUSY if busy else ASK_FAILED, status_code=429 if busy else 502)

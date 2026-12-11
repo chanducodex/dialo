@@ -170,31 +170,54 @@ class MeetingMap:
     def links(self) -> dict[str, int]:
         return {number: found.meeting_id for number, found in self.entries.items()}
 
+    def named(self, match: re.Match, link_text: bool = True) -> str:
+        """One mention ('meeting 3', 'meetings 2 and 3') as the meetings' names."""
+        numbers = (str(int(d)) for d in re.findall(r"\d+", match.group(0)))
+        found = list(dict.fromkeys(self.entries[n] for n in numbers if n in self.entries))
+        parts = [f"[{c.label}]({c.href})" if link_text else c.label for c in found]
+        if not parts:
+            return f"a {self.noun}"
+        return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
     def rewrite(self, text: str, link_text: bool = True) -> str:
         """The answer's words with 'meeting 3' / 'meetings 2 and 3' replaced by the meetings' names."""
-        def named(match: re.Match) -> str:
-            numbers = (str(int(d)) for d in re.findall(r"\d+", match.group(0)))
-            found = list(dict.fromkeys(self.entries[n] for n in numbers if n in self.entries))
-            parts = [f"[{c.label}]({c.href})" if link_text else c.label for c in found]
-            if not parts:
-                return f"a {self.noun}"
-            return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
-        return self._mention.sub(named, text or "")
+        return self._mention.sub(lambda match: self.named(match, link_text), text or "")
+
+    def cite(self, citation: Citation) -> Citation | None:
+        """The quote with its meeting's name, id and moment filled in; None when its number isn't in the map."""
+        found = self.get(citation.where)
+        if found is None:
+            return None
+        stamp = TIMESTAMP.search(citation.where)
+        seconds = found.seconds
+        if seconds is None and stamp and int(stamp.group(3)) < 60:
+            seconds = int(stamp.group(1) or 0) * 3600 + int(stamp.group(2)) * 60 + int(stamp.group(3))
+        return citation.model_copy(update={"label": found.label, "meeting_id": found.meeting_id, "seconds": seconds})
 
     def resolve(self, answer: Answer, link_text: bool = True) -> Answer:
         """The answer with its text and quotes named; quotes whose number isn't in the map are dropped."""
-        kept = []
-        for citation in answer.citations:
-            found = self.get(citation.where)
-            if found is None:
-                continue
-            stamp = TIMESTAMP.search(citation.where)
-            seconds = found.seconds
-            if seconds is None and stamp and int(stamp.group(3)) < 60:
-                seconds = int(stamp.group(1) or 0) * 3600 + int(stamp.group(2)) * 60 + int(stamp.group(3))
-            kept.append(citation.model_copy(update={"label": found.label, "meeting_id": found.meeting_id,
-                                                    "seconds": seconds}))
+        kept = [named for named in (self.cite(c) for c in answer.citations) if named is not None]
         return Answer(answer=self.rewrite(answer.answer, link_text), citations=kept)
+
+
+class Sources:
+    """Several MeetingMaps read as one: an answer that cites reports ('meeting 3') and transcript moments ('moment 2').
+    Every mention is named in one pass, so a meeting's name can never be read as another mention."""
+
+    def __init__(self, *maps: MeetingMap) -> None:
+        self.maps = maps
+        self._mention = re.compile("|".join(f"(?P<s{i}>{m._mention.pattern})" for i, m in enumerate(maps)), re.I)
+
+    def map_for(self, where: str) -> MeetingMap:
+        """The map whose noun the citation names ('moment 2'), else the first one."""
+        said = (where or "").lower()
+        return next((m for m in self.maps if m.noun in said), self.maps[0])
+
+    def resolve(self, answer: Answer, link_text: bool = True) -> Answer:
+        kept = [named for named in (self.map_for(c.where).cite(c) for c in answer.citations) if named is not None]
+        text = self._mention.sub(lambda match: self.maps[int(match.lastgroup[1:])].named(match, link_text),
+                                 answer.answer or "")
+        return Answer(answer=text, citations=kept)
 
 
 def upgrade_stored(answer: dict, labels: Mapping[int, str]) -> dict:
@@ -238,3 +261,35 @@ def ask_across(llm: JsonModel, question: str, analyses: list[StoredAnalysis],
                             stdin_text=_stdin(question, "MEETING REPORTS", material))
     numbers = MeetingMap.for_reports(chosen)
     return numbers.resolve(verified(Answer.model_validate(raw), material), link_text=link_text), numbers.links()
+
+
+# ---- across meetings, from the reports and moments that match the question (ask_retrieval) ------------------
+RETRIEVED_PROMPT = ("Answer the QUESTION at the top of standard input using only the MEETING REPORTS and TRANSCRIPT "
+                    "MOMENTS below it. In 'where', give the meeting number like 'meeting 3' for a report, or the "
+                    "moment number like 'moment 2' for a transcript moment.")
+NOTHING_TO_READ = "None of the meetings you can see match that, so there is nothing to answer from."
+
+
+def retrieved_material(reports: list[StoredAnalysis], moments) -> tuple[str, str]:
+    """(the material Claude reads, the text its quotes are checked against). Reports are numbered 'meeting N' and
+    moments 'moment N', each from 1 in the order given; a moment's quote must be in its own words."""
+    report_text = json.dumps([_report(n, s) for n, s in enumerate(reports, start=1)], ensure_ascii=False)
+    said = json.dumps([{"moment": m.number, "meeting": m.title, "at": m.clock, "speaker": m.speaker, "said": m.text}
+                       for m in moments], ensure_ascii=False)
+    material = (f"MEETING REPORTS:\n{report_text}\n\n"
+                f"TRANSCRIPT MOMENTS (lines said in meetings, matching the question):\n{said}")
+    return material, "\n".join([report_text, *(m.text for m in moments)])
+
+
+def ask_retrieved(llm: JsonModel, question: str, reports: list[StoredAnalysis], moments,
+                  link_text: bool = True) -> Answer:
+    """Answer from the reports and transcript moments retrieved for the question (ask_retrieval.retrieve). Each
+    quote carries its meeting's name and, for a moment, the moment; the answer's words name the meetings."""
+    if not reports and not moments:
+        return Answer(answer=NOTHING_TO_READ)
+    material, checked = retrieved_material(reports, moments)
+    raw = llm.complete_json(system=SYSTEM, prompt=RETRIEVED_PROMPT, schema=answer_schema(),
+                            stdin_text=_stdin(question, "MATERIAL", material))
+    sources = Sources(MeetingMap.for_reports(reports),
+                      MeetingMap({str(m.number): Cited(m.meeting_id, m.label, m.seconds) for m in moments}, "moment"))
+    return sources.resolve(verified(Answer.model_validate(raw), checked), link_text=link_text)

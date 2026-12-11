@@ -1,10 +1,14 @@
-"""Send Dialo's emails through Microsoft Graph (an Entra app with the Mail.Send application permission).
+"""Send Dialo's emails through Microsoft Graph (an Entra app with the Mail.Send application permission) or,
+with DIALO_MAIL_TRANSPORT=gmail, through the Gmail API (see `gmail_mailer`). `make_mailer` picks the transport.
 
 Settings come from the environment or from an env file (`DIALO_GRAPH_ENV_FILE`), never from code:
 - tenant, app and secret: DIALO_GRAPH_TENANT_ID / _CLIENT_ID / _CLIENT_SECRET. Inside the env file only,
   another app's names are read too when DIALO_MS_ENV_PREFIX names its prefix (OTHER reads OTHER_TENANT_ID,
   OTHER_CLIENT_ID, OTHER_CLIENT_SECRET); the Emails page then warns that they are borrowed
 - DIALO_MAIL_SENDER: the mailbox Dialo sends as
+- DIALO_MAIL_SENDER_NAME: the name emails show as From (default "Dialo by Atlas Systems"); DIALO_MAIL_REPLY_TO: a
+  Reply-To address, only when set
+- DIALO_MAIL_TRANSPORT: `graph` (the default) or `gmail`; Gmail's credentials are described in `gmail_mailer`
 - DIALO_PUBLIC_URL: Dialo's address for links in emails; DIALO_EMAIL_LOGO_URL: an https logo image
 
 Without all of them Dialo only previews emails. Mail.Send as an application can send as any mailbox in
@@ -22,28 +26,18 @@ from urllib.parse import quote
 
 import httpx
 
+from dialo_intel.gmail_mailer import NOT_SET, GmailCredentials, GmailMailer, load_gmail_credentials
+from dialo_intel.mail_common import EMAIL, MAX_RECIPIENTS, MailError, MailUncertain, clean_recipients, valid_address  # noqa: F401 (re-exported)
 from dialo_intel.notify import Email
 
+SENDER_NAME = "Dialo by Atlas Systems"
+TRANSPORTS = {"graph": "Microsoft 365", "gmail": "Gmail"}
 LOGIN = "https://login.microsoftonline.com"
 GRAPH = "https://graph.microsoft.com/v1.0"
-EMAIL = re.compile(r"[^@\s<>\"',;]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 TENANT = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[a-z0-9.-]+\.[a-z]{2,}")
-MAX_RECIPIENTS = 50
 OWN_NAMES = {"tenant_id": "DIALO_GRAPH_TENANT_ID", "client_id": "DIALO_GRAPH_CLIENT_ID",
              "client_secret": "DIALO_GRAPH_CLIENT_SECRET"}
 BORROWED_SUFFIXES = {"tenant_id": "TENANT_ID", "client_id": "CLIENT_ID", "client_secret": "CLIENT_SECRET"}
-
-
-class MailError(RuntimeError):
-    """Sending failed or isn't set up; the message is safe to show (never a secret)."""
-
-
-class MailUncertain(MailError):
-    """Graph didn't answer in time after the email was handed over: it may have gone. Never retried by itself."""
-
-
-def valid_address(address: str) -> bool:
-    return bool(EMAIL.fullmatch(str(address or "").strip()))
 
 
 @dataclass(frozen=True)
@@ -55,11 +49,58 @@ class MailConfig:
     public_url: str = "http://dialo.localhost:3220"
     logo_url: str = ""
     borrowed: bool = False          # the credentials are another app's (DIALO_MS_ENV_PREFIX), not Dialo's own
+    sender_name: str = SENDER_NAME  # the From name of emails that don't name a person ("Asha via Dialo")
+    reply_to: str = ""              # a Reply-To address, only when configured
+    transport: str = "graph"        # "graph", "gmail", or "invalid" (DIALO_MAIL_TRANSPORT named something else)
+    gmail: GmailCredentials = field(default_factory=GmailCredentials)
 
     @property
     def configured(self) -> bool:
+        if self.transport == "gmail":    # the sender is optional: Gmail then uses the authorised mailbox
+            return self.gmail.complete and (not self.sender or bool(EMAIL.fullmatch(self.sender)))
+        if self.transport != "graph":
+            return False
         return bool(TENANT.fullmatch(self.tenant_id) and self.client_id and self.client_secret
                     and EMAIL.fullmatch(self.sender))
+
+    @property
+    def provider(self) -> str:
+        """The active transport's name for people (never a secret)."""
+        return TRANSPORTS.get(self.transport, "an unknown transport")
+
+    @property
+    def sender_label(self) -> str:
+        return self.sender or "the authorised Gmail mailbox"
+
+    @property
+    def why_not(self) -> str:
+        """'' when email is set up; otherwise why not, naming the settings to fix (never a value)."""
+        if self.configured:
+            return ""
+        if self.transport == "gmail":
+            return BAD_SENDER if self.gmail.complete else (self.gmail.problem or NOT_SET)
+        if self.transport != "graph":
+            return "DIALO_MAIL_TRANSPORT names an unknown transport: use graph or gmail."
+        return _graph_problem(self)
+
+
+BAD_SENDER = "DIALO_MAIL_SENDER isn't an email address."
+
+
+def _names(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _graph_problem(config: MailConfig) -> str:
+    # the secret is described rather than named: pages that show this keep every *SECRET* setting name off them
+    named = {**OWN_NAMES, "client_secret": "its client secret"}
+    missing = [name for key, name in named.items() if not getattr(config, key)]
+    missing += [] if config.sender else ["DIALO_MAIL_SENDER"]
+    if missing:
+        return f"Microsoft 365 email needs {_names(missing)}."
+    if not TENANT.fullmatch(config.tenant_id):
+        return "DIALO_GRAPH_TENANT_ID isn't a tenant id or domain."
+    return BAD_SENDER
 
 
 def _env_file(path: str) -> dict[str, str]:
@@ -87,11 +128,21 @@ def _credentials(env: dict) -> tuple[dict, bool]:
     return (borrowed, True) if all(borrowed.values()) else (own, False)
 
 
+def _transport(env: dict) -> str:
+    chosen = str(env.get("DIALO_MAIL_TRANSPORT") or "graph").strip().lower()
+    return chosen if chosen in TRANSPORTS else "invalid"
+
+
 def load_mail_config(env=None) -> MailConfig:
     env = dict(os.environ if env is None else env)
-    found, borrowed = _credentials(env)
+    transport = _transport(env)
+    found, borrowed = _credentials(env) if transport == "graph" else ({}, False)
+    gmail = load_gmail_credentials(env) if transport == "gmail" else GmailCredentials()
     logo = env.get("DIALO_EMAIL_LOGO_URL", "").strip()
-    return MailConfig(**found, borrowed=borrowed, sender=env.get("DIALO_MAIL_SENDER", "").strip(),
+    name = re.sub(r"[\x00-\x1f\x7f]+", " ", env.get("DIALO_MAIL_SENDER_NAME", "")).strip()[:120]
+    reply_to = env.get("DIALO_MAIL_REPLY_TO", "").strip()
+    return MailConfig(**found, borrowed=borrowed, transport=transport, gmail=gmail, sender_name=name or SENDER_NAME,
+                      reply_to=reply_to if valid_address(reply_to) else "", sender=env.get("DIALO_MAIL_SENDER", "").strip(),
                       public_url=env.get("DIALO_PUBLIC_URL", "").strip() or MailConfig.public_url,
                       logo_url=logo if logo.startswith("https://") else "")
 
@@ -122,13 +173,14 @@ class GraphMailer:
     def send(self, email: Email, to: list[str]) -> None:
         if not self.config.configured:
             raise MailError("Email isn't set up: Dialo can only preview emails.")
-        recipients = [str(r).strip() for r in to]
-        if not recipients or len(recipients) > MAX_RECIPIENTS or not all(EMAIL.fullmatch(r) for r in recipients):
-            raise MailError("Those recipients can't be used.")
+        recipients = clean_recipients(to)
         message = {"subject": email.subject[:250], "body": {"contentType": "HTML", "content": email.html},
                    "toRecipients": [{"emailAddress": {"address": r}} for r in recipients]}
-        if email.from_name:              # "Asha via Dialo", still sent from Dialo's own mailbox
-            message["from"] = {"emailAddress": {"address": self.config.sender, "name": email.from_name[:120]}}
+        # "Asha via Dialo" or the configured name, still sent from Dialo's own mailbox
+        name = email.from_name or self.config.sender_name
+        message["from"] = {"emailAddress": {"address": self.config.sender, "name": name[:120]}}
+        if self.config.reply_to:
+            message["replyTo"] = [{"emailAddress": {"address": self.config.reply_to}}]
         url = f"{GRAPH}/users/{quote(self.config.sender, safe='@')}/sendMail"
         headers = {"Authorization": f"Bearer {self._access_token()}"}
         try:
@@ -140,6 +192,11 @@ class GraphMailer:
             raise MailError(f"Can't reach Microsoft Graph ({error.__class__.__name__}).") from error
         if response.status_code >= 300:
             raise MailError(f"Microsoft Graph refused the email ({response.status_code}: {_code(response)}).")
+
+
+def make_mailer(config: MailConfig, client: httpx.Client | None = None):
+    """The mailer for the configured transport (Graph unless DIALO_MAIL_TRANSPORT=gmail)."""
+    return GmailMailer(config, client) if config.transport == "gmail" else GraphMailer(config, client)
 
 
 def _code(response: httpx.Response) -> str:

@@ -18,11 +18,15 @@ from pathlib import Path
 from typing import Callable
 
 from dialo_intel.account_auth import AccountAuth
+from dialo_intel.account_bot_name import AccountBotName
+from dialo_intel.account_codes import AccountCodes
+from dialo_intel.account_sessions import AccountSessions
 from dialo_intel.account_basics import (AccountError, PermissionDenied, SignInError,  # noqa: F401 (re-exported)
                                         normalise_email)
 from dialo_intel.config import Settings
 from dialo_intel.engine_admin import EngineAdmin, EngineAdminError
 from dialo_intel.engine_client import EngineClient, EngineError
+from dialo_intel.login_codes import CodeStore
 from dialo_intel.passwords import PasswordStore
 from dialo_intel.users import ROLES, User, UserStore
 
@@ -44,14 +48,15 @@ def _disconnect_calendars(engine) -> None:
         engine.remove_calendar(found["id"])
 
 
-class Accounts(AccountAuth):
+class Accounts(AccountAuth, AccountCodes, AccountSessions, AccountBotName):
     def __init__(self, users: UserStore, admin: EngineAdmin, settings: Settings,
                  engine_factory: EngineFactory, operator_account: Callable[[], int | None],
-                 passwords: PasswordStore | None = None) -> None:
+                 passwords: PasswordStore | None = None, codes: CodeStore | None = None) -> None:
         """`operator_account` returns the operator's engine account id, None when no operator key
         is configured, and raises when the engine can't be asked."""
         self.users, self.admin, self.settings = users, admin, settings
         self.passwords = passwords or PasswordStore(settings.data_dir / "dialo.db")
+        self.codes = codes or CodeStore(settings.data_dir / "dialo.db")
         self._engine_factory, self._operator_account = engine_factory, operator_account
         self._engines: dict[int, tuple[str, EngineClient]] = {}
         self._lock = threading.Lock()
@@ -152,7 +157,9 @@ class Accounts(AccountAuth):
             self._quietly(lambda: self.admin.revoke_key(key["id"]), "revoke a duplicate key")
         if stale is not None:
             self._quietly(lambda: self.admin.revoke_key(stale), "revoke a stale key")
-        return self.users.by_id(user.id)
+        keyed = self.users.by_id(user.id)
+        self._ensure_bot_name_quietly(keyed)            # a new key: the notetaker's default name becomes Dialo's
+        return keyed
 
     @staticmethod
     def _quietly(step: Callable[[], object], what: str) -> bool:
@@ -162,9 +169,6 @@ class Accounts(AccountAuth):
         except (EngineError, EngineAdminError) as error:
             log.warning("could not %s: %s", what, error)
             return False
-
-    def user_for_session(self, token: str) -> User | None:
-        return self.users.session_user(token)
 
     def sign_out(self, token: str) -> None:
         self.users.delete_session(token)
@@ -239,6 +243,7 @@ class Accounts(AccountAuth):
                                  "restore the bot limit")
         self.users.log(actor.email, "turned on", target.email,
                        f"bot limit {DEFAULT_BOT_LIMIT}" if restored else "bot limit not restored")
+        self._ensure_bot_name_quietly(updated)          # with no engine key yet, their next key does it
         return updated
 
     def _turn_off(self, actor: User, target: User) -> User:
@@ -271,7 +276,7 @@ class Accounts(AccountAuth):
     def set_bot_limit(self, actor: User, user_id: int, limit: int) -> None:
         target = self._target(actor, user_id)
         if not 0 <= limit <= MAX_BOT_LIMIT:
-            raise AccountError(f"The bot limit is 0 to {MAX_BOT_LIMIT}.")
+            raise AccountError(f"The notetaker limit is 0 to {MAX_BOT_LIMIT}.")
         self.admin.set_bot_limit(target.engine_user_id, limit)
         self.users.log(actor.email, "changed bot limit", target.email, str(limit))
 

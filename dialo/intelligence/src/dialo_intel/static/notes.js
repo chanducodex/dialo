@@ -96,6 +96,11 @@
     }
   });
   form.addEventListener("submit", function (event) {        // Save: at once, without leaving the page
+    if (event.submitter && event.submitter.hasAttribute("formaction")) {   // Improve with Dialo AI: the post carries
+      window.clearTimeout(timer);                                         // the text, so nothing is left to save
+      saved = box.value;
+      return;
+    }
     event.preventDefault();
     save(false);
   });

@@ -47,6 +47,56 @@
     document.documentElement.style.setProperty("--player-h", pinned ? player.offsetHeight + 8 + "px" : "0px");
   }
 
+  // ---- the header (title and actions), the live bar and the tabs stay in view ------------------------------
+  // Their heights set where the things under them stick. Once the page scrolls under it, the header keeps only
+  // the title and the actions, on one line, and keeps the room it took (--head-lost): if what is under it moved up
+  // as it shrank, the browser would scroll back to hold the reader's place and the header would grow again.
+  var head = document.querySelector("[data-meeting-head]");
+  var liveBar = document.querySelector(".live-bar-slot");
+  var tabRow = document.querySelector(".split .tabs");
+  function stuckHeight(el) {
+    return el && window.getComputedStyle(el).position === "sticky" ? el.offsetHeight : 0;
+  }
+  function measureBars() {
+    var root = document.documentElement.style;
+    root.setProperty("--head-h", stuckHeight(head) + "px");
+    root.setProperty("--banner-h", stuckHeight(liveBar) + "px");
+    root.setProperty("--tabs-h", stuckHeight(tabRow) + "px");
+  }
+  function measureHeadLoss() {
+    var root = document.documentElement.style;
+    if (!stuckHeight(head)) { root.setProperty("--head-lost", "0px"); return; }
+    var was = head.classList.contains("stuck"), anchor = root.overflowAnchor;
+    root.overflowAnchor = "none";                 // measuring both forms must not move the page
+    head.classList.remove("stuck");
+    var full = head.offsetHeight;
+    head.classList.add("stuck");
+    var shrunk = head.offsetHeight;
+    head.classList.toggle("stuck", was);
+    root.overflowAnchor = anchor;
+    root.setProperty("--head-lost", Math.max(0, full - shrunk) + "px");
+  }
+  var sentinel = document.querySelector("[data-head-sentinel]");
+  if (head && sentinel && "IntersectionObserver" in window) {
+    var topBar = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--top")) || 60;
+    new IntersectionObserver(function (entries) {
+      head.classList.toggle("stuck", !entries[0].isIntersecting);
+    }, { rootMargin: "-" + topBar + "px 0px 0px 0px" }).observe(sentinel);
+  }
+
+  // ---- a live call's transcript opens on its newest lines ---------------------------------------------------
+  var state = document.querySelector("[data-live-state]");
+  var live = state && state.getAttribute("data-live-state").indexOf("live|") === 0;
+  function toNewest() {
+    var box = document.querySelector('.follow-box[data-live-region="segments"]');
+    if (box && box.offsetParent !== null) { box.scrollTop = box.scrollHeight; }
+  }
+  if (live) {
+    Array.prototype.forEach.call(document.querySelectorAll('.tabs [data-tab="transcript"]'), function (tab) {
+      tab.addEventListener("click", toNewest);
+    });
+  }
+
   // ---- the section index: jump links, with the section being read marked ------------------------------------
   var index = document.querySelector("[data-notes-index]");
   if (index) {
@@ -119,18 +169,37 @@
     box.setSelectionRange(box.value.length, box.value.length);
   });
 
+  // ---- speaker chips (templates/_speakers.html): one naming form open at a time, its box ready to type in ------
+  var chips = Array.prototype.slice.call(document.querySelectorAll("details[data-speaker-chip]"));
+  chips.forEach(function (chip) {
+    chip.addEventListener("toggle", function () {
+      if (!chip.open) { return; }
+      chips.forEach(function (other) { if (other !== chip) { other.open = false; } });
+      var box = chip.querySelector("input[name=person]");
+      if (box) { box.focus(); box.select(); }
+    });
+  });
+
   // ---- the side column: sticky only when it fits ------------------------------------------------------------
   var aside = document.querySelector("aside.meeting-aside");
   function fitAside() {
     if (!aside) { return; }
     var top = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--top")) || 60;
-    var room = window.innerHeight - top - 32;
+    var room = window.innerHeight - top - stuckHeight(head) - stuckHeight(liveBar) - 32;
     var stacked = window.getComputedStyle(aside.parentElement).gridTemplateColumns.split(" ").length < 2;
     aside.classList.toggle("fits", !stacked && aside.offsetHeight <= room);
   }
-  function relayout() { measurePlayer(); fitAside(); }
+  function relayout() { measurePlayer(); measureHeadLoss(); measureBars(); fitAside(); }
   relayout();
+  if (live) { toNewest(); }                // once the box has its size under the bars
   window.addEventListener("resize", relayout);
+  document.addEventListener("dialo:live-updated", function (event) {      // the header's status line changed
+    if (((event.detail || {}).regions || []).indexOf("status") !== -1) { measureHeadLoss(); }
+  });
   if (player && "ResizeObserver" in window) { new ResizeObserver(measurePlayer).observe(player); }
+  if ("ResizeObserver" in window) {
+    var bars = new ResizeObserver(function () { measureBars(); fitAside(); });
+    [head, liveBar, tabRow].forEach(function (el) { if (el) { bars.observe(el); } });
+  }
   if (aside && "ResizeObserver" in window) { new ResizeObserver(fitAside).observe(aside); }
 })();

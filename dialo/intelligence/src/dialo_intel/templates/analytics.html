@@ -4,7 +4,7 @@
 {% block title %}Dashboard{% endblock %}
 {% block content %}
 <div class="analytics">
-<h1 style="margin-bottom:2px">Sales leadership</h1>
+<h1 style="margin-bottom:2px">Dashboard</h1>
 <p class="muted small" style="margin:0 0 14px">How every rep's customer meetings are going: the last {{ filters.days }} days, compared with the {{ filters.days }} days before. Click any number to see the meetings behind it.</p>
 
 {% with week_scope="team", week_short=true %}{% include "_week_story.html" %}{% endwith %}
@@ -22,6 +22,7 @@
 {{ ceo_strip(ceo, filters, link) }}
 {{ ceo_tables(ceo, filters, link, csort) }}
 {{ ceo_lists(ceo, True) }}
+{% include "_dashboard_warnings.html" %}
 
 <h2 class="ceo-section">Call quality</h2>
 {{ tile_row(tiles, filters, link) }}
@@ -74,12 +75,13 @@
     </svg>
   </div>
   <div class="card"><h2>Top risks</h2>
-    {% for risk, n in risks %}<p class="listline"><a href="{{ link('/analytics/meetings', filters, metric='at_risk') }}"><span class="pill bad">{{ risk }}</span></a> <span class="muted small">× {{ n }}</span></p>
+    {% for risk, n in risks %}<p class="listline"><a href="{{ link('/analytics/meetings', filters, risk=risk) }}"><span class="pill bad">{{ risk }}</span></a> <span class="muted small">× {{ n }}</span></p>
     {% else %}<p class="muted">No risks flagged in this period.</p>{% endfor %}</div>
   <div class="card"><h2>Competitor mentions</h2>
-    {% for rival, n in rivals %}<p class="listline"><span class="pill">{{ rival }}</span> <span class="muted small">× {{ n }}</span></p>
+    {% for rival, n in rivals %}<p class="listline"><a href="{{ link('/analytics/meetings', filters, competitor=rival) }}"><span class="pill">{{ rival }}</span></a> <span class="muted small">× {{ n }}</span></p>
     {% else %}<p class="muted">No competitors named in this period.</p>{% endfor %}</div>
 </div>
+{% include "_trackers_tile.html" %}
 
 <h2 class="sr-only">Week by week</h2>
 <details class="card fold" id="weeks"><summary><span class="fold-title">Week by week</span><span class="muted small">{{ history|length }} week{{ '' if history|length == 1 else 's' }} kept</span></summary>

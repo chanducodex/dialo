@@ -15,10 +15,10 @@
 </div>
 
 {% if kind == "customer" %}
+<link rel="stylesheet" href="/static/notes-edit.css?v={{ asset_v }}">
 <div class="card">
-  <p class="muted small">Claude drafted this for the rep to check, edit and send to the customer from Outlook or HubSpot. Dialo never sends it.</p>
-  <pre class="email-draft" id="draft-text">{{ email.text }}</pre>
-  <button class="btn ghost small" type="button" data-copy="draft-text">{{ icon("copy") }}Copy</button>
+  <p class="muted small">Dialo AI drafted this for you to check and edit, then send from your own mail app. <a href="/meetings/{{ ref }}">Open the meeting</a></p>
+  {% with followup_meeting = ref|int, followup_invited = none, followup_next = "/emails/customer/" ~ ref %}{% include "_followup_draft.html" %}{% endwith %}
 </div>
 {% else %}
 <div class="email-frame">{{ body|safe }}</div>

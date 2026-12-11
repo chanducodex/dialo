@@ -1,0 +1,21 @@
+{#- The Dashboard's Trackers tile (included from analytics.html): each tracker's calls in the period, the change against
+    the period before, and calls per week for eight weeks. Counts only the reports this person's analytics may count. -#}
+{% set board = tracker_board(request, filters, reports if reports is defined else none) if tracker_board is defined and request is defined else none %}
+{% if board %}
+<link rel="stylesheet" href="/static/trackers.css?v={{ asset_v }}">
+<div class="card trackers-board" id="trackers">
+  <div class="row between"><h2>Trackers</h2>{% if user and user.can("users.manage") %}<a class="small" href="/settings/trackers">Manage trackers</a>{% endif %}</div>
+  {% if board.rows %}<div class="scroll"><table class="tracker-table">
+    <tr><th>Tracker</th><th class="num">Calls</th><th class="num">Change</th><th>Last 8 weeks</th></tr>
+    {% for b in board.rows %}{% set r = b.row %}<tr>
+      <td><a href="{{ b.href }}"><span class="pill">{{ r.name }}</span></a> <span class="muted small">{{ r.category }}</span></td>
+      <td class="num"><a href="{{ b.href }}">{{ r.calls }} call{{ '' if r.calls == 1 else 's' }}</a>{% if r.mentions > r.calls %} <span class="muted small">({{ r.mentions }} mentions)</span>{% endif %}</td>
+      <td class="num">{% if r.delta is none %}<span class="muted">—</span>{% elif r.delta > 0 %}+{{ r.delta }}{% elif r.delta < 0 %}{{ r.delta }}{% else %}<span class="muted">same</span>{% endif %}</td>
+      <td><svg class="spark" viewBox="0 0 {{ board.spark_w }} {{ board.spark_h }}" role="img" aria-label="{{ r.name }}: calls per week, last eight weeks">
+        {% for bar in b.bars %}<rect x="{{ '%.1f'|format(bar.x) }}" y="{{ '%.1f'|format(bar.y) }}" width="{{ '%.1f'|format(bar.w) }}" height="{{ '%.1f'|format([bar.h, 0.5]|max) }}"><title>Week of {{ bar.label }}: {{ bar.value|int }} call{{ '' if bar.value == 1 else 's' }}</title></rect>{% endfor %}
+      </svg></td>
+    </tr>{% endfor %}
+  </table></div>
+  <p class="muted small tracker-note">Calls in the last {{ board.days }} days where a tracker's phrases were said or the AI found its topic. Click one to see the moments.</p>
+  {% else %}<p class="muted">No trackers yet.{% if user and user.can("users.manage") %} <a href="/settings/trackers">Add one</a> to follow competitors, pricing or objections across calls.{% endif %}</p>{% endif %}
+</div>{% endif %}

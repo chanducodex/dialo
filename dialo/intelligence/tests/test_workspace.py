@@ -194,7 +194,7 @@ def test_the_workspace_shows_files_tabs_and_git(world):
 
 def test_opening_nothing_shows_the_readme(world):
     page = world.client(ADMIN).get("/workspace").text
-    assert "Hello" in page and 'aria-selected="true"' in page
+    assert "Hello" in page and 'aria-current="page"' in page
 
 
 def test_a_missing_file_is_explained(world):

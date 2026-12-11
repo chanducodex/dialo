@@ -2,10 +2,12 @@
 moment in the meeting, the meetings cited so far, and the list of chats grouped by how recent they are.
 
 Answers are written by Claude from meeting material, so they are untrusted: everything is HTML-escaped first and
-only paragraphs, headings, lists, quotes, tables, code, bold, italics and links are turned back into tags. A link
-must go to the web (http or https) or to a page of Dialo itself (/meetings/6); any other link is dropped and its
-words stay. This one renderer serves every place Dialo shows an answer: Chat, Quick ask, a meeting's and an
-account's Ask, Workspace Ask and routine results.
+only paragraphs, headings, lists, quotes, tables, code, bold, italics and links are turned back into tags. Only a
+link to a page of Dialo itself (/meetings/6) can be clicked. A link to another site shows as its words followed by
+the domain it really goes to, as plain text without its query string ("pricing (evil.example)"), so a planted link
+can neither pass as Dialo's nor carry data out in one click; any other link is dropped and its words stay. This one
+renderer serves every place Dialo shows an answer: Chat, Quick ask, a meeting's and an account's Ask, Workspace Ask
+and routine results.
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ from datetime import datetime
 from markupsafe import Markup, escape
 
 from dialo_intel.chat_store import Chat, Message
+from dialo_intel.untrusted_links import words_and_domain
 
 LINK = re.compile(r"\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))*)\)")      # one level of (...) inside the address
 WEB = re.compile(r"https?://[^/\s]+(?:/\S*)?", re.I)
@@ -50,12 +53,13 @@ def _inline(text: str) -> str:
 
 
 def _link(match: re.Match) -> str:
-    """[words](address), on escaped text: a link to the web or to a page of Dialo, else just the words."""
+    """[words](address), on escaped text: a link to a page of Dialo; for another site, its words and real domain as
+    text; else just the words."""
     words, address = match.group(1), html.unescape(match.group(2))
-    if WEB.fullmatch(address):
-        return f'<a href="{escape(address)}" rel="noopener noreferrer" target="_blank">{words}</a>'
     if address.startswith("/") and not address.startswith(("//", "/\\")):
         return f'<a href="{escape(address)}">{words}</a>'
+    if WEB.fullmatch(address):
+        return str(escape(words_and_domain(html.unescape(words), address)))
     return words
 
 

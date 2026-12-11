@@ -134,12 +134,12 @@
   </aside>
 
   <section class="ws-main">
-    <div class="wtabs" role="tablist">
-      {% for t in tabs %}<span class="wtab {{ 'on' if t.active }}" role="tab" aria-selected="{{ 'true' if t.active else 'false' }}">
-        <a href="{{ t.url }}" title="{{ t.path }}">{{ label(t.path) }}</a><a class="x" href="{{ t.close_url }}" aria-label="Close {{ t.name }}">×</a></span>{% endfor %}
-      {% if commit %}<span class="wtab on" role="tab" aria-selected="true"><a href="{{ workspace_url([], none, slug) }}{{ '&' if slug else '?' }}commit={{ commit }}">Commit {{ commit[:7] }}</a>
+    <nav class="wtabs" aria-label="Open files">
+      {% for t in tabs %}<span class="wtab {{ 'on' if t.active }}">
+        <a href="{{ t.url }}" title="{{ t.path }}"{{ ' aria-current="page"'|safe if t.active }}>{{ label(t.path) }}</a><a class="x" href="{{ t.close_url }}" aria-label="Close {{ t.name }}">×</a></span>{% endfor %}
+      {% if commit %}<span class="wtab on"><a aria-current="page" href="{{ workspace_url([], none, slug) }}{{ '&' if slug else '?' }}commit={{ commit }}">Commit {{ commit[:7] }}</a>
         <a class="x" href="{{ here }}" aria-label="Close the commit">×</a></span>{% endif %}
-    </div>
+    </nav>
 
     {% if commit and diff %}
     <div class="card">
@@ -230,7 +230,7 @@
           <input type="password" name="token" autocomplete="off" placeholder="Paste a personal access token" aria-label="GitHub token" style="flex:1">
           <button class="btn ghost small">Save</button>
         </form>
-        {% if token and token.set %}<form method="post" action="/workspace/token"><input type="hidden" name="clear" value="1"><button class="linkbtn small">Remove the saved token</button></form>{% endif %}
+        {% if token and token.set %}<form method="post" action="/workspace/token" data-confirm="Dialo won't be able to push to or pull from GitHub until you add a token again." data-confirm-title="Remove the saved GitHub token?" data-confirm-action="Remove"><input type="hidden" name="clear" value="1"><button class="linkbtn small">Remove the saved token</button></form>{% endif %}
         <p class="muted small" style="margin-bottom:0">The meeting engine keeps the token; Dialo never shows it again.</p>
       </details>
       </div>

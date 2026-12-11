@@ -3,6 +3,8 @@
 .fields-table tr.off td { opacity:.55; }
 .fields-table code { font-size:12px; }
 .field-form label { display:block; font-size:13px; font-weight:600; margin:0 0 10px; }
-.field-form input, .field-form textarea, .field-form select { display:block; width:100%; margin-top:4px; font-weight:400; }
+.field-form input:not([type=checkbox]):not([type=radio]), .field-form textarea, .field-form select { display:block; width:100%; margin-top:4px; font-weight:400; }
+.field-form label.choice { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:400; margin:0 0 6px; }
+.field-form label.choice > input { flex:none; margin:0; }
 .field-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0 16px; }
 .danger-link { color:var(--bad); }

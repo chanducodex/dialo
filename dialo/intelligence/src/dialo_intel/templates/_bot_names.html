@@ -1,0 +1,24 @@
+{#- System health: whether every active account's notetaker joins as Dialo's name (bot_names from
+    Accounts.bot_name_report). The other names are never shown: they may be the engine's own. -#}
+<div class="card">
+  <h2>Notetaker name</h2>
+  {% if not bot_names.different and not bot_names.unreadable %}
+  <p class="muted small">Every active account joins as {{ bot_names.name }}.</p>
+  {% else %}
+  {% if bot_names.different %}<p class="small">These accounts' notetakers join with another name when a meeting is
+    planned by hand. Dialo sets {{ bot_names.name }} for them each time it starts.</p>{% endif %}
+  {% if bot_names.unreadable %}<p class="muted small">Dialo couldn't read the notetaker name of some accounts just
+    now. Reload this page to check again.</p>{% endif %}
+  <table>
+    <tr><th>Person</th><th>Name</th></tr>
+    {% for u in bot_names.different %}<tr>
+      <td>{{ u.display_name }}<br><span class="muted small">{{ u.email }}</span></td>
+      <td><span class="pill bad">another name</span></td>
+    </tr>{% endfor %}
+    {% for u in bot_names.unreadable %}<tr>
+      <td>{{ u.display_name }}<br><span class="muted small">{{ u.email }}</span></td>
+      <td><span class="pill">couldn't be read</span></td>
+    </tr>{% endfor %}
+  </table>
+  {% endif %}
+</div>

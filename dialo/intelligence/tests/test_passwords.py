@@ -139,15 +139,16 @@ def test_turned_off_people_and_people_without_a_password_cant_sign_in(world):
             world.accounts.sign_in_password(email, GOOD)
 
 
-def test_ten_wrong_passwords_lock_the_email_even_against_the_right_one(world):
+def test_ten_wrong_passwords_slow_the_email_but_never_refuse_the_right_one(world):
     add(world)
     for _ in range(10):
         with pytest.raises(SignInError):
             world.accounts.sign_in_password(SAM, OTHER)
-    with pytest.raises(SignInError, match="incorrect"):
-        world.accounts.sign_in_password(SAM, GOOD)
+    assert world.accounts.passwords.locked(SAM) and world.accounts.passwords.delay_s(SAM) > 0
+    user, _token = world.accounts.sign_in_password(SAM, GOOD)
+    assert user.email == SAM and not world.accounts.passwords.locked(SAM)
     actions = [a["action"] for a in world.accounts.users.audit(30)]
-    assert "sign-in refused" in actions and "sign-in failed" in actions
+    assert "sign-in failed" in actions
 
 
 # ---- open sign-up: a set-password link to the mailbox, never a session ------------------------------

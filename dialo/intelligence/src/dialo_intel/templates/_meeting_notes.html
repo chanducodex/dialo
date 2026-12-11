@@ -1,13 +1,24 @@
 {# Your private note on this meeting. `my_note` is a Note or None; `ref.meeting_id` is the meeting.
-   notes.js saves it as you type (Save still works without script); ai-assist.js adds writing help. #}
+   notes.js saves it as you type (Save still works without script); ai-assist.js adds writing help. With a transcript,
+   "Improve with Dialo AI" sends the box to web_notes_enhance.py; the text it replaces is kept under Earlier versions. #}
 <div class="card my-note" id="my-note">
   <h2>My notes <span class="muted small">only you see these</span></h2>
   <form method="post" action="/meetings/{{ ref.meeting_id }}/notes" data-autosave>
     <textarea name="body" rows="6" maxlength="20000" aria-label="My notes on this meeting" placeholder="Anything you want to remember: promises, follow-ups, impressions…" data-ai-assist="notes">{{ my_note.body if my_note else '' }}</textarea>
     <div class="row between" style="margin-top:6px">
       <span class="muted small" data-autosave-status>{% if my_note and my_note.updated_at %}Last edited {{ my_note.updated_at|ago }}{% endif %}</span>
-      <button class="btn ghost small" type="submit">Save</button>
+      <span class="row">
+        {% if lines and note_versions is defined %}<button class="btn ghost small" type="submit" formaction="/meetings/{{ ref.meeting_id }}/notes/enhance" title="Dialo AI adds what was said in the call and marks it [from the call]. Your version is kept.">{{ icon("sparkles") }}Improve with Dialo AI</button>{% endif %}
+        <button class="btn ghost small" type="submit">Save</button>
+      </span>
     </div>
   </form>
+  {% set versions = note_versions(ref.meeting_id, user) if note_versions is defined else [] %}
+  {% if versions %}<details class="note-versions small"><summary>Earlier versions <span class="muted">{{ versions|length }}</span></summary>
+    <ul class="plain-list">{% for v in versions %}<li><span class="muted">{{ v.label }} · {{ v.saved_at|local }}</span>
+      <form method="post" action="/meetings/{{ ref.meeting_id }}/notes/versions/{{ v.id }}/restore" class="inline">
+        <button class="btn ghost small" type="submit">Restore</button></form>
+      <pre class="note-version">{{ v.body }}</pre></li>{% endfor %}</ul>
+  </details>{% endif %}
 </div>
 <script src="/static/notes.js?v={{ asset_v }}" defer></script>

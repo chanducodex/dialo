@@ -17,12 +17,16 @@ import logging
 import threading
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Callable
 
+from dialo_intel import capacity, heartbeat
 from dialo_intel.accounts import Accounts
 from dialo_intel.config import Settings
 from dialo_intel.engine_client import EngineError, parse_time
+from dialo_intel.engine_fanout import fan_out
 from dialo_intel.plan_store import PlanStore
+from dialo_intel.policy_store import planning_inputs, policy_at
 from dialo_intel.recording_plan import (Decision, Planned, company_domains, notetaker_from_row, plan,
                                         planned_from_row)
 from dialo_intel.users import User
@@ -34,6 +38,7 @@ RECENT_BOT = timedelta(hours=3)        # how far back a notetaker can still cove
 FINISHING = ("completed", "stopping", "needs_help", "needs_human_help")
 HANDED_BACK = "handed_back"
 MAX_UNKNOWN_PASSES = 3                 # how long an unreadable recorder keeps colleagues' rows disarmed
+READ_DEADLINE_S = 30.0                 # everyone's meetings are read at once; an account still reading by then is unreadable
 NOT_APPLIED = "Dialo couldn't update this meeting just now; it tries again every minute"
 HELD = "Waiting until a colleague's copy of this meeting is switched off, so only one notetaker joins"
 
@@ -56,6 +61,7 @@ class RecordingPlanner:
         self._wake = threading.Event()
         self.last_run: tuple[datetime, PlanRun] | None = None      # shown on System health
         self._failures: dict[int, int] = {}
+        self.watch: Callable[[User, list], None] | None = None     # sees each person's recent meetings (live_watch)
 
     @property
     def enabled(self) -> bool:
@@ -90,7 +96,7 @@ class RecordingPlanner:
                 engine.update_calendar(found["id"], auto_join=False)
         if self.plans.rule(user.id) is None:
             was_on = any(found.get("auto_join", True) for found in calendars) if calendars else True
-            self.plans.ensure_rule(user.id, "all" if was_on else "manual")
+            self.plans.ensure_rule(user.id, policy_at(self.settings.data_dir).default_rule if was_on else "manual")
 
     def _read_user(self, user: User, now: datetime):
         engine = self.accounts.engine_for(user)
@@ -112,7 +118,10 @@ class RecordingPlanner:
         """The person's notetakers that are in a meeting now, or were let in and left recently. The meeting
         list leaves the history out, so a finished one is read in full to see if it was ever let in."""
         notes = []
-        for row in engine.meetings(limit=RECENT_ROWS):
+        recent = engine.meetings(limit=RECENT_ROWS)
+        if self.watch is not None:
+            self.watch(user, recent)                   # lobby alerts, live notes in every call
+        for row in recent:
             try:
                 if not isinstance(row, dict) or row.get("id") is None:
                     continue
@@ -139,15 +148,17 @@ class RecordingPlanner:
             unknown.add(user.id)                       # down for now: don't replace their notetaker yet
 
     def _read(self, users: list[User], now: datetime):
+        """Everyone's planned meetings and notetakers, read side by side within READ_DEADLINE_S. An account that errs
+        or is still reading then is unreadable this pass (one person's account must not stop everyone's planning)."""
         items: dict[int, Planned] = {}
         notes, unknown, failed = [], set(), 0
-        for user in users:
-            try:
-                user_items, user_notes = self._read_user(user, now)
-            except Exception as error:                 # one person's account must not stop everyone's planning
+        reads = fan_out([partial(self._read_user, user, now) for user in users], deadline_s=READ_DEADLINE_S)
+        for user, read in zip(users, reads):
+            if not read.ok:
                 failed += 1
-                self._failed(user, error, unknown)
+                self._failed(user, read.error or TimeoutError("no answer in time"), unknown)
                 continue
+            user_items, user_notes = read.value
             self._failures.pop(user.id, None)
             items.update({i.row_id: i for i in user_items})
             notes += user_notes
@@ -208,7 +219,9 @@ class RecordingPlanner:
                          unknown_users=frozenset(unknown),
                          # only accounts an admin added can be vouched for
                          emails={u.id: u.email for u in everyone if u.active and u.vouched},
-                         names={u.id: u.display_name for u in everyone}, now=now)
+                         names={u.id: u.display_name for u in everyone}, now=now,
+                         **planning_inputs(self.settings.data_dir, now))      # company policy, guests' objections
+        decisions = capacity.cap_plan(decisions, items, self.accounts, self.settings, now)   # DIALO_MAX_LIVE_NOTETAKERS
         applied, armed, disarmed, held = self._apply(decisions, items, {u.id: u for u in users})
         self.plans.save(applied, items, now)
         self.plans.set_state(HANDED_BACK, "")          # planning again: hand back again if switched off later
@@ -254,6 +267,7 @@ class RecordingPlanner:
 
 def planner_loop(planner: RecordingPlanner, every_s: int, done: threading.Event) -> None:
     while not done.is_set():
+        heartbeat.beat("recording planner", every_s)
         try:
             planner.run_once()
         except Exception as error:      # the loop must survive a stack restart

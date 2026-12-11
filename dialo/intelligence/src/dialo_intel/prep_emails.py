@@ -3,7 +3,8 @@
 It goes to the person whose calendar has the meeting, 24 hours before by default (and, if the admin wants,
 again 30 minutes before), with what Dialo knows about the customer: the last meeting, open action items,
 MEDDICC gaps with questions to ask, risks and a suggested agenda (the Accounts prep brief). It is never
-empty: a first meeting gets a discovery agenda.
+empty: a first meeting gets a discovery agenda. It also carries the invite's own agenda and, for a Teams call
+another company may host, a reminder to admit the notetaker from the lobby (`prep_live`).
 """
 from __future__ import annotations
 
@@ -14,12 +15,16 @@ from dialo_intel.accounts import Accounts
 from dialo_intel.account_prep import Prep, prep_brief
 from dialo_intel.accounts_view import MeetingFact, build_accounts, own_domains
 from dialo_intel.config import Settings
+from dialo_intel.consent import ConsentStore, notice_sections
 from dialo_intel.engine_client import EngineError, parse_time
+from dialo_intel.notes_overlay import edited_all
 from dialo_intel.notify import Brand, Email, prep_email
+from dialo_intel.prep_live import call_sections
 from dialo_intel.private_store import Privacy
 from dialo_intel.service import DialoService
 from dialo_intel.sharing import invited
 from dialo_intel.store import meeting_key
+from dialo_intel.user_tz import person_zone
 from dialo_intel.users import User
 
 HALF_HOUR = timedelta(minutes=30)
@@ -61,7 +66,7 @@ class PrepEmails:
 
     def brief(self, user: User, row: dict) -> Prep:
         """The Accounts prep brief, from the meetings this person may read."""
-        analyses = self.service.store.all()
+        analyses = edited_all(self.service, self.service.store.all())     # with people's edits to the notes
         rows = self.service.store.meeting_rows([s.meeting.meeting_id for s in analyses if s.meeting.meeting_id])
         if user.can("team.read"):                     # the team's, minus other people's private meetings
             analyses = self.privacy.analyses(user, analyses)
@@ -81,8 +86,12 @@ class PrepEmails:
             return None
         at = parse_time((row.get("data") or {}).get("scheduled_at") or row.get("start_time"))
         stamp = at.strftime("%Y%m%dT%H%M") if at else "unscheduled"
-        return prep_email(brief, int(row["id"]), when_text(at, self.tz), join_url(row), (user.email,), self.brand,
-                          key=f"prep:{int(row['id'])}:{stamp}:{tag}")
+        when = when_text(at, person_zone(user, self.tz))            # the reader's own time zone
+        notice = notice_sections(ConsentStore.at(self.settings.data_dir).notice(), self.settings.bot_name)
+        ready = call_sections(row, self._own(), self.settings.ms_tenant_id, self.settings.bot_name)
+        return prep_email(brief, int(row["id"]), when, join_url(row), (user.email,), self.brand,
+                          key=f"prep:{int(row['id'])}:{stamp}:{tag}",
+                          extra=(*ready, *notice))     # the invite's agenda, the admit reminder, the recording notice
 
     def upcoming(self, user: User) -> list[dict]:
         try:

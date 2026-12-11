@@ -1,0 +1,28 @@
+{#- Profile: this person's Teams channel for their recaps and deal warnings, and warning emails (web_alerts.py).
+    A saved link is never shown again: only its label. -#}
+{% if teams_channel is defined %}{% set teams = teams_channel(user) %}
+<h2 class="sr-only">Teams channel</h2>
+<details class="card fold" id="teams">
+  <summary><span class="fold-title">Teams channel</span><span class="muted small">{% if teams.label %}on · {{ teams.label }}{% else %}post your recaps and deal warnings to a Teams channel{% endif %}</span></summary>
+  <div class="fold-body">
+    <p class="muted small">In Teams, open the channel's menu, choose Workflows, and add “Post to a channel when a webhook request is received”. Paste the link it gives you here.
+      Dialo then posts the recap of each of your meetings and warnings about your deals. Private meetings are never posted.</p>
+    <form method="post" action="/profile/teams" class="row teams-link-form">
+      <input type="url" name="url" value="" required autocomplete="off" aria-label="Teams workflow link"
+             placeholder="{{ 'Paste a new link to replace the saved one' if teams.label else 'https://…logic.azure.com/workflows/…' }}">
+      <button class="btn ghost">Save</button>
+    </form>
+    {% if teams.label %}<div class="row teams-actions">
+      <form method="post" action="/profile/teams/test"><button class="btn ghost small">Send test</button></form>
+      <form method="post" action="/profile/teams/remove" data-confirm="Dialo stops posting your recaps and deal warnings to this channel." data-confirm-title="Remove your Teams channel?" data-confirm-action="Remove channel"><button class="linkbtn small" type="submit">Remove</button></form>
+    </div>{% endif %}
+
+    <h3 class="fold-sub">Deal warnings by email</h3>
+    <form method="post" action="/profile/deal-warnings" class="row">
+      <label class="choice"><input type="checkbox" name="emails" {{ 'checked' if teams.emails }}> Email me warnings about my deals</label>
+      <button class="btn ghost small">Save</button>
+    </form>
+    {% if not teams.emails_on %}<p class="muted small">An admin hasn't turned on warning emails, so none are sent for now. Warnings still show under the bell.</p>{% endif %}
+  </div>
+</details>
+{% endif %}

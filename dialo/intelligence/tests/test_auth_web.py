@@ -105,7 +105,9 @@ def test_sign_out_ends_the_session(world):
     browser = world.client(ADMIN)
     out = browser.post("/logout", headers=ORIGIN, follow_redirects=False)
     assert out.headers["location"].startswith("/login")
-    assert browser.get("/", follow_redirects=False).status_code == 303
+    assert browser.get("/home", follow_redirects=False).status_code == 303      # app pages need a session again
+    landing = browser.get("/", follow_redirects=False)                          # "/" is the public home page now
+    assert landing.status_code == 200 and "Turn every customer call" in landing.text
 
 
 def test_people_see_only_their_own_meetings(world):

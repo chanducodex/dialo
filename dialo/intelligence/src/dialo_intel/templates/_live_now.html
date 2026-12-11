@@ -1,0 +1,13 @@
+{# Home: the person's notetakers in meetings right now (live_now.py). Needs: live_now. #}
+{% if live_now %}
+<section class="card live-now" aria-labelledby="live-now-title">
+  <div class="row between"><h2 id="live-now-title"><span class="live-dot"></span>Live now</h2></div>
+  <ul>
+    {% for m in live_now %}<li>
+      <span><a href="{{ m.href }}"><strong>{{ m.title }}</strong></a><br>
+        <span class="small live-state{{ ' warn' if m.warn }}">{{ m.note }}</span></span>
+      <span class="small nowrap"><span class="pill{{ ' warn' if m.warn else ' hot' }}">{{ m.state }}</span>{% if m.since %} <span class="muted">{{ m.since|ago }}</span>{% endif %}</span>
+    </li>{% endfor %}
+  </ul>
+</section>
+{% endif %}

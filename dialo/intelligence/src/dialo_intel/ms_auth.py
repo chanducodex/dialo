@@ -11,7 +11,6 @@ import hashlib
 import json
 import logging
 import secrets
-import sqlite3
 import threading
 import time
 import warnings
@@ -22,6 +21,7 @@ from typing import Any, Callable
 from urllib.parse import quote
 
 from dialo_intel.config import Settings
+from dialo_intel.db import connect
 
 log = logging.getLogger("dialo.auth")
 LOGIN = "https://login.microsoftonline.com"
@@ -65,7 +65,7 @@ class FlowStore:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(path, check_same_thread=False, timeout=10)
+        self._db = connect(path)
         with self._db:
             self._db.executescript(SCHEMA)
 

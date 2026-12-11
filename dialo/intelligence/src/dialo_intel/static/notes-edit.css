@@ -1,0 +1,51 @@
+/* Editable notes, tick boxes and the customer follow-up: the meeting page, Home's promises, the digest and the
+   customer draft on Emails (web_notes_edit.py, web_followup.py). */
+
+/* who edited what */
+.edited-mark { display:flex; align-items:center; gap:4px; margin:4px 0 0; }
+.edited-mark .lucide { width:13px; height:13px; }
+
+/* edit in place: a small fold under the text it edits */
+details.notes-edit { margin:6px 0 0; }
+details.notes-edit > summary { list-style:none; cursor:pointer; width:max-content; }
+details.notes-edit > summary::-webkit-details-marker { display:none; }
+details.notes-edit > summary.small { color:var(--grey); font-size:13px; text-decoration:underline; }
+details.notes-edit[open] > summary.small { color:var(--accent); }
+.notes-edit-form { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
+.notes-edit-form textarea, .notes-edit-form input[type=text] { width:100%; }
+.notes-item-form { max-width:520px; }
+details.notes-add { margin-top:10px; }
+details.notes-removed { margin-top:10px; }
+details.notes-removed li { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:4px 0; }
+
+/* tick boxes */
+table.notes-items td, table.notes-items th { vertical-align:top; }
+table.notes-items td:first-child, table.notes-items th:first-child { width:48px; }
+table.notes-items form, ul.promises form.tick { margin:0; }
+table.notes-items input[type=checkbox], ul.promises input[type=checkbox] { width:18px; height:18px; margin:2px 0 0;
+  cursor:pointer; }
+table.notes-items tr.is-done .notes-task-text, table.notes-items tr.is-done td:nth-child(2):not(.notes-task) {
+  text-decoration:line-through; color:var(--grey); }
+table.notes-items tr.is-done td:not(:first-child) { opacity:.65; }
+ul.promises li.promise { display:flex; gap:10px; align-items:flex-start; }
+ul.promises li.promise > div { flex:1; min-width:0; }
+.tick-error { color:var(--bad); margin:6px 0 0; }
+
+/* Home: a follow-up nudge with its Dismiss button */
+.next-actions li.has-dismiss { display:flex; align-items:center; gap:8px; }
+.next-actions li.has-dismiss > a.action { flex:1; min-width:0; }
+.action-dismiss { margin:0; flex:none; }
+
+/* the customer follow-up */
+.followup { display:flex; flex-direction:column; gap:10px; }
+.followup-form { display:flex; flex-direction:column; gap:8px; }
+.followup-field { display:flex; flex-direction:column; gap:4px; }
+.followup-field input[type=text], .followup-field textarea { width:100%; }
+.followup-send { flex-wrap:wrap; gap:8px; align-items:center; }
+.followup-mark { display:flex; flex-wrap:wrap; align-items:center; gap:6px; color:var(--ok); }
+.followup-mark .lucide { width:14px; height:14px; }
+
+/* My notes: earlier versions */
+details.note-versions { margin-top:10px; }
+details.note-versions li { padding:6px 0; border-top:1px solid var(--line); }
+pre.note-version { white-space:pre-wrap; font-family:inherit; font-size:13px; margin:6px 0 0; color:var(--grey); }

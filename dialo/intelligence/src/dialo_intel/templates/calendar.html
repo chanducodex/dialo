@@ -57,6 +57,7 @@
     {% for key, label in rules.items() %}<label class="choice"><input type="radio" name="rule" value="{{ key }}" {{ 'checked' if key == rule }}> {{ label }}</label>{% endfor %}
     <button class="btn ghost" style="margin-top:8px">Save</button>
   </form>
+  {% if policy is defined %}{% include "_policy_note.html" %}{% endif %}
   <p class="muted small" style="margin:10px 0 0">The rule covers all your calendars.
   {% if planning %}One notetaker per meeting: when colleagues on the same invite want it too, only one {{ bot_name }} joins and everyone who was in the meeting gets the recording. Switch any single meeting on or off below; changes apply within a minute.
   {% else %}Dialo's recording planner is off, so the meeting engine joins by itself: "only the meetings I switch on" turns auto-join off, and the other two choices record every meeting with a link.{% endif %}</p>

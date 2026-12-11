@@ -42,12 +42,13 @@ def test_engine_client_reads_meetings_segments_and_sends_bots():
 
 def test_engine_errors_are_readable():
     engine = engine_with(lambda request: httpx.Response(503, text="down"))
-    with pytest.raises(EngineError, match="503"):
+    with pytest.raises(EngineError, match="had a problem") as failed:
         engine.meeting(1)
+    assert failed.value.status == 503 and "503" in failed.value.detail
     with pytest.raises(EngineError, match="couldn't start the notetaker"):
         engine.send_bot("https://teams.microsoft.com/meet/1", "Dialo")
     refused = engine_with(lambda request: httpx.Response(400, text="bad"))
-    with pytest.raises(EngineError, match=r"could not be sent \(400"):
+    with pytest.raises(EngineError, match="couldn't be sent"):
         refused.send_bot("https://teams.microsoft.com/meet/1", "Dialo")
 
 
@@ -214,13 +215,14 @@ def test_admin_api_failures_are_readable():
         admin_with(lambda request: httpx.Response(200, json={"email": "a@example.test"})).create_user("a@example.test")
     with pytest.raises(EngineAdminError, match="key without an id"):
         admin_with(lambda request: httpx.Response(201, json={"token": "x"})).issue_key(1)
-    with pytest.raises(EngineAdminError, match="create the account \(500\)"):
+    with pytest.raises(EngineAdminError, match="couldn't create the account. Try again") as failed:
         admin_with(lambda request: httpx.Response(500)).create_user("a@example.test")
+    assert "500" not in str(failed.value)                  # the status goes to the log, not to the person
 
     def offline(request):
         raise httpx.ConnectError("refused")
 
-    with pytest.raises(EngineAdminError, match="Cannot reach"):
+    with pytest.raises(EngineAdminError, match="can't reach its account service"):
         admin_with(offline).user(1)
 
 
@@ -249,12 +251,12 @@ def test_engine_calendar_errors_never_echo_the_feed_link():
     engine = engine_with(lambda request: httpx.Response(422, text="bad https://secret.example/feed.ics"))
     with pytest.raises(EngineError) as caught:
         engine.set_calendar(ics_url="https://secret.example/feed.ics")
-    assert "422" in str(caught.value) and "secret" not in str(caught.value)
+    assert caught.value.status == 422 and "secret" not in str(caught.value) and "secret" not in caught.value.detail
 
     def offline(request):
         raise httpx.ConnectError("refused")
 
-    with pytest.raises(EngineError, match="Cannot reach"):
+    with pytest.raises(EngineError, match="can't reach"):
         engine_with(offline).calendar_sync()
 
 

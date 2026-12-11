@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Data retention{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/policy.css?v={{ asset_v }}">
+<h1>Data retention</h1>
+<p class="muted">How long Dialo keeps recordings, transcripts and notes, counted from when each meeting ended. Every
+  limit is off until you set one: then a run once a day deletes what is past it. A legal hold keeps everything.</p>
+{% if problem %}<div class="banner err">{{ problem }}</div>{% endif %}
+
+<form method="post" action="/settings/retention" class="field-form">
+  <div class="card">
+    <h2>How long to keep</h2>
+    <p class="muted small">Days, from 7 to 3650. Leave a box empty to keep that forever. Deleting a transcript
+      deletes the whole meeting, with its recording and notes.</p>
+    <div class="retention-limits">
+      {% for kind in kinds %}<label>{{ labels[kind] }}
+        <input type="number" name="{{ kind }}" min="7" max="3650" value="{{ limits.days(kind) or '' }}" placeholder="Keep forever (for example {{ suggested[kind] }})"></label>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="card">
+    <h2>Legal hold by company or person</h2>
+    <p class="muted small">Nothing is deleted from meetings with an invitee at these domains or addresses. One per line,
+      or separated by commas. To hold a single meeting, use Legal hold on its page.</p>
+    <div class="field-grid">
+      <label>Email domains<textarea name="hold_domains" rows="4" placeholder="northwind.example">{{ limits.hold_domains|sort|join("\n") }}</textarea></label>
+      <label>Email addresses<textarea name="hold_emails" rows="4" placeholder="someone@example.com">{{ limits.hold_emails|sort|join("\n") }}</textarea></label>
+    </div>
+  </div>
+  <div class="row"><button class="btn">Save</button></div>
+</form>
+
+<div class="card">
+  <h2>Meetings on legal hold</h2>
+  {% if holds %}<table class="policy-table">
+    <tr><th>Meeting</th><th>Held by</th><th>Since</th></tr>
+    {% for h in holds %}<tr><td><a href="/meetings/{{ h.meeting_id }}#keeping">Meeting {{ h.meeting_id }}</a></td>
+      <td>{{ h.held_by }}</td><td class="small">{{ h.held_at|local("%d %b %Y") }}</td></tr>{% endfor %}
+  </table>{% else %}<p class="muted small">None.</p>{% endif %}
+</div>
+
+<div class="card">
+  <div class="row between">
+    <h2>What the next run deletes</h2>
+    {% if limits.on %}<form method="post" action="/settings/retention/run" data-confirm="Everything listed is deleted for good, from Dialo and the meeting engine." data-confirm-title="Run retention now?" data-confirm-action="Delete now"><button class="btn danger small">Run now</button></form>{% endif %}
+  </div>
+  {% if preview is none %}
+    <p class="muted small">{% if limits.on %}<a href="/settings/retention?preview=1">Show what would be deleted</a> (reads every account's meetings, so it can take a moment).{% else %}Nothing: every limit is off.{% endif %}</p>
+  {% elif preview.candidates %}
+    <table class="policy-table">
+      <tr><th>Meeting ended</th><th>Meeting</th><th>What goes</th></tr>
+      {% for c in preview.candidates %}<tr><td class="small nowrap">{{ c.ended|local("%d %b %Y") }}</td>
+        <td><a href="/meetings/{{ c.meeting_id }}">{{ c.title or ("Meeting " ~ c.meeting_id) }}</a></td>
+        <td class="small">{{ labels[c.kind] }}</td></tr>{% endfor %}
+    </table>
+    {% if preview.unreadable %}<p class="muted small">{{ preview.unreadable }} account(s) couldn't be read just now, so their meetings aren't listed.</p>{% endif %}
+  {% else %}<p class="muted small">Nothing is past the limits.</p>{% endif %}
+</div>
+
+<div class="card">
+  <h2>Recent runs</h2>
+  {% if runs %}<table class="policy-table">
+    <tr><th>When</th><th>By</th><th>Deleted</th><th>Failed</th></tr>
+    {% for r in runs %}<tr><td class="small nowrap">{{ r.at|local("%d %b, %H:%M") }}</td><td class="small">{{ r.actor }}{% if r.dry_run %} (dry run){% endif %}</td>
+      <td class="small">{% for k, n in r.deleted.items() %}{{ labels[k] }}: {{ n }}{{ "; " if not loop.last }}{% endfor %}</td>
+      <td class="small">{{ r.failed }}</td></tr>{% endfor %}
+  </table>{% else %}<p class="muted small">No runs yet.</p>{% endif %}
+</div>
+{% endblock %}

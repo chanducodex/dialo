@@ -6,3 +6,5 @@
 .meetings-list details.fold > summary { cursor:pointer; }
 .meetings-list ul.attempts { list-style:none; margin:6px 0 0; padding:0; display:grid; gap:4px; }
 .meetings-list ul.attempts li { font-size:13px; }
+.meetings-list .pager { display:flex; gap:14px; align-items:center; justify-content:flex-end; margin-top:12px; }
+.meetings-list .pager .muted { margin-right:auto; }

@@ -1,0 +1,25 @@
+/* The live call: the meeting page's banner (a warning tone while the notetaker waits to be let in), the agenda and
+   timekeeping beside "Still to cover", Home's "Live now" card, and Profile's live-call choices. */
+.live-banner { border-color:var(--accent); }
+.live-banner.warn { border-color:var(--warn); background:var(--warn-soft); }
+.live-banner.warn strong { color:var(--warn); }
+
+.live-now { border-color:var(--accent); }
+.live-now ul { list-style:none; margin:0; padding:0; }
+.live-now li { display:flex; gap:10px; align-items:baseline; justify-content:space-between; flex-wrap:wrap; padding:8px 0;
+               border-top:1px solid var(--line); }
+.live-now li:first-child { border-top:0; }
+.live-now .live-state.warn { color:var(--warn); font-weight:600; }
+
+.ln-plan { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:0 12px; }
+.ln-agenda { margin:8px 0 12px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; }
+.ln-agenda h3 { margin:0; }
+.ln-agenda .ln-source { margin:2px 0 0; }
+.ln-time { font-variant-numeric:tabular-nums; }
+.ln-time.warn { color:var(--warn); font-weight:600; }
+.ln-nudge { margin:8px 0 0; padding:6px 10px; border-left:3px solid var(--warn); background:var(--warn-soft); border-radius:4px; }
+.ln-cover-note { margin:2px 0 0; }
+
+.live-call-form { display:grid; gap:10px; justify-items:start; }
+.live-call-choice { border:0; padding:0; margin:0; display:grid; gap:6px; }
+.live-call-choice legend { font-weight:600; margin-bottom:4px; padding:0; }

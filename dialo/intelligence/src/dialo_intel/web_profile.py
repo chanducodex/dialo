@@ -1,5 +1,6 @@
-"""Profile: your name, your bot limit, your webhook (events, a test delivery, the signing secret and the
-delivery log) and, for admins, personal API keys. Each person's own, never anyone else's."""
+"""Profile: your name, your bot limit, your signed-in sessions (and signing out the others), your webhook (events, a
+test delivery, the signing secret and the delivery log) and, for admins, personal API keys. Each person's own, never
+anyone else's."""
 from __future__ import annotations
 
 import secrets
@@ -10,6 +11,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse
 
+from dialo_intel.account_sessions import idle_words
 from dialo_intel.accounts import API_KEY_PREFIX, Accounts
 from dialo_intel.engine_admin import EngineAdminError
 from dialo_intel.engine_client import EngineError
@@ -87,11 +89,20 @@ def profile_router(accounts: Accounts, page: Pages) -> APIRouter:
         return page(request, "profile.html", status_code=status_code, keys=keys, new_key=new_key, webhook=webhook,
                     deliveries=deliveries, problems=problems, key_prefix=API_KEY_PREFIX, new_secret=new_secret,
                     events=EVENTS, chosen=enabled_events(webhook.get("webhook_events")), tones=OUTCOME_TONES,
-                    bot_limit=bot_limit(user), **extra)
+                    bot_limit=bot_limit(user),
+                    sessions=accounts.sessions_of(user, request.cookies.get(accounts.settings.session_cookie, "")),
+                    sessions_idle=idle_words(accounts.settings.session_idle_hours), **extra)
 
     @router.get("", response_class=HTMLResponse)
     def profile(request: Request):
         return render(request)
+
+    @router.post("/sessions/sign-out-others")
+    def sign_out_others(request: Request):
+        user = current_user(request)
+        ended = accounts.sign_out_others(user, request.cookies.get(accounts.settings.session_cookie, ""))
+        return go("/profile", message=f"Signed out of {ended} other session{'' if ended == 1 else 's'}."
+                  if ended else "No other sessions were signed in.", anchor="#sessions")
 
     @router.post("/name")
     def rename(request: Request, name: str = Form("")):

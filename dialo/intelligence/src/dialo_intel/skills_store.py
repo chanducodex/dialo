@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from dialo_intel.db import connect
+
 COMMAND = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,28}[a-z0-9])?")
 MAX_NAME, MAX_BODY = 60, 450                  # bodies fit every Ask box (500 characters) once expanded
 MAX_OWN = 50
@@ -93,7 +95,7 @@ class SkillStore:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
+        self._db = connect(path)
         with self._lock, self._db:
             self._db.executescript(SCHEMA)
 

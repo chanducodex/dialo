@@ -25,7 +25,7 @@ def menu_of(html: str) -> list[str]:
 
 
 EVERYDAY = ["Home", "Meetings", "Dialo AI", "Accounts", "Dashboard"]
-MORE = ["Calendar", "Weekly digest", "Routines", "Workspace", "Skills", "Emails"]
+MORE = ["Calendar", "Weekly digest", "Routines", "Workspace", "Skills", "Emails", "Playlists"]
 
 
 def more_of(html: str) -> list[str]:

@@ -2,7 +2,8 @@
 
 Who may watch is decided exactly like who may open the meeting page. Dialo opens the engine's live feed with the
 engine key on the server and relays only this meeting's frames; when the feed can't be used the page is told to fall
-back to its regular updates."""
+back to its regular updates. The rep whose notetaker is in the call also gets `cue` events: the cue cards of the
+trackers their confirmed lines mention (cue_cards.py); nobody else watching gets them."""
 from __future__ import annotations
 
 import asyncio
@@ -16,8 +17,10 @@ from fastapi.responses import Response, StreamingResponse
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import WebSocketException
 
+from dialo_intel.cue_cards import CueCards, CueWatch
 from dialo_intel.engine_client import EngineError, meeting_ref
 from dialo_intel.live_feed import StreamSlots, backfill, events, last_start, sse
+from dialo_intel.trackers_store import TrackerStore
 from dialo_intel.web_common import current_user
 from dialo_intel.web_meetings import LIVE_STATES, MeetingAccess
 
@@ -30,10 +33,11 @@ HEADERS = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
 
 
 def live_feed_router(access: MeetingAccess, *, connect: Callable | None = None,
-                     slots: StreamSlots | None = None) -> APIRouter:
+                     slots: StreamSlots | None = None, cues: CueCards | None = None) -> APIRouter:
     router = APIRouter()
     open_socket = connect or ws_connect
     slots = slots or StreamSlots()
+    cues = cues or CueCards(TrackerStore(access.accounts.settings.data_dir / "dialo.db"))
 
     @router.get("/meetings/{meeting_id}/live/stream")
     async def live_stream(request: Request, meeting_id: int, after: str = ""):
@@ -60,8 +64,12 @@ def live_feed_router(access: MeetingAccess, *, connect: Callable | None = None,
             now = access.accounts.user_for_session(token) if token else None
             return now is not None and now.id == user.id and access.can_read(now, meeting_id)
 
+        started = ref.started_at.timestamp() if ref.started_at else None
+        rep = ref.owner_id is not None and ref.owner_id == user.engine_user_id     # cue cards are for the rep only
+        watch = (lambda: cues.watch(meeting_id, user.id)) if rep else None
         return StreamingResponse(_relay(open_socket, slots, user.id, url, key, ref.platform, ref.native_id, meeting_id,
-                                        still_allowed, missed), media_type="text/event-stream", headers=HEADERS)
+                                        still_allowed, missed, started, watch),
+                                 media_type="text/event-stream", headers=HEADERS)
 
     return router
 
@@ -72,9 +80,34 @@ def _ms(value: str) -> int:
     return int(text) if text.isdigit() and len(text) <= 12 else 0
 
 
+async def _open_cues(make: Callable[[], CueWatch] | None) -> CueWatch | None:
+    """This stream's cue watch (it reads the trackers and the cards already shown), or None: no cues for this viewer,
+    or they couldn't be read (the transcript streams on regardless)."""
+    if make is None:
+        return None
+    try:
+        return await run_in_threadpool(make)
+    except Exception:
+        log.warning("cue cards are unavailable for this stream", exc_info=True)
+        return None
+
+
+async def _cue_events(watch: CueWatch | None, data: dict, event: str = "segments") -> list[str]:
+    """The cue events one segments event sets off (other events set off none)."""
+    if watch is None or event != "segments":
+        return []
+    try:
+        found = await run_in_threadpool(watch.cues, data.get("segments") or [])
+    except Exception:
+        log.warning("cue cards for meeting %s failed", watch.meeting_id, exc_info=True)
+        return []
+    return [sse("cue", cue) for cue in found]
+
+
 async def _relay(open_socket: Callable, slots: StreamSlots, person_id: int, url: str, key: str, platform: str,
                  native_id: str, meeting_id: int, still_allowed: Callable[[], bool],
-                 missed: Callable[[], list[dict]]) -> AsyncIterator[str]:
+                 missed: Callable[[], list[dict]], meeting_start: float | None = None,
+                 cue_watch: Callable[[], CueWatch] | None = None) -> AsyncIterator[str]:
     if not slots.acquire(person_id):
         yield sse("busy", {})
         return
@@ -85,10 +118,13 @@ async def _relay(open_socket: Callable, slots: StreamSlots, person_id: int, url:
             await socket.send(json.dumps({"action": "subscribe",
                                           "meetings": [{"platform": platform, "native_id": native_id}]}))
             yield sse("ready", {})
+            watch = await _open_cues(cue_watch)
             # subscribed first, then read what was already confirmed: nothing falls in between (repeats are dropped)
             try:
                 for batch in await run_in_threadpool(missed):
                     yield sse("segments", batch, last_start(batch))
+                    for cue in await _cue_events(watch, batch):
+                        yield cue
             except Exception:                            # the stream still works without the catch-up
                 log.warning("live feed backfill for meeting %s failed", meeting_id, exc_info=True)
             loop = asyncio.get_running_loop()
@@ -104,13 +140,15 @@ async def _relay(open_socket: Callable, slots: StreamSlots, person_id: int, url:
                     raw = await asyncio.wait_for(socket.recv(), timeout=KEEPALIVE_S)
                 except TimeoutError:
                     raw = None
-                found = events(raw, meeting_id) if raw is not None else []
+                found = events(raw, meeting_id, meeting_start) if raw is not None else []
                 if not found and loop.time() - last_write >= KEEPALIVE_S:
                     yield ": keepalive\n\n"                  # also when only other meetings' frames arrive
                     last_write = loop.time()
                 for name, data in found:
                     yield sse(name, data, last_start(data) if name == "segments" else None)
                     last_write = loop.time()
+                    for cue in await _cue_events(watch, data, name):
+                        yield cue
                     if name == "unavailable" or (name == "status" and data["ended"]):
                         return
     except (OSError, WebSocketException, TimeoutError) as error:

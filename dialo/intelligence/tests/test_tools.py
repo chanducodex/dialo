@@ -174,9 +174,9 @@ def test_the_meeting_page_shows_who_was_there_and_the_timeline(world):
         "status_transition": [{"to": "awaiting_admission", "timestamp": "2026-12-07T10:25:40Z"},
                               {"to": "active", "timestamp": "2026-12-07T10:26:01Z"}]}}]
     page = world.client(ADMIN).get("/meetings/6").text
-    assert "Sam" in page and "ana@acme.test" in page and "accepted" in page and "Stopped from Dialo" in page
+    assert "Sam" in page and "ana@acme.test" in page and "Accepted" in page and "Stopped from Dialo" in page
     assert "12 min" in page and 'class="seg"' in page and "spk0" in page
-    assert "awaiting admission" in page and "active" in page
+    assert "In the lobby" in page and "Live" in page
 
 
 # ---- people invited to a meeting -------------------------------------------------------------
@@ -285,7 +285,7 @@ def test_admins_see_and_stop_every_live_notetaker(world):
     sam_account = world.accounts.users.by_email(SAM)
     sams.rows = [{**ROW, "id": 41, "user_id": sam_account.engine_user_id, "status": "active", "native_meeting_id": "77"}]
     page = admin.get("/admin/live").text
-    assert "sam" in page and "#41" in page
+    assert "sam" in page and 'href="/meetings/41"' in page
     admin.post("/admin/live/stop", data={"user_id": sam_account.id, "meeting_id": 41}, headers=ORIGIN)
     assert sams.stopped == ("teams", "77") and world.accounts.users.audit()[0]["action"] == "stopped a notetaker"
     assert sam.get("/admin/live").status_code == 403
@@ -366,17 +366,17 @@ def test_admins_see_dialos_settings_on_connections(world):
 def test_one_question_at_a_time_per_person(world):
     from dialo_intel.web_meeting_tools import ASK_BUSY, AskGate
 
-    gate = AskGate(at_once=1)
+    gate = AskGate(at_once=1, max_wait_s=0.05)
     with gate.turn(1):
         with pytest.raises(RuntimeError, match="other questions"):
             with gate.turn(1):
                 pass
         with pytest.raises(RuntimeError):
-            with gate.turn(2):                                                  # only one at once overall
+            with gate.turn(2):                       # only one at once overall: the second waits its turn, then gives up
                 pass
     with gate.turn(2):
         pass
-    assert ASK_BUSY.startswith("Claude is answering")
+    assert ASK_BUSY.startswith("Dialo AI is answering")
 
 
 def test_meetings_list_search_and_filters(world):
@@ -416,7 +416,7 @@ def test_calendar_meetings_nobody_recorded_are_listed_with_dialos_reason(world):
     _decided(world, 43, yesterday, native="", title="Lunch")                       # no link: never listed
     page = unescape(browser.get("/").text)
     assert "Board sync" in page and "An internal meeting" in page and "/meetings/40" not in page
-    assert "Pipeline review" in page and "wasn't sent" in page
+    assert "Pipeline review" in page and "wasn't sent: Dialo or its meeting service wasn't running" in page
     assert "Already recorded" not in page and "Lunch" not in page
     assert "Board sync" in unescape(browser.get("/?status=not_recorded").text)
 

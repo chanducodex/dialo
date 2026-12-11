@@ -9,12 +9,17 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
+from dialo_intel import log_redact
 from dialo_intel.accounts import AccountError, Accounts
+from dialo_intel.cli_mail import add_parser as add_mail_parser
+from dialo_intel.cli_retention import add_parser as add_retention_parser
+from dialo_intel.cli_trackers import add_parser as add_trackers_parser
 from dialo_intel.config import Settings
 from dialo_intel.digest import build_digest
 from dialo_intel.engine_admin import EngineAdmin
-from dialo_intel.engine_client import CaptionsSource, EngineClient, EngineError
+from dialo_intel.engine_client import CaptionsFolder, CaptionsSource, EngineClient, EngineError
 from dialo_intel.fields_store import FieldStore
+from dialo_intel.context_store import ContextStore
 from dialo_intel.followup_store import FollowUpStore
 from dialo_intel.llm_api import build_backends
 from dialo_intel.settings_store import SettingsStore
@@ -68,7 +73,8 @@ def build_service(settings: Settings) -> DialoService:
     # picks the model either way, read on every call
     llm, ask_llm, label = build_backends(SettingsStore(settings.data_dir / "dialo.db"), cli_model=settings.claude_model,
                                          analysis_timeout_s=ANALYSIS_TIMEOUT_S, ask_timeout_s=ASK_TIMEOUT_S)
-    captions = (CaptionsSource(settings.docker_bin, settings.bot_container_prefix) if settings.captions
+    captions = (CaptionsFolder(Path(settings.captions_dir)) if settings.captions_dir
+                else CaptionsSource(settings.docker_bin, settings.bot_container_prefix) if settings.captions
                 else NoCaptions())
     service = DialoService(captions=captions, llm=llm, ask_llm=ask_llm,
                            store=Store(settings.data_dir / "dialo.db"),
@@ -76,6 +82,7 @@ def build_service(settings: Settings) -> DialoService:
                            lookback_h=settings.auto_analyze_lookback_h,
                            fields=FieldStore(settings.data_dir / "dialo.db"),   # the admins' custom AI fields
                            follow_up_styles=FollowUpStore(settings.data_dir / "dialo.db"))
+    service.company_context = ContextStore(settings.data_dir / "dialo.db")      # the admins' company context
     return service
 
 
@@ -119,6 +126,17 @@ def cmd_password_link(args: argparse.Namespace) -> int:
         return 1
     print(f"{settings.public_url}/set-password?token={token}")
     print("It works once, for 24 hours. Earlier links for this account stop working.")
+    return 0
+
+
+def cmd_require_password_change(args: argparse.Namespace) -> int:
+    """For a password somebody else knows (a temporary one): the person must choose their own before anything else."""
+    try:
+        user = build_accounts(_settings(args)).require_password_change(args.email)
+    except AccountError as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(f"{user.email} must choose a new password at their next page.")
     return 0
 
 
@@ -187,6 +205,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    log_redact.install()                     # link tokens never reach the app log, whichever logger writes them
     parser = argparse.ArgumentParser(prog="dialo", description="Dialo Intelligence")
     parser.add_argument("--engine-key-file")
     parser.add_argument("--engine-admin-key-file")
@@ -204,6 +223,13 @@ def main(argv: list[str] | None = None) -> int:
     link = sub.add_parser("password-link", help="print a one-time set-password link for an account (recovery)")
     link.add_argument("email")
     link.set_defaults(func=cmd_password_link)
+    add_mail_parser(sub)
+    add_retention_parser(sub)                # dialo retention [--dry-run]
+    add_trackers_parser(sub)                 # trackers-backfill: past meetings' transcripts
+    flag = sub.add_parser("require-password-change", help="make an account choose its own password at its next page "
+                          "(for one whose password is a temporary one)")
+    flag.add_argument("--email", required=True)
+    flag.set_defaults(func=cmd_require_password_change)
     s = sub.add_parser("serve", help="run the Dialo web app")
     s.add_argument("--port", type=int)
     s.set_defaults(func=cmd_serve)

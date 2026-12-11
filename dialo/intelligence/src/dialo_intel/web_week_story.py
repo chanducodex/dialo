@@ -17,6 +17,7 @@ from dialo_intel.accounts import Accounts
 from dialo_intel.accounts_view import action_key
 from dialo_intel.config import Settings
 from dialo_intel.followup_store import FollowUpStore
+from dialo_intel.notes_overlay import edited_all
 from dialo_intel.service import DialoService
 from dialo_intel.week_story_store import WeekStoryStore
 from dialo_intel.web_accounts import accounts_from
@@ -59,7 +60,8 @@ def week_story_router(service: DialoService, accounts: Accounts, settings: Setti
     def facts_for(request: Request, asked: str, now: datetime) -> tuple[ws.WeekFacts, str, int]:
         user = current_user(request)
         team = asked == "team" and user.can("team.read")
-        analyses = team_without_private(service, access) if team else service.store.all(owner_id=user.engine_user_id)
+        analyses = edited_all(service, team_without_private(service, access) if team    # with people's edits
+                              else service.store.all(owner_id=user.engine_user_id))
         found = accounts_from(service, accounts, settings, analyses)
         styles = getattr(service, "follow_up_styles", None) or fallback_followups
         done = styles.done_keys(action_key(m, i) for a in found for m, i in a.action_items)
@@ -91,7 +93,7 @@ def week_story_router(service: DialoService, accounts: Accounts, settings: Setti
         story = ws.cached_story(store, facts, user_id, shown_scope, now)
         if story is None:
             try:
-                with ASK_GATE.turn(user_id):                    # Claude is busy with others: show the templated one
+                with ASK_GATE.turn(user_id, wait_s=0):          # Claude is busy with others: show the templated one
                     story = ws.story_for(store, service.ask_llm, facts, user_id, shown_scope, now)
             except RuntimeError:
                 story = ws.templated(facts)

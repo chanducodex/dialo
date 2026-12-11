@@ -99,3 +99,59 @@ def test_the_first_transcript_line_does_not_redraw_the_page(tmp_path):
 def test_needs_help_is_live_on_the_meeting_page(tmp_path):
     page = page_of(tmp_path, dict(ROW, status="needs_help", end_time=None))
     assert poll_of(page) == 10 and state_of(page).startswith("live|") and "Needs help" in page
+
+
+# ---- a live call reads without hunting: the header, the live bar and the tabs stay in view; the transcript follows ----
+LIVE = dict(ROW, status="active", end_time=None)
+
+
+def test_a_live_call_keeps_its_controls_in_view_and_its_transcript_in_a_following_box(tmp_path):
+    page = page_of(tmp_path, LIVE)                                          # the fake has a recording for meeting 6
+    assert "data-meeting-head" in page and "data-head-sentinel" in page
+    assert re.search(r'class="live-bar-slot" data-live-region="live-banner"', page)
+    assert re.search(r'class="split is-live"', page)
+    assert re.search(r'class="seg-list follow-box" tabindex="0" aria-label="Transcript" data-live-region="segments"', page)
+    assert 'id="transcript-follow"' not in page                           # the box follows the call, not the recording
+
+
+def test_a_live_call_with_no_recording_yet_still_follows_in_a_box(tmp_path):
+    world = World(tmp_path, rows=[LIVE])
+    world.operator_engine.recording_for = lambda meeting_id: None
+    page = world.client(ADMIN).get("/meetings/6").text
+    assert re.search(r'class="seg-list follow-box"', page) and "is-live" in page
+
+
+def test_a_live_call_read_from_teams_captions_follows_by_the_regular_updates(tmp_path):
+    from dialo_intel.models import Line
+    world = World(tmp_path, rows=[LIVE])
+    world.captions.lines = lambda meeting_id: [Line(speaker="Sam", text="hi there, thanks for joining the call", start_ms=0)]
+    page = world.client(ADMIN).get("/meetings/6").text
+    assert "data-live-stream=" not in page and poll_of(page) == 10          # no stream: the 10 s updates carry it
+    assert re.search(r'class="seg-list follow-box"', page) and "is-live" in page
+
+
+def test_a_finished_meeting_with_a_recording_still_follows_the_recording(tmp_path):
+    page = page_of(tmp_path)
+    assert 'id="transcript-follow"' in page and "follow-box" in page and "is-live" not in page
+    assert "live-bar-slot" in page and "data-meeting-head" in page
+
+
+def test_the_sticky_bars_keep_their_room_and_never_widen_the_page():
+    from dialo_intel.web_common import HERE
+    css = (HERE / "static" / "meeting-page.css").read_text(encoding="utf-8")
+    assert re.search(r"\.split \.tabs \{ position:sticky;", css)
+    assert re.search(r"\.meeting-head \{ position:sticky;", css) and re.search(r"\.live-bar-slot \{ position:sticky;", css)
+    assert "margin-bottom:calc(8px + var(--head-lost, 0px))" in css           # the shrunk header keeps its room
+    assert "inset:0 calc(0px - var(--gutter))" in css and "-32px" not in css  # painted over the page's own gutter
+    for width, gutter in (("1280px", "24px"), ("860px", "16px")):
+        assert re.search(r"@media \(max-width:%s\) \{ :root \{ --gutter:%s; \} \}" % (width, gutter), css)
+    assert "html { scroll-padding-top:" in css                              # focus and #links land below the bars
+    assert re.search(r"\.split\.is-live \.seg-list\.follow-box \{ overscroll-behavior-y:auto; \}", css)
+    responsive = (HERE / "static" / "responsive.css").read_text(encoding="utf-8")
+    assert "@media (max-width: 1280px) {\n  .content { padding:0 24px; }" in responsive    # the gutters this mirrors
+    assert ".content { padding:0 16px;" in responsive
+    script = (HERE / "static" / "meeting-page.js").read_text(encoding="utf-8")
+    assert "--head-lost" in script and 'overflowAnchor = "none"' in script
+    live = (HERE / "static" / "live-transcript.js").read_text(encoding="utf-8")
+    assert "new-lines" in live and "jump-latest" not in live                # not the chat page's button
+    assert "active !== old" in (HERE / "static" / "live.js").read_text(encoding="utf-8")

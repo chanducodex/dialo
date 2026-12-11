@@ -36,6 +36,14 @@ def choose_transcript(whisper: list[Line], captions: list[Line]) -> tuple[str, l
     return "none", []
 
 
+def rename_speakers(lines: list[Line], names: dict[str, str]) -> list[Line]:
+    """The lines with each named speaker label replaced by the person's name; other labels stay as they are."""
+    if not names:
+        return list(lines)
+    return [line.model_copy(update={"speaker": names[line.speaker]}) if names.get(line.speaker) else line
+            for line in lines]
+
+
 def render_for_prompt(lines: list[Line]) -> str:
     """'[mm:ss] Speaker: text' per line, timed from the first line."""
     if not lines:

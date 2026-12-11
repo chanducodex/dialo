@@ -52,9 +52,9 @@ class FakeEngine:
     def close(self):
         self.closed = True
 
-    def meetings(self, limit=50):
+    def meetings(self, limit=50, offset=0):
         self._check()
-        return self.rows
+        return self.rows[offset:offset + limit]
 
     def planned_meetings(self, limit=100, max_pages=5):
         self._check()

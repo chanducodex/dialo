@@ -605,13 +605,14 @@ class ActionRow:
     done: bool
 
 
-def action_rows(account: Account, done: frozenset[str], today: date) -> tuple[ActionRow, ...]:
+def action_rows(account: Account, done: frozenset[str], today: date, zone=None) -> tuple[ActionRow, ...]:
     """The account's action items: open overdue ones first (oldest due first), then open ones by due date, then
-    those with no date, and the done ones last."""
+    those with no date, and the done ones last. Due words are read against the meeting's day in `zone`, the
+    reader's (the server's when None)."""
     rows = []
     for meeting, item in account.action_items:
         key = action_key(meeting, item)
-        due_on = due_date(item.due, meeting.when.astimezone().date())
+        due_on = due_date(item.due, (meeting.when.astimezone(zone) if zone else meeting.when.astimezone()).date())
         finished = key in done
         rows.append(ActionRow(key, meeting, item, due_on, due_on is not None and due_on < today and not finished,
                               finished))

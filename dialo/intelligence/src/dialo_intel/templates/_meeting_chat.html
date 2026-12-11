@@ -8,7 +8,6 @@
       <p>{{ c.text }}</p></li>{% endfor %}
   </ul>
   {% else %}
-  <p class="muted">No chat messages were captured for this meeting.</p>
-  <p class="muted small" style="margin:0">The meeting engine keeps chat when the platform shares it with the notetaker; this engine version doesn't store it yet, so messages appear here once it does.</p>
+  <p class="muted">{{ "No chat messages yet." if live else "No chat messages were captured for this meeting." }}</p>
   {% endif %}
 </div>

@@ -1,0 +1,17 @@
+{#- The trackers that came up in this meeting (included from meeting.html, which only people who may open the meeting
+    see), each moment playable when there is a recording; and, for people who can act on the meeting, the cue cards
+    shown while it was live. `tracker_hits_for` and `cue_log_for` come from web_trackers.py. -#}
+{% set tracked = tracker_hits_for(ref.meeting_id) if tracker_hits_for is defined else [] %}
+{% set cued = cue_log_for(ref.meeting_id) if can_act and not live and cue_log_for is defined else [] %}
+{% if tracked or cued %}
+<link rel="stylesheet" href="/static/trackers.css?v={{ asset_v }}">
+<div class="card trackers-card" id="trackers"><h2>Trackers <span class="muted small">{{ tracked|length }}</span></h2>
+  {% for t in tracked %}<details class="tracker-fold"{% if loop.first %} open{% endif %}>
+    <summary><span class="pill tracker-pill">{{ t.name }}</span> <span class="muted small">{{ t.category_label }} · {{ t.hits|length }} time{{ '' if t.hits|length == 1 else 's' }}</span></summary>
+    <ul class="tracker-moments small">{% for h in t.hits %}<li>
+      {% if recording %}<button type="button" class="when" data-seek="{{ h.seconds }}" title="Play from here">{{ h.label }}</button>{% else %}<span class="muted">{{ h.label }}</span>{% endif %}
+      <span class="tracker-who">{{ h.speaker }}</span> “{{ h.quote }}”{% if h.kind == "concept" %} <span class="pill" title="Found by the AI; the words are from the transcript">AI match</span>{% endif %}
+    </li>{% endfor %}</ul>
+  </details>{% endfor %}
+  {% if cued %}<p class="muted small">Cue cards shown during the call: {% for c in cued %}{{ c.name }} at {{ c.label }}{{ ", " if not loop.last }}{% endfor %}.</p>{% endif %}
+</div>{% endif %}

@@ -9,7 +9,9 @@ from tests.fakes import World
 
 ADMIN, SAM = "admin@example.test", "sam@example.test"
 PERSONAL = ["/profile", "/connections", "/calendar", "/emails#preferences", "/settings/mcp"]
-ADMIN_ONLY = ["/admin/users", "/admin/live", "/settings/fields", "/settings/ai", "/admin/health"]
+ADMIN_ONLY = ["/admin/users", "/admin/live", "/settings/context", "/settings/fields", "/settings/trackers",
+              "/settings/ai", "/admin/health",
+              "/admin/audit", "/settings/alerts", "/settings/recording-policy", "/settings/retention"]
 
 
 @pytest.fixture

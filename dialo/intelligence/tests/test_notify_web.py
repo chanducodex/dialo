@@ -242,3 +242,23 @@ def test_the_sender_runs_with_the_app_and_only_once_per_process(tmp_path, monkey
             assert len(web_notify._RUNNING) == 1                       # the second app doesn't start one
         assert web_notify._RUNNING
     assert not web_notify._RUNNING
+
+
+def test_the_emails_page_names_the_active_transport_and_never_prints_secrets(tmp_path, monkeypatch):
+    from dialo_intel.gmail_mailer import GmailCredentials
+    secrets = GmailCredentials("fake-refresh-token-9", "fake-client-id-9", "fake-client-secret-9")
+    gmail = MailConfig(transport="gmail", gmail=secrets, sender="")
+    world = make_world(tmp_path, monkeypatch, FakeMailer(), config=gmail)
+    page = unescape(world.client(ADMIN).get("/emails").text)
+    assert "Email is set up" in page and "through Gmail" in page and "the authorised Gmail mailbox" in page
+    assert "Mail transport: Gmail" in page
+    assert not any(value in page for value in ("fake-refresh-token-9", "fake-client-id-9", "fake-client-secret-9"))
+    assert "Mail transport" not in unescape(world.client(SAM).get("/emails").text)
+
+
+def test_the_emails_page_tells_admins_what_gmail_needs_when_it_is_not_set_up(tmp_path, monkeypatch):
+    world = make_world(tmp_path / "a", monkeypatch, FakeMailer(), config=MailConfig(transport="gmail"))
+    page = unescape(world.client(ADMIN).get("/emails").text)
+    assert "Preview only" in page and "DIALO_GMAIL_TOKEN_FILE" in page and "Mail transport: Gmail" in page
+    odd = make_world(tmp_path / "b", monkeypatch, FakeMailer(), config=MailConfig(transport="invalid"))
+    assert "DIALO_MAIL_TRANSPORT" in unescape(odd.client(ADMIN).get("/emails").text)

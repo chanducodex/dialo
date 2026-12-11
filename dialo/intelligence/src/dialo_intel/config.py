@@ -12,8 +12,33 @@ def _env(name: str, default: str = "") -> str:
     return os.environ.get(name, default).strip()
 
 
+class ConfigError(ValueError):
+    """A DIALO_* setting has a value Dialo can't use; the message names it and what it should be (never the value)."""
+
+
+TRUE, FALSE = frozenset({"1", "true", "yes", "on"}), frozenset({"0", "false", "no", "off", ""})
+
+
 def _flag(name: str, default: bool) -> bool:
-    return _env(name, "true" if default else "false").lower() in {"1", "true", "yes"}
+    raw = _env(name, "true" if default else "false").lower()
+    if raw not in TRUE | FALSE:
+        raise ConfigError(f"{name} must be true or false.")
+    return raw in TRUE
+
+
+def _int(name: str, default: int, minimum: int | None = None, maximum: int | None = None) -> int:
+    raw = _env(name)
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ConfigError(f"{name} must be a whole number.") from None
+    if minimum is not None and value < minimum:
+        raise ConfigError(f"{name} must be at least {minimum}.")
+    if maximum is not None and value > maximum:
+        raise ConfigError(f"{name} must be at most {maximum}.")
+    return value
 
 
 def _domains(raw: str) -> tuple[str, ...]:
@@ -88,7 +113,10 @@ class Settings:
     auto_analyze_lookback_h: int = 24
     plan_recordings: bool = True                  # Dialo decides which notetaker joins each calendar meeting
     plan_every_s: int = 60
+    max_live_notetakers: int = 4                  # notetakers in meetings at once across everyone; 0 -> no limit
+    exit_when_stalled: bool = False               # stop Dialo (so its container restarts) when a background loop stalls
     session_days: int = 7
+    session_idle_hours: int = 24                  # a session unused this long ends (sign in again)
     allow_registrations: bool = False             # invite-only unless switched on
     allowed_email_domains: tuple[str, ...] = ()   # empty -> any domain
     secure_cookies: bool = False                  # set when Dialo is served over https
@@ -96,11 +124,13 @@ class Settings:
     forwarded_allow_ips: str = "127.0.0.1"        # behind the proxy: X-Forwarded-* only from these addresses/networks
     public_mcp_url: str = ""                      # the engine's MCP address as people's apps reach it; empty: ask an admin
     captions: bool = True                        # Teams captions via `docker cp` on the engine host; off on a server
+    captions_dir: str = ""                       # or saved caption files, <dir>/<meeting id>/*.captions.jsonl (a server)
     public_url: str = "http://dialo.localhost:3220"     # where people open Dialo (Microsoft sign-in returns here)
     session_cookie: str = "dialo_session"          # one name per instance, so live and staging never mix
     ms_tenant_id: str = ""                         # Microsoft Entra sign-in; all three empty -> not offered
     ms_client_id: str = ""
     ms_client_secret: str = field(default="", repr=False)
+    keyterms_file: str = ""                        # the Company context page writes transcription key terms here
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -117,11 +147,15 @@ class Settings:
             ffmpeg_bin=_env("DIALO_FFMPEG") or base.ffmpeg_bin,
             hubspot_token=_env("HUBSPOT_TOKEN"),
             bot_name=_env("DIALO_BOT_NAME", base.bot_name),
-            port=int(_env("DIALO_PORT", str(base.port))),
+            port=_int("DIALO_PORT", base.port, minimum=1, maximum=65535),
             auto_analyze=_flag("DIALO_AUTO_ANALYZE", True),
-            auto_analyze_lookback_h=int(_env("DIALO_AUTO_ANALYZE_LOOKBACK_H", str(base.auto_analyze_lookback_h))),
+            auto_analyze_every_s=_int("DIALO_AUTO_ANALYZE_EVERY_S", base.auto_analyze_every_s, minimum=10),
+            auto_analyze_lookback_h=_int("DIALO_AUTO_ANALYZE_LOOKBACK_H", base.auto_analyze_lookback_h, minimum=1),
             plan_recordings=_flag("DIALO_PLAN_RECORDINGS", base.plan_recordings),
-            session_days=max(1, int(_env("DIALO_SESSION_DAYS", str(base.session_days)))),
+            max_live_notetakers=_int("DIALO_MAX_LIVE_NOTETAKERS", base.max_live_notetakers, minimum=0),
+            exit_when_stalled=_flag("DIALO_EXIT_WHEN_STALLED", base.exit_when_stalled),
+            session_days=max(1, _int("DIALO_SESSION_DAYS", base.session_days)),
+            session_idle_hours=_int("DIALO_SESSION_IDLE_HOURS", base.session_idle_hours, minimum=1, maximum=24 * 90),
             allow_registrations=_flag("DIALO_ALLOW_REGISTRATIONS", base.allow_registrations),
             allowed_email_domains=_domains(_env("DIALO_ALLOWED_EMAIL_DOMAINS")),
             secure_cookies=_flag("DIALO_SECURE_COOKIES", base.secure_cookies),
@@ -130,9 +164,11 @@ class Settings:
             forwarded_allow_ips=_env("DIALO_FORWARDED_ALLOW_IPS") or base.forwarded_allow_ips,
             public_mcp_url=_env("DIALO_PUBLIC_MCP_URL").rstrip("/"),
             captions=_flag("DIALO_CAPTIONS", base.captions),
+            captions_dir=_env("DIALO_CAPTIONS_DIR", base.captions_dir),
             public_url=_env("DIALO_PUBLIC_URL", base.public_url).rstrip("/"),
             session_cookie=_cookie_name(_env("DIALO_SESSION_COOKIE", base.session_cookie)),
             **dict(zip(("ms_tenant_id", "ms_client_id", "ms_client_secret"), _microsoft())),
+            keyterms_file=_env("DIALO_KEYTERMS_FILE"),
         )
 
     @property

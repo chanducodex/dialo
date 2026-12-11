@@ -1,0 +1,5 @@
+{#- The company recording policy, as the Calendar page explains it to each person (context: policy) -#}
+{% if not policy.allow_wider or policy.excludes_anything %}<p class="muted small policy-tick">
+  {%- if not policy.allow_wider %}Your company's recording policy sets the most anyone records, so wider choices aren't offered. {% endif %}
+  {%- if policy.excludes_anything %}Some meetings are never recorded under the company policy (for example HR, legal or private ones); they show the reason below.{% endif %}
+</p>{% endif %}

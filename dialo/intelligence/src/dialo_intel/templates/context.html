@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Company context{% endblock %}
+{% block content %}
+<h1>Company context</h1>
+<p class="muted">What the AI knows about your company: what you sell, the kinds of meeting your team has and what
+  each one's notes should cover, and the names transcription should listen for. Each save is a new version; meetings
+  analysed from then on use it, and their notes say which version.</p>
+
+<form method="post" action="/settings/context" class="field-form">
+  <div class="card">
+    <h2>Your company</h2>
+    <div class="field-grid">
+      <label>Company name<input name="seller" required maxlength="80" value="{{ context.seller }}" placeholder="Northwind Traders"></label>
+      <label>Short name <span class="muted small">(how calls refer to your side)</span><input name="short_name" maxlength="40" value="{{ context.short_name }}" placeholder="Northwind"></label>
+    </div>
+    <label>What you do <span class="muted small">(optional, one or two sentences)</span><textarea name="about" rows="2" maxlength="600">{{ context.about }}</textarea></label>
+  </div>
+
+  <div class="card">
+    <h2>Products</h2>
+    <p class="muted small">One line each: what it is and who it's for. Field hints are facts worth pulling out when it
+      comes up, such as <code>number_of_vendors</code>. Clear a row to remove a product; up to {{ limits.products }}.</p>
+    <table class="fields-table">
+      <tr><th>Name</th><th>One line</th><th>Field hints</th></tr>
+      {% for p in context.products %}<tr>
+        <td><input name="product_name" maxlength="60" value="{{ p.name }}" aria-label="Product name"></td>
+        <td><input name="product_line" maxlength="300" value="{{ p.line }}" aria-label="What {{ p.name }} is"></td>
+        <td><input name="product_hints" maxlength="200" value="{{ p.field_hints }}" aria-label="Field hints for {{ p.name }}"></td>
+      </tr>{% endfor %}
+      {% for _ in range(spare) %}<tr>
+        <td><input name="product_name" maxlength="60" placeholder="New product" aria-label="New product name"></td>
+        <td><input name="product_line" maxlength="300" aria-label="What the new product is"></td>
+        <td><input name="product_hints" maxlength="200" aria-label="Field hints for the new product"></td>
+      </tr>{% endfor %}
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Meeting types</h2>
+    <p class="muted small">The AI picks one for each meeting, and anyone who can act on the meeting can change it and
+      analyse again. List the questions each type's notes should answer, one per line (up to {{ limits.sections }});
+      a question the call didn't cover shows "Not discussed". Clear a name to remove a type; up to {{ limits.types }}.
+      Keep the internal type: Dialo leaves internal meetings out of customer numbers and follow-ups.</p>
+    <div class="field-grid">
+      {% for t in context.meeting_types %}<div>
+        <label>Meeting type<input name="type_name" maxlength="40" value="{{ t.name }}"></label>
+        <label>Sections<textarea name="type_sections" rows="4" aria-label="Sections for {{ t.name }} meetings">{{ t.sections|join("\n") }}</textarea></label>
+      </div>{% endfor %}
+      {% for _ in range(spare) %}<div>
+        <label>New meeting type<input name="type_name" maxlength="40" placeholder="pilot review"></label>
+        <label>Sections<textarea name="type_sections" rows="4" aria-label="Sections for the new meeting type"></textarea></label>
+      </div>{% endfor %}
+    </div>
+  </div>
+
+  <div class="card" id="keyterms">
+    <h2>Words transcription should know</h2>
+    <p class="muted small">Product, company and customer names that are easy to mishear, one per line (up to
+      {{ limits.keyterms }}). They help only while Deepgram Nova-3 turns speech into text.
+      {% if not suggested %}<a href="/settings/context?suggest=1#keyterms">Add your products and most-met accounts</a>{% else %}Suggestions added below: check them, then save.{% endif %}</p>
+    <label>Key terms<textarea name="keyterms" rows="6">{{ keyterms|join("\n") }}</textarea></label>
+    {% if heard < keyterms|length %}<p class="small">Transcription uses the first {{ heard }} of these: there is a
+      limit on how much text it takes. Put the names that matter most at the top.</p>{% endif %}
+    <p class="muted small">{% if keyterms_file %}Saving also updates the list transcription reads.{% else %}Saved here only: transcription reads them once <code>DIALO_KEYTERMS_FILE</code> is set on the server.{% endif %}</p>
+  </div>
+
+  <div class="row"><button class="btn">Save as a new version</button></div>
+</form>
+
+<div class="card">
+  <h2>Versions</h2>
+  <table class="fields-table">
+    <tr><th>Version</th><th>Saved</th><th>By</th></tr>
+    {% for h in history %}<tr><td>{{ h.version }}{% if loop.first %} <span class="pill good">current</span>{% endif %}</td>
+      <td class="small">{{ h.saved_at|local }}</td><td class="small">{{ h.saved_by }}</td></tr>{% endfor %}
+  </table>
+</div>
+{% endblock %}

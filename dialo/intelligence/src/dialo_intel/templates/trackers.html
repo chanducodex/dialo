@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Trackers{% endblock %}
+{% macro tracker_fields(t) -%}
+<div class="field-grid">
+  <label>Name<input name="name" maxlength="60" required value="{{ t.name if t else '' }}" placeholder="Rival Co"></label>
+  <label>Category<select name="category">{% for key, label in categories %}<option value="{{ key }}" {{ 'selected' if t and t.category == key }}>{{ label }}</option>{% endfor %}</select></label>
+</div>
+<label>Phrases <span class="muted small">(one per line or separated by commas; add synonyms and plurals as their own phrases)</span>
+  <textarea name="phrases" rows="3" placeholder="Rival Co&#10;RivalCo">{{ t.phrases|join("\n") if t else '' }}</textarea></label>
+<label>What the AI should also look for <span class="muted small">(optional, one sentence)</span>
+  <input name="concept" maxlength="300" value="{{ t.concept if t else '' }}" placeholder="The customer says the price is too high"></label>
+<fieldset class="tracker-people"><legend class="small">Alert these people when it comes up</legend>
+  {% for p in people %}<label class="small check"><input type="checkbox" name="alert_to" value="{{ p.id }}" {{ 'checked' if t and p.id in t.alert_to }}> {{ p.display_name }}</label>
+  {% endfor %}</fieldset>
+<details class="tracker-card-fold"{% if t and not t.card.empty %} open{% endif %}><summary class="small">Cue card for live calls</summary>
+  <p class="muted small">Shown to the rep on their live call page when a phrase is said. Nobody else sees it.</p>
+  <label>Talking points <span class="muted small">(one per line)</span><textarea name="points" rows="3">{{ t.card.points|join("\n") if t else '' }}</textarea></label>
+  <label>Proof points <span class="muted small">(one per line)</span><textarea name="proof" rows="2">{{ t.card.proof|join("\n") if t else '' }}</textarea></label>
+  <label>Links to Dialo pages <span class="muted small">(one per line: Label | /path)</span><textarea name="links" rows="2" placeholder="Battlecard | /workspace">{% if t %}{% for label, path in t.card.links %}{{ label }} | {{ path }}
+{% endfor %}{% endif %}</textarea></label>
+</details>
+{%- endmacro %}
+{% block content %}
+<link rel="stylesheet" href="/static/trackers.css?v={{ asset_v }}">
+<h1>Trackers</h1>
+<p class="muted">Topics your team follows across calls: competitors, pricing, products and objections. After each
+  analysis Dialo finds every phrase in the transcript (whole words, any case), and the AI checks the descriptions you
+  give. Hits show on the meeting page and the Dashboard, and the people you choose are alerted.</p>
+
+{% for t in trackers %}<div class="card tracker-admin{{ ' off' if not t.enabled }}" id="tracker-{{ t.id }}">
+  <div class="row between">
+    <h2>{{ t.name }} <span class="pill">{{ t.category_label }}</span>{% if not t.enabled %} <span class="pill">Off</span>{% endif %}</h2>
+    <div class="row">
+      <form method="post" action="/settings/trackers/{{ t.id }}/enabled" class="inline">
+        <input type="hidden" name="enabled" value="{{ '' if t.enabled else 'on' }}">
+        <button class="btn ghost small">{{ 'Turn off' if t.enabled else 'Turn on' }}</button></form>
+      <form method="post" action="/settings/trackers/{{ t.id }}/delete" class="inline" data-confirm="Delete {{ t.name }}? Its hits and cue card log go with it." data-confirm-title="Delete tracker?" data-confirm-action="Delete">
+        <button class="btn ghost small">Delete</button></form>
+    </div>
+  </div>
+  <p class="small">{% if t.phrases %}{{ t.phrases|join(", ") }}{% else %}<span class="muted">No phrases: the AI looks for the description only.</span>{% endif %}</p>
+  {% if t.concept %}<p class="muted small">AI looks for: {{ t.concept }}</p>{% endif %}
+  <p class="muted small">{{ t.alert_to|length }} {{ 'person' if t.alert_to|length == 1 else 'people' }} alerted · {{ 'cue card' if not t.card.empty else 'no cue card' }}</p>
+  <details class="tracker-edit"><summary class="small">Edit</summary>
+    <form method="post" action="/settings/trackers/{{ t.id }}" class="field-form">{{ tracker_fields(t) }}
+      <button class="btn small">Save</button></form>
+  </details>
+</div>{% else %}<div class="card"><p class="muted">No trackers yet. Add a starter below, or make your own.</p></div>{% endfor %}
+
+{% if starters %}<div class="card">
+  <h2>Starters</h2>
+  <p class="muted small">Ready-made trackers. Add one, then change its phrases to fit your calls.</p>
+  <ul class="tracker-starters">{% for s in starters %}<li>
+    <form method="post" action="/settings/trackers/starters/{{ s.starter }}" class="inline">
+      <button class="btn ghost small">Add {{ s.name }}</button></form>
+    <span class="muted small">{{ s.phrases[:5]|join(", ") }}…</span></li>{% endfor %}</ul>
+</div>{% endif %}
+
+<div class="card">
+  <h2>New tracker</h2>
+  <form method="post" action="/settings/trackers" class="field-form">{{ tracker_fields(none) }}
+    <button class="btn">Add tracker</button></form>
+</div>
+
+<div class="card">
+  <h2>Past calls</h2>
+  <p class="muted small">New and changed trackers apply to calls analysed from now on. Scan past calls to find them
+    there too. Nobody is alerted about past calls.</p>
+  {% if scan %}<p class="small">{{ scan }}</p>{% endif %}
+  <form method="post" action="/settings/trackers/backfill"><button class="btn ghost">Scan past calls</button></form>
+</div>
+{% endblock %}

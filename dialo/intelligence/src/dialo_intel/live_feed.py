@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import threading
 
+from dialo_intel.segment_time import offset_seconds
 from dialo_intel.transcript import UNKNOWN
 
 MAX_TEXT = 4_000
@@ -28,26 +29,25 @@ def _meeting_of(frame: dict) -> int | None:
     return None
 
 
-def segment(raw) -> dict | None:
+def segment(raw, meeting_start: float | None = None) -> dict | None:
     """One engine segment, bounded and in the shape the page uses; None when it says nothing. Start times are
-    converted exactly like the server-rendered transcript (int(seconds * 1000)), so the page can tell them apart."""
+    seconds from the meeting's start (clock time is converted with `meeting_start`, see segment_time), turned into
+    ms exactly like the server-rendered transcript (int(seconds * 1000)), so the page can tell them apart."""
     if not isinstance(raw, dict):
         return None
     text = str(raw.get("text") or "").strip()
     if not text:
         return None
-    try:
-        start_ms = max(0, int(float(raw.get("start") or 0) * 1000))
-    except (TypeError, ValueError, OverflowError):
-        start_ms = 0
+    start_ms = int(offset_seconds(raw.get("start"), meeting_start) * 1000)
     speaker = str(raw.get("speaker") or "").strip()[:MAX_SPEAKER] or UNKNOWN
     sid = str(raw.get("segment_id") or "").strip()[:MAX_ID] or f"{speaker}@{start_ms}"[:MAX_ID]
     return {"id": sid, "speaker": speaker, "text": text[:MAX_TEXT], "start_ms": start_ms,
             "completed": raw.get("completed") is not False}
 
 
-def events(raw: str | bytes, meeting_id: int) -> list[tuple[str, dict]]:
-    """The events one engine frame means for this meeting's page."""
+def events(raw: str | bytes, meeting_id: int, meeting_start: float | None = None) -> list[tuple[str, dict]]:
+    """The events one engine frame means for this meeting's page. `meeting_start` (epoch seconds) times live
+    segments that carry clock time."""
     try:
         frame = json.loads(raw)
     except (TypeError, ValueError):
@@ -75,7 +75,7 @@ def events(raw: str | bytes, meeting_id: int) -> list[tuple[str, dict]]:
             raws.extend(frame[key])
     if isinstance(frame.get("segment"), dict):
         raws.append(frame["segment"])
-    found = [s for s in map(segment, raws) if s]
+    found = [s for s in (segment(r, meeting_start) for r in raws) if s]
     return [("segments", {"segments": found})] if found else []
 
 

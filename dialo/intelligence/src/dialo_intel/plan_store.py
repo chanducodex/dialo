@@ -6,11 +6,11 @@ is also what lists calendar meetings that weren't recorded, because the engine d
 """
 from __future__ import annotations
 
-import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from dialo_intel.db import connect
 from dialo_intel.recording_plan import RULES, Decision, Planned
 
 SCHEMA = """
@@ -42,7 +42,7 @@ class PlanStore:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
+        self._db = connect(path)
         with self._lock, self._db:
             self._db.executescript(SCHEMA)
 

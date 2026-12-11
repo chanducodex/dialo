@@ -1,0 +1,18 @@
+/* The Speakers card on the meeting page (templates/_speakers.html) and the talk habits under "Who talked"
+   (templates/_talk_habits.html). */
+.speakers .speakers-hint { margin:0 0 8px; }
+.speaker-chips { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:6px; }
+.speaker-chips .chip { display:inline-flex; gap:6px; align-items:baseline; border:1px solid var(--line); border-radius:999px;
+  padding:4px 12px; font-size:13px; font-weight:600; background:var(--card, transparent); }
+.speaker-chip > summary { cursor:pointer; list-style:none; }
+.speaker-chip > summary::-webkit-details-marker { display:none; }
+.speaker-chip > summary:hover, .speaker-chip[open] > summary { border-color:var(--accent); }
+.speaker-chip > summary .muted { font-weight:400; }
+.speaker-chips li:has(> .speaker-chip[open]) { flex-basis:100%; }
+.speaker-form { display:flex; flex-wrap:wrap; gap:6px; align-items:flex-end; margin-top:8px; }
+.speaker-form label { display:flex; flex-direction:column; gap:4px; flex:1; min-width:180px; }
+.talk-rep { margin:8px 0 0; }
+.talk-habits { margin-top:6px; }
+.talk-habits > summary { cursor:pointer; color:var(--grey); }
+.talk-habits table { margin-top:6px; width:auto; }
+.talk-habits th, .talk-habits td { padding:3px 14px 3px 0; }

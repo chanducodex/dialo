@@ -1,0 +1,2 @@
+{#- Accounts list: how many deal warnings an account shows, linked to them on its page (web_alerts.py) -#}
+{% if deal_warnings is defined %}{% set found = deal_warnings(a) %}{% if found %}<br><a class="small deal-warning-count {{ warning_tone(found[0]) }}" href="/accounts/{{ a.domain }}#warnings" title="{{ found|map(attribute='label')|join(', ') }}">{{ found|length }} warning{{ '' if found|length == 1 else 's' }}</a>{% endif %}{% endif %}

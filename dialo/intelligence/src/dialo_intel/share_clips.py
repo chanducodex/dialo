@@ -66,7 +66,7 @@ class ClipFailed(Exception):
 
 
 class ClipCancelled(ClipFailed):
-    """The link was turned off (or its meeting deleted) while its clip was being cut."""
+    """The link was turned off (or its meeting or recording deleted) while its clip was being cut."""
 
 
 class Cutter(Protocol):
@@ -311,10 +311,9 @@ class ClipService:
         self._live(link_id)
         final = self.store.clip_path(link_id)
         os.replace(part, final)
-        if not self._wanted(link_id):         # turned off while it was being published
-            _remove(final)
+        if not self._wanted(link_id) or not self.store.set_clip(link_id, "ready", kind=kind, now=_now()):
+            _remove(final)                    # turned off, or its recording deleted, while it was being published
             raise ClipCancelled(TURNED_OFF)
-        self.store.set_clip(link_id, "ready", kind=kind, now=_now())
 
     def _download(self, engine, found: dict, source: Path, link_id: int) -> None:
         status, headers, body = engine.media(found["id"], found["media_id"], None)

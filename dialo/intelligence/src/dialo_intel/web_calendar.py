@@ -10,6 +10,9 @@ ever shows a masked form back.
 
 With DIALO_PLAN_RECORDINGS off, the engine's own auto-join stays in charge: the rule maps to it (manual
 means off), and a per-meeting switch is sent to the engine directly.
+
+The company recording policy (Settings → Recording policy) gives the rule of people who haven't chosen one, can cap
+the rules people may choose (the page offers only those), and excludes some meetings whatever anyone switches.
 """
 from __future__ import annotations
 
@@ -24,7 +27,8 @@ from dialo_intel.accounts import Accounts
 from dialo_intel.config import Settings
 from dialo_intel.engine_client import EngineError, parse_time, meeting_ref
 from dialo_intel.plan_store import stamp
-from dialo_intel.recording_plan import DEFAULT_RULE, RULES, EARLIEST, same_occurrence
+from dialo_intel.policy_store import policy_at
+from dialo_intel.recording_plan import OBJECTED, POLICY_PREFIX, RULES, EARLIEST, same_occurrence
 from dialo_intel.scheduler import GRACE, RecordingPlanner
 from dialo_intel.web_common import Pages, current_user, go, require
 
@@ -74,6 +78,11 @@ def _engine_view(item: dict) -> dict:
     return {"record": on, "reason": ENGINE_RULE, "recorder_id": None}
 
 
+def blocked_reason(reason: str) -> bool:
+    """The company policy or a guest's objection keeps the notetaker out: switching it on changes nothing."""
+    return (reason or "").startswith(POLICY_PREFIX) or reason == OBJECTED
+
+
 def with_plans(items: list[dict], planner: RecordingPlanner, accounts: Accounts) -> list[dict]:
     """Each upcoming meeting with what Dialo decided for this occurrence, and the person's own switch."""
     decisions = planner.plans.decisions_for((i["row"]["id"], i["at"]) for i in items)
@@ -94,7 +103,8 @@ def with_plans(items: list[dict], planner: RecordingPlanner, accounts: Accounts)
             recorder = colleague.display_name if colleague else "A colleague"
         stored = switches.get((item["row"]["id"], owner.id)) if owner and scheduled else None
         switch = stored[0] if stored and same_occurrence(stored[1], item["at"]) else None
-        out.append({**item, "plan": plan, "recorder": recorder, "switch": switch, "switchable": scheduled})
+        out.append({**item, "plan": plan, "recorder": recorder, "switch": switch, "switchable": scheduled,
+                    "blocked": bool(plan) and blocked_reason(plan["reason"])})   # no switch can record it
     return out
 
 
@@ -120,8 +130,11 @@ def calendar_router(accounts: Accounts, settings: Settings, page: Pages, planner
     @router.get("", response_class=HTMLResponse)
     def calendar(request: Request):
         client, user = engine(request), current_user(request)
-        context = {"bot_name": settings.bot_name, "hosts": CALENDAR_HOSTS, "rule": planner.plans.rule(user.id) or DEFAULT_RULE,
-                   "rules": RULES, "planning": planner.enabled, "max_calendars": cals.MAX_CALENDARS}
+        policy = policy_at(settings.data_dir)               # the company's default rule, ceiling and exclusions
+        context = {"bot_name": settings.bot_name, "hosts": CALENDAR_HOSTS,
+                   "rule": policy.rule_for(planner.plans.rule(user.id)), "policy": policy,
+                   "rules": {k: v for k, v in RULES.items() if policy.allows(k)},
+                   "planning": planner.enabled, "max_calendars": cals.MAX_CALENDARS}
         try:
             calendars = page_calendars(client)
             rows = client.planned_meetings() if calendars else []
@@ -138,8 +151,9 @@ def calendar_router(accounts: Accounts, settings: Settings, page: Pages, planner
         if label is None:
             return go("/calendar", error="Give the calendar a name (up to 100 characters), such as Work.")
         client, user = engine(request), current_user(request)
-        chosen = rule if rule in RULES else None           # adding or replacing a calendar keeps the saved rule
-        current = chosen or planner.plans.rule(user.id) or DEFAULT_RULE
+        policy = policy_at(settings.data_dir)
+        chosen = rule if policy.allows(rule) else None     # adding or replacing a calendar keeps the saved rule
+        current = policy.rule_for(chosen or planner.plans.rule(user.id))
         try:
             if len(client.calendars()) >= cals.MAX_CALENDARS:
                 return go("/calendar", error=LIMIT)
@@ -150,7 +164,7 @@ def calendar_router(accounts: Accounts, settings: Settings, page: Pages, planner
         if chosen:
             planner.plans.set_rule(user.id, chosen)
         else:
-            planner.plans.ensure_rule(user.id, DEFAULT_RULE)
+            planner.plans.ensure_rule(user.id, policy.default_rule)
         planner.request()
         if result.get("last_error"):     # the details are on the page; keep them out of URLs and logs
             return go("/calendar", error="Connected, but the first read of the calendar failed. See below.")
@@ -169,6 +183,8 @@ def calendar_router(accounts: Accounts, settings: Settings, page: Pages, planner
         client, user = engine(request), current_user(request)
         if rule not in RULES:
             return go("/calendar", error="Pick which meetings to record.")
+        if not policy_at(settings.data_dir).allows(rule):
+            return go("/calendar", error="Your company's recording policy doesn't allow that rule. Pick a narrower one.")
         planner.plans.set_rule(user.id, rule)
         want = engine_auto_join(rule)
         try:
@@ -203,7 +219,7 @@ def calendar_router(accounts: Accounts, settings: Settings, page: Pages, planner
         planner.plans.set_switch(user.id, row_id, at, value)
         if not planner.enabled:
             try:
-                rule = planner.plans.rule(user.id) or DEFAULT_RULE
+                rule = policy_at(settings.data_dir).rule_for(planner.plans.rule(user.id))
                 client.set_auto_join(row_id, value if value is not None else rule != "manual")
             except EngineError as error:
                 return go(target, error=str(error))

@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}{{ playlist.name }} · Playlists{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/playlists.css?v={{ asset_v }}">
+<div class="pagehead">
+  <div>
+    <a class="back" href="/playlists">&larr; Playlists</a>
+    <h1>{{ playlist.name }}</h1>
+    <p class="muted small">{{ "Team playlist" if playlist.team else "Private playlist" }} · by {{ "you" if owner else owner_name }} · {{ entries|length }} item{{ '' if entries|length == 1 else 's' }}</p>
+    {% if playlist.about %}<p>{{ playlist.about }}</p>{% endif %}
+  </div>
+</div>
+
+<div class="playlists-layout">
+  <section class="card">
+    <h2>In this playlist</h2>
+    {% if entries %}<ol class="playlist-items">
+    {% for e in entries %}<li id="item-{{ e.item.id }}" class="{{ 'unavailable' if not e.available }}">
+      {% if e.available %}
+      <div class="playlist-item-head"><a href="{{ e.link }}"><strong>{{ e.title }}</strong></a> <span class="pill">{{ e.moment }}</span></div>
+      {% if e.item.note %}<p class="playlist-note">{{ e.item.note }}</p>{% endif %}
+      <p class="muted small">Added by {{ e.added_by }} · {{ e.item.added_at|local("%d %b %Y") }} · <a href="{{ e.link }}">{{ "Play from here" if e.item.start_s is not none else "Open the meeting" }}</a></p>
+      {% elif not e.checked %}
+      <p class="muted">Dialo couldn't check this meeting in time. Reload the page to see it.</p>
+      {% else %}
+      <p class="muted">You don't have access to this meeting. Ask the person who recorded it to share it with you.</p>
+      {% endif %}
+      {% if owner %}<div class="row playlist-controls">
+        {% if not loop.first %}<form method="post" action="/playlists/{{ playlist.id }}/items/{{ e.item.id }}/move" class="inline"><input type="hidden" name="direction" value="up"><button class="linkbtn small">Move up</button></form>{% endif %}
+        {% if not loop.last %}<form method="post" action="/playlists/{{ playlist.id }}/items/{{ e.item.id }}/move" class="inline"><input type="hidden" name="direction" value="down"><button class="linkbtn small">Move down</button></form>{% endif %}
+        {% if e.available %}<details class="small"><summary>Edit note</summary>
+          <form method="post" action="/playlists/{{ playlist.id }}/items/{{ e.item.id }}/note" class="row">
+            <input type="text" name="note" maxlength="500" value="{{ e.item.note }}" aria-label="Note">
+            <button class="btn ghost small">Save note</button></form></details>{% endif %}
+        <form method="post" action="/playlists/{{ playlist.id }}/items/{{ e.item.id }}/remove" class="inline" data-confirm="This item leaves the playlist. The meeting itself is unchanged, and you can add it again later." data-confirm-title="Remove from the playlist?" data-confirm-action="Remove">
+          <button class="linkbtn small">Remove</button></form>
+      </div>{% endif %}
+    </li>{% endfor %}
+    </ol>{% else %}<p class="muted small">Nothing here yet.{{ " Use Add to playlist on any meeting page, or in the clip form." if owner }}</p>{% endif %}
+  </section>
+
+  {% if owner %}<aside>
+    <div class="card"><h2>Settings</h2>
+      <form method="post" action="/playlists/{{ playlist.id }}/edit" class="playlist-form">
+        <label>Name <input type="text" name="name" maxlength="80" required value="{{ playlist.name }}"></label>
+        <label>What it is for <textarea name="about" rows="2" maxlength="500">{{ playlist.about }}</textarea></label>
+        <label>Who can see it
+          <select name="visibility">{% for key, label in visibilities.items() %}<option value="{{ key }}" {{ 'selected' if key == playlist.visibility }}>{{ label }}</option>{% endfor %}</select></label>
+        <p class="muted small">Private meetings never stay in a team playlist.</p>
+        <button class="btn ghost">Save</button>
+      </form>
+    </div>
+    <div class="card"><h2>People</h2>
+      {% if shared_with %}<ul class="list">{% for u in shared_with %}<li>{{ u.display_name }} <span class="muted small">{{ u.email }}</span>
+        <form method="post" action="/playlists/{{ playlist.id }}/share/{{ u.id }}/remove" class="inline" data-confirm="{{ u.display_name }} can no longer open this playlist. You can add them again later." data-confirm-title="Remove their access?" data-confirm-action="Remove access">
+          <button class="linkbtn small">Remove</button></form></li>{% endfor %}</ul>
+      {% else %}<p class="muted small">{{ "Everyone on the team can open it." if playlist.team else "Only you can open it." }}</p>{% endif %}
+      {% if candidates %}<form method="post" action="/playlists/{{ playlist.id }}/share" class="row">
+        <select name="user_id" aria-label="Colleague" required>{% for u in candidates %}<option value="{{ u.id }}">{{ u.display_name }} ({{ u.email }})</option>{% endfor %}</select>
+        <button class="btn ghost">Share</button></form>{% endif %}
+      <p class="muted small">People see a meeting in the playlist only if they can already open that meeting.</p>
+    </div>
+    <div class="card"><form method="post" action="/playlists/{{ playlist.id }}/delete" data-confirm="The playlist and its notes are deleted for everyone it is shared with. The meetings in it are unchanged." data-confirm-title="Delete this playlist?" data-confirm-action="Delete playlist">
+      <button class="btn danger">Delete playlist</button></form></div>
+  </aside>{% endif %}
+</div>
+{% endblock %}

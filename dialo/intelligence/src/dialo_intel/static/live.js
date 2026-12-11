@@ -73,9 +73,11 @@
     if (text) { notice(text, { label: "Reload", run: function () { window.location.reload(); } }, "stopped"); }
   }
 
-  // What the person set inside a part, so a swap keeps it: open details, chosen options, ticks and scroll.
+  // What the person set inside a part, so a swap keeps it: open details, chosen options, ticks and scroll. A part
+  // scrolled to its end stays at its end, so a live transcript keeps showing the newest lines.
   function remember(region) {
-    var kept = { open: [], values: {}, scroll: region.scrollTop, self: region.tagName === "SELECT" ? region.value : null };
+    var kept = { open: [], values: {}, scroll: region.scrollTop, self: region.tagName === "SELECT" ? region.value : null,
+                 atEnd: region.scrollHeight - region.scrollTop - region.clientHeight < 80 };
     each("details", region, function (d) { kept.open.push(d.open); });
     each("select[id], input[type=checkbox][id]", region, function (f) { kept.values[f.id] = f.type === "checkbox" ? f.checked : f.value; });
     return kept;
@@ -91,7 +93,7 @@
       region.value = kept.self;
       if (region.value !== kept.self) { region.value = ""; }        // that choice is gone: show everyone
     }
-    region.scrollTop = kept.scroll;
+    region.scrollTop = kept.atEnd ? region.scrollHeight : kept.scroll;
   }
 
   function swap(fresh) {
@@ -102,7 +104,7 @@
       var next = fresh.querySelector('[data-live-region="' + name.replace(/[^\w-]/g, "") + '"]');
       if (!next || next.innerHTML === old.innerHTML) { return; }
       var active = document.activeElement;
-      if (active && active !== document.body && old.contains(active)) { return; }    // never under the cursor
+      if (active && active !== document.body && active !== old && old.contains(active)) { return; }  // never under the cursor
       var kept = remember(old);
       old.innerHTML = next.innerHTML;          // Dialo's own page, rendered and escaped by the server
       restore(old, kept);
@@ -143,9 +145,34 @@
     try { return new URL(response.url, window.location.href).pathname === "/login"; } catch (e) { return false; }
   }
 
+  // While the real-time transcript streams, each check asks the page's small state answer (data-live-sig-url) and
+  // fetches the page itself only when that differs from what the page was drawn with (data-live-sig).
+  var sig = marker.getAttribute("data-live-sig") || "", sigUrl = marker.getAttribute("data-live-sig-url") || "";
+  if (!/^\/meetings\/\d+\/live\/state$/.test(sigUrl)) { sigUrl = ""; }
+
   function poll() {
     if (stopped || inflight) { return; }
     if (document.hidden) { return; }                      // picked up again when the tab is shown
+    if (!sigUrl || !sig || document.body.getAttribute("data-live-stream") !== "on") { pollPage(); return; }
+    inflight = true;
+    fetch(sigUrl, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } })
+      .then(function (response) {
+        if (signedOut(response)) { stop("You've been signed out. Sign in again to keep this page up to date."); return null; }
+        if (response.status === 403 || response.status === 404) { stop("This page is no longer available to you."); return null; }
+        if (!response.ok) { throw new Error("HTTP " + response.status); }
+        return response.json();
+      })
+      .then(function (answer) {
+        inflight = false;
+        if (answer === null || stopped) { return; }
+        if (answer && answer.sig === sig) { failures = 0; schedule(every); return; }
+        pollPage();
+      })
+      .catch(function () { inflight = false; pollPage(); });          // the full page has its own retries
+  }
+
+  function pollPage() {
+    if (stopped || inflight) { return; }
     inflight = true;
     fetch(window.location.pathname, { credentials: "same-origin", cache: "no-store", headers: { Accept: "text/html" } })
       .then(function (response) {
@@ -167,6 +194,7 @@
           return;
         }
         swap(fresh);
+        sig = next.getAttribute("data-live-sig") || sig;
         if (!next.hasAttribute("data-live-poll")) { stopped = true; return; }     // nothing left that changes
         schedule(every);
       })
@@ -215,9 +243,9 @@
     note.textContent = "Couldn't save that. Try again.";
   }
 
-  function show(html, topic) {
-    var cover = document.getElementById("ln-cover");
-    var fresh = new DOMParser().parseFromString(html, "text/html").getElementById("ln-cover");
+  function show(html, topic, id) {
+    var cover = document.getElementById(id);
+    var fresh = new DOMParser().parseFromString(html, "text/html").getElementById(id);
     if (!cover || !fresh) { return; }
     var open = cover.querySelector("details.ln-hidden");
     var wasOpen = !!(open && open.open);
@@ -236,7 +264,8 @@
     var data = new FormData(form), button = event.submitter;
     if (button && button.name) { data.append(button.name, button.value); }
     var topic = String(data.get("topic") || "");
-    var cover = document.getElementById("ln-cover");
+    var box = form.closest("#ln-agenda, #ln-cover"), id = box ? box.id : "ln-cover";   // the agenda or Still to cover
+    var cover = document.getElementById(id);
     busy = true;
     if (button) { button.disabled = true; }
     fetch(form.getAttribute("action"), {
@@ -245,7 +274,7 @@
     }).then(function (response) {
       if (!response.ok) { throw new Error("HTTP " + response.status); }
       return response.text();
-    }).then(function (html) { show(html, topic); })
+    }).then(function (html) { show(html, topic, id); })
       .catch(function () {
         if (button) { button.disabled = false; }
         if (cover) { failed(cover); }

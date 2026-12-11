@@ -10,14 +10,17 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, tzinfo
 from html import escape
+from typing import Callable
 
 from dialo_intel.meeting_view import stored_title
 from dialo_intel.account_prep import Prep
 from dialo_intel.digest import build_digest
 from dialo_intel.email_layout import Frame, Section, layout, plain
+from dialo_intel.meeting_templates import type_notes
 from dialo_intel.models import StoredAnalysis
+from dialo_intel.user_tz import as_datetime
 
 KINDS = {"recap": "Post-meeting recap", "prep": "Pre-meeting notes", "customer": "Customer recap draft",
          "rep_weekly": "Weekly summary", "manager_weekly": "Manager digest", "leadership_weekly": "Leadership digest"}
@@ -86,11 +89,13 @@ def _email(kind: str, key: str, to, subject: str, heading: str, intro: str, sect
 def _recap_sections(s: StoredAnalysis) -> list[Section]:
     a = s.analysis
     stated = a.decision_process_summary.strip()
+    type_heading, type_answers = type_notes(a)       # the meeting type's own questions (Company context)
     return [
         Section("🤖 Recommended Action", chips=[(r.action, r.type) for r in a.recommended_actions], hide_empty=True),
         Section("📅 Summary", paragraphs=[a.summary]),
         Section("✅ Action Items", items=[f"{i.owner} - {i.task} - {i.due or 'no date'}" for i in a.action_items]),
         Section("🧭 Next Steps", items=a.next_steps, hide_empty=True),
+        Section(f"🗂 {type_heading}", items=type_answers, hide_empty=True),
         Section("👤 Prospect Info", items=a.prospect_info, hide_empty=True),
         Section("💼 Use Case", items=a.use_case, hide_empty=True),
         Section("⚠️ Competitors Mentioned", items=[f"{c.name} -> {c.context}" if c.context else c.name
@@ -107,9 +112,11 @@ def _recap_sections(s: StoredAnalysis) -> list[Section]:
     ]
 
 
-def recap_email(s: StoredAnalysis, rep_name: str, to, brand: Brand) -> Email:
+def recap_email(s: StoredAnalysis, rep_name: str, to, brand: Brand, zone: tzinfo | None = None) -> Email:
+    """`zone`: the reader's time zone for the meeting's date (UTC when None)."""
     a, title, link = s.analysis, _title(s), _link(brand, s)
-    started = s.meeting.started_at
+    started = as_datetime(s.meeting.started_at)
+    started = started.astimezone(zone) if started and zone else started
     meta = tuple(m for m in ((started.strftime("%d %b, %Y") if started else "", ""), (_minutes(s), ""),
                              ("View Recording and Summary", link)) if m[0])
     frame = Frame(band=f"✨ AI Summary: {title}", meta=meta,
@@ -148,15 +155,17 @@ def _prep_sections(brief: Prep) -> list[Section]:
     ]
 
 
-def prep_email(brief: Prep, row_id: int, when_text: str, join_url: str, to, brand: Brand, key: str) -> Email:
+def prep_email(brief: Prep, row_id: int, when_text: str, join_url: str, to, brand: Brand, key: str,
+               extra: tuple[Section, ...] = ()) -> Email:
+    """`extra`: sections after the brief's own (the company's recording notice)."""
     title = brief.title
     open_in_dialo = brand.url(f"/accounts/prep/{int(row_id)}")
     buttons = ((("Join Meeting", join_url),) if join_url else ()) + (("Open in Dialo", open_in_dialo),)
     frame = Frame(band="✨ Pre-meeting Notes by Dialo",
                   meta=((when_text, ""),) + ((("Join Meeting", join_url),) if join_url else ()),
                   buttons=buttons, footer=brand.footer())
-    return _email("prep", key, to, f"Your Upcoming Meeting : 📅 {title}", title, "", _prep_sections(brief), brand,
-                  frame=frame)
+    return _email("prep", key, to, f"Your Upcoming Meeting : 📅 {title}", title, "",
+                  _prep_sections(brief) + list(extra), brand, frame=frame)
 
 
 # ---- the weekly emails ---------------------------------------------------------------------------------
@@ -164,9 +173,15 @@ def _meeting_rows(analyses: list[StoredAnalysis]) -> list[tuple[str, ...]]:
     return [(_title(s), f"{s.analysis.lead_score.score}", s.analysis.sentiment.overall) for s in analyses]
 
 
+def _none_done(keys: list[str]) -> frozenset[str]:
+    return frozenset()
+
+
 def rep_weekly(analyses: list[StoredAnalysis], engine_user_id: int, name: str, to, brand: Brand,
-               now: datetime) -> Email:
-    digest = build_digest([s for s in analyses if s.meeting.owner_id == engine_user_id], now)
+               now: datetime, done_of: Callable[[list[str]], frozenset[str]] = _none_done) -> Email:
+    """`done_of` says which action keys people ticked off (`FollowUpStore.done_keys`): those items are not open."""
+    own = [s for s in analyses if s.meeting.owner_id == engine_user_id]
+    digest = build_digest(own, now, done=done_of(build_digest(own, now).action_keys()))
     at_risk = [f"{_title(s)}: {', '.join(r.flag for r in s.analysis.risk_flags[:2])}" for s in digest.meetings
                if s.analysis.risk_flags]
     sections = [

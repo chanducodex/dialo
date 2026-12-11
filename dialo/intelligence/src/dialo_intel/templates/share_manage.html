@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% from "_loader.html" import loader %}
-{% block title %}Share · {{ ref.title or ref.native_id }}{% endblock %}
+{% block title %}Share · {{ ref_title(ref) }}{% endblock %}
 {% block content %}
 <div class="pagehead">
   <div>
-    <a class="back" href="/meetings/{{ ref.meeting_id }}">&larr; {{ ref.title or "Meeting" }}</a>
+    <a class="back" href="/meetings/{{ ref.meeting_id }}">&larr; {{ ref_title(ref) }}</a>
     <h1>Share this meeting</h1>
     <p class="muted small">Colleagues you add can open the whole meeting in Dialo. Links show only the title, the date,
       the speaker timeline, the transcript and (if you allow it) the recording: never the AI notes, scores or invitees.</p>
@@ -27,7 +27,7 @@
       <tr><th>Person</th><th>Added</th><th></th></tr>
       {% for g in grants %}<tr>
         <td>{{ g.user.display_name if g.user else "Removed account" }}<br><span class="muted small">{{ g.user.email if g.user else "" }}</span></td>
-        <td class="small">{{ g.granted_at[:10] }}</td>
+        <td class="small">{{ g.granted_at|local('%d %b %Y') }}</td>
         <td><form method="post" action="/meetings/{{ ref.meeting_id }}/share/grant/{{ g.user_id }}/revoke" data-confirm="{{ g.user.display_name if g.user else 'This person' }} can no longer open this meeting. You can add them again later." data-confirm-title="Remove their access?" data-confirm-action="Remove access">
           <button class="linkbtn small">Remove</button></form></td>
       </tr>{% endfor %}
@@ -69,14 +69,14 @@
   {% if links %}<table>
     <tr><th>Link</th><th>Shows</th><th>Expires</th><th>Opened</th><th>Status</th><th></th></tr>
     {% for l in links %}{% set state = l.status(now) %}<tr>
-      <td class="small">#{{ l.id }} · made {{ l.created_at[:10] }}{% if l.is_clip %}<br><span class="pill">Clip {{ clock(l.clip_start * 1000) }}–{{ clock(l.clip_end * 1000) }}</span>{% endif %}</td>
+      <td class="small">#{{ l.id }} · made {{ l.created_at|local('%d %b %Y') }}{% if l.is_clip %}<br><span class="pill">Clip {{ clock(l.clip_start * 1000) }}–{{ clock(l.clip_end * 1000) }}</span>{% endif %}</td>
       <td class="small">{{ "Recording and transcript" if l.show_recording else "Transcript" }}{% if l.allow_download and not l.is_clip %} · downloads{% endif %}
         {% if l.has_password %} · password{% endif %}{% if l.restrict_to %}<br><span class="muted">Only {{ l.restrict_to|join(", ") }}</span>{% endif %}
         {% if l.is_clip and l.show_recording and state == 'active' %}<br>{% if l.clip_state == 'ready' %}<span class="muted">Clip ready</span>
         {% elif l.clip_state == 'preparing' %}<span class="muted">{{ loader("sm", "Preparing the clip…", text=True) }}</span>
         {% else %}<div class="banner err clip-error">The clip couldn't be cut: {{ l.clip_error or "Dialo has no record of cutting it." }} The link shows the transcript part only.</div>{% endif %}{% endif %}</td>
-      <td class="small">{{ l.expires_at[:10] }}</td>
-      <td class="small">{{ l.uses }} open{{ '' if l.uses == 1 else 's' }}{% if l.last_opened_at %}<br><span class="muted">last {{ l.last_opened_at[:16].replace('T', ' ') }} UTC</span>{% endif %}</td>
+      <td class="small">{{ l.expires_at|local('%d %b %Y') }}</td>
+      <td class="small">{{ l.uses }} open{{ '' if l.uses == 1 else 's' }}{% if l.last_opened_at %}<br><span class="muted">last {{ l.last_opened_at|local }}</span>{% endif %}</td>
       <td><span class="pill {{ 'good' if state == 'active' else '' }}">{{ state|capitalize }}</span></td>
       <td>{% if state == 'active' %}<form method="post" action="/meetings/{{ ref.meeting_id }}/share/link/{{ l.id }}/revoke" data-confirm="Anyone who has this link can no longer open the meeting. A turned-off link can't be turned on again; you would make a new one." data-confirm-title="Turn off this share link?" data-confirm-action="Turn off link">
         <button class="linkbtn small">Turn off</button></form>{% endif %}</td>

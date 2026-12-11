@@ -19,3 +19,16 @@
   if (side === "collapsed") { root.classList.add("side-collapsed"); }
   if (more === "open") { root.classList.add("more-open"); }
 })();
+
+// Times on Dialo's pages are printed in the reader's own time zone: tell the server which one this browser is in.
+(function () {
+  "use strict";
+  try {
+    var zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (!zone || zone.length > 64 || !/^[A-Za-z][A-Za-z0-9_+\-]*(\/[A-Za-z0-9_+\-]+){0,2}$/.test(zone)) { return; }
+    var current = (document.cookie.match(/(?:^|; )dialo_tz=([^;]*)/) || [])[1];
+    if (current && decodeURIComponent(current) === zone) { return; }
+    document.cookie = "dialo_tz=" + encodeURIComponent(zone) + "; Path=/; Max-Age=31536000; SameSite=Lax" +
+      (location.protocol === "https:" ? "; Secure" : "");
+  } catch (e) { /* no Intl or no cookies: the server's zone is used */ }
+})();

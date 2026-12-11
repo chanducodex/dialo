@@ -1,0 +1,18 @@
+{# Profile: the person's time zone (web_time_zone.py); static/time-zone.js fills the list of zone names (included in profile.html) #}
+<div class="card" id="time-zone">
+  <h2>Time zone</h2>
+  <p class="muted small">Routines, weekly emails and due dates use your time zone.
+    {% if user.time_zone_chosen %}You chose <strong>{{ user.time_zone }}</strong>.
+    {% elif user.time_zone %}Dialo follows your browser: <strong>{{ user.time_zone }}</strong>.
+    {% else %}Dialo will use your browser's time zone once it has seen it.{% endif %}</p>
+  <form method="post" action="/profile/time-zone" class="row time-zone-form">
+    <input type="text" name="zone" list="time-zone-names" maxlength="64" value="{{ user.time_zone }}" placeholder="Asia/Kolkata" aria-label="Time zone" autocomplete="off">
+    <datalist id="time-zone-names" data-time-zones></datalist>
+    <button class="btn ghost">Use this time zone</button>
+  </form>
+  {% if user.time_zone_chosen %}<form method="post" action="/profile/time-zone" class="row">
+    <input type="hidden" name="automatic" value="on">
+    <button class="linkbtn small">Follow my browser's time zone instead</button>
+  </form>{% endif %}
+</div>
+<script src="/static/time-zone.js?v={{ asset_v }}" defer></script>

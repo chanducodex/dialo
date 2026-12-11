@@ -52,10 +52,10 @@ def test_nothing_in_an_answer_becomes_markup_dialo_did_not_write(text):
         assert tag not in html, (text, html)
 
 
-def test_links_go_only_to_the_web_or_to_dialo_itself():
+def test_only_links_to_dialo_itself_open_and_other_sites_show_their_domain():
     html = str(answer_html("[deck](https://acme.example/deck) and [the call](/meetings/6?t=4) but [x](javascript:alert(1)) "
                            "or [y](//evil.example/a)"))
-    assert '<a href="https://acme.example/deck" rel="noopener noreferrer" target="_blank">deck</a>' in html
+    assert "deck (acme.example) and" in html and 'href="https://' not in html
     assert '<a href="/meetings/6?t=4">the call</a>' in html
     assert "but x or y" in html and "javascript" not in html and "evil" not in html     # the link is dropped, its words stay
 

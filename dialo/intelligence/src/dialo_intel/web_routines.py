@@ -17,12 +17,14 @@ from dialo_intel.config import Settings
 from dialo_intel.email_layout import Section, layout, plain
 from dialo_intel.email_log import EmailLog
 from dialo_intel.engine_client import parse_time
-from dialo_intel.mailer import GraphMailer, MailError, MailUncertain, load_mail_config
+from dialo_intel.mailer import MailError, MailUncertain, load_mail_config, make_mailer
 from dialo_intel.notify import Email
 from dialo_intel.routines import (CADENCES, SCOPES, TEMPLATES, WEEKDAYS, RoutineRunner, clean_spec, next_run,
                                   schedule_text)
 from dialo_intel.routines_store import RoutineStore
 from dialo_intel.service import DialoService
+from dialo_intel.untrusted_links import for_email
+from dialo_intel.user_tz import request_zone
 from dialo_intel.web_common import Pages, current_user, go
 from dialo_intel.web_meeting_tools import ASK_BUSY, ASK_GATE
 from dialo_intel.web_meetings import MeetingAccess
@@ -33,8 +35,9 @@ NO_ROUTINE = "That routine doesn't exist, or it isn't yours."
 
 def routine_email(routine, run, to: str, base_url: str) -> Email:
     answer = run.answer or {}
-    sources = [f'{c.get("label") or c.get("where", "")}: "{c.get("quote", "")}"' for c in answer.get("citations") or []]
-    sections = [Section("Answer", paragraphs=[answer.get("answer") or ""]), Section("Sources", items=sources)]
+    sources = [for_email(f'{c.get("label") or c.get("where", "")}: "{c.get("quote", "")}"')
+               for c in answer.get("citations") or []]                  # Claude's words: no query strings
+    sections = [Section("Answer", paragraphs=[for_email(answer.get("answer") or "")]), Section("Sources", items=sources)]
     heading, intro = routine.spec.name, f"{schedule_text(routine.spec)} · your question: {routine.spec.question}"
     button = ("Open in Dialo", f"{base_url.rstrip('/')}/routines?id={int(routine.id)}")
     return Email("routine", f"routine:{routine.id}:{run.id}", (to,), f"Dialo: {routine.spec.name}",
@@ -42,12 +45,12 @@ def routine_email(routine, run, to: str, base_url: str) -> Email:
 
 
 def mail_delivery(settings: Settings, email_log: EmailLog | None = None, mailer=None):
-    """Emails one routine result to its owner, once; None when Microsoft 365 mail isn't set up."""
+    """Emails one routine result to its owner, once; None when mail isn't set up."""
     if mailer is None:
         config = load_mail_config()
         if not config.configured:
             return None
-        mailer = GraphMailer(config)
+        mailer = make_mailer(config)
     sent_log = email_log or EmailLog(settings.data_dir / "dialo.db")
     base = os.environ.get("DIALO_PUBLIC_URL", "").strip() or f"http://dialo.localhost:{settings.port}"
 
@@ -96,7 +99,7 @@ def routines_router(service: DialoService, accounts: Accounts, settings: Setting
                     runs=store.runs(user.id, chosen.id) if chosen else [], editing=store.routine(user.id, edit),
                     draft=draft, templates=TEMPLATES, scopes=SCOPES, cadences=CADENCES, weekdays=WEEKDAYS,
                     schedule_text=schedule_text, can_team=user.can("team.read"), can_email=runner.deliver is not None,
-                    when=parse_time)
+                    when=parse_time, zone_name=str(request_zone(request)))
 
     @router.post("")
     def create(request: Request, name: str = Form(""), question: str = Form(""), scope: str = Form("mine"),
@@ -106,7 +109,8 @@ def routines_router(service: DialoService, accounts: Accounts, settings: Setting
                                        weekday=weekday, at=at, email=email))
         if isinstance(spec, str):
             return go("/routines", error=spec)
-        made = store.add(current_user(request).id, spec, next_run(spec, datetime.now(timezone.utc)).isoformat())
+        made = store.add(current_user(request).id, spec,
+                         next_run(spec, datetime.now(timezone.utc), request_zone(request)).isoformat())
         if made is None:
             return go("/routines", error="You can have at most 20 routines.")
         return go(f"/routines/{made.id}", message=f"Saved. It runs {schedule_text(spec).lower()}.")
@@ -124,7 +128,7 @@ def routines_router(service: DialoService, accounts: Accounts, settings: Setting
         if isinstance(spec, str):
             return go(f"/routines/{routine_id}", error=spec)
         if not store.update(current_user(request).id, routine_id, spec,
-                            next_run(spec, datetime.now(timezone.utc)).isoformat()):
+                            next_run(spec, datetime.now(timezone.utc), request_zone(request)).isoformat()):
             return go("/routines", error=NO_ROUTINE)
         return go(f"/routines/{routine_id}", message="Saved.")
 
@@ -135,7 +139,8 @@ def routines_router(service: DialoService, accounts: Accounts, settings: Setting
         if found is None:
             return go("/routines", error=NO_ROUTINE)
         on = not found.enabled
-        store.set_enabled(user.id, routine_id, on, next_run(found.spec, datetime.now(timezone.utc)).isoformat() if on else None)
+        resume = next_run(found.spec, datetime.now(timezone.utc), request_zone(request)).isoformat() if on else None
+        store.set_enabled(user.id, routine_id, on, resume)
         return go(f"/routines/{routine_id}", message="Turned on." if on else "Paused: it won't run until you turn it on.")
 
     @router.post("/{routine_id}/run")

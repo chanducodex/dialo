@@ -44,6 +44,7 @@ class Frame:
     band: str = ""
     meta: tuple[tuple[str, str], ...] = ()               # (text, link or "")
     highlight: str = ""
+    callout: str = ""                                    # one large line to read at a glance, such as a sign-in code
     buttons: tuple[tuple[str, str], ...] = ()
     footer: tuple[tuple[str, str], ...] = ()             # (text, link or "")
 
@@ -115,13 +116,17 @@ def layout(heading: str, intro: str, sections: list[Section], logo_url: str = ""
     meta_html = f"<p style=\"{FONT}font-size:13px;color:{GREY};margin:6px 0 0\">{meta}</p>" if meta else ""
     highlight = (f"<p style=\"{FONT}font-size:14px;color:{INK};margin:10px 0 0\"><strong>{escape(frame.highlight)}"
                  f"</strong></p>") if frame.highlight else ""
+    callout_html = (f"<div style=\"font-family:Consolas,Menlo,'Courier New',monospace;font-size:34px;font-weight:700;"
+                    f"letter-spacing:8px;color:{MAROON};background:{SOFT};border:1px solid {LINE};border-radius:10px;"
+                    f"padding:16px 12px;margin:20px 0 4px;text-align:center\">{escape(frame.callout)}</div>"
+                    ) if frame.callout else ""
     intro_html = f"<p style=\"{FONT}font-size:13px;color:{GREY};margin:0\">{escape(intro)}</p>" if intro else ""
     footer = " · ".join(_link(text, href, GREY) for text, href in frame.footer)
     return (f"<div style=\"background:{SOFT};padding:24px 12px\"><table role=\"presentation\" cellpadding=\"0\" "
             f"cellspacing=\"0\" width=\"100%\" style=\"max-width:640px;margin:0 auto;background:#ffffff;"
             f"border-radius:12px;border:1px solid {LINE}\"><tr><td style=\"padding:24px 28px\">{brand}{band}"
             f"<h1 style=\"{FONT}font-size:20px;color:{INK};margin:18px 0 4px\">{escape(heading)}</h1>"
-            f"{intro_html}{meta_html}{highlight}" + "".join(_section_html(s) for s in sections) + _buttons(frame.buttons) +
+            f"{intro_html}{meta_html}{highlight}{callout_html}" + "".join(_section_html(s) for s in sections) + _buttons(frame.buttons) +
             f"<p style=\"{FONT}font-size:11px;color:{GREY};margin:28px 0 0\">Sent by Dialo by Atlas Systems. "
             f"{footer or 'Change what you receive under Emails in Dialo.'}</p></td></tr></table></div>")
 
@@ -130,7 +135,7 @@ def plain(heading: str, intro: str, sections: list[Section], button: tuple[str, 
           frame: Frame | None = None) -> str:
     frame = frame or Frame(buttons=(button,) if button else ())
     out = [line for line in (frame.band, heading, intro,
-                             " · ".join(f"{t} ({h})" if h else t for t, h in frame.meta), frame.highlight) if line]
+                             " · ".join(f"{t} ({h})" if h else t for t, h in frame.meta), frame.highlight, frame.callout) if line]
     out.append("")
     for s in sections:
         if s.empty and s.hide_empty:

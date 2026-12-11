@@ -14,6 +14,11 @@
     An admin can change it on Users.</p>
   <p class="small" style="margin:12px 0 0"><a href="/account/password">Change password</a> · <a href="/emails#preferences">Choose which emails you receive</a></p>
 </div>
+{% include "_time_zone.html" %}
+{% include "_live_call.html" %}
+{% include "_teams_channel.html" %}
+
+{% if sessions is defined %}{% include "_sessions.html" %}{% endif %}
 
 <h2 class="fold-group">For developers</h2>
 <h2 class="sr-only">Webhook</h2>
@@ -44,7 +49,7 @@
   {% if deliveries %}<table class="deliveries">
     <tr><th>When</th><th>Event</th><th>Outcome</th><th>Response</th><th>Try</th><th>Meeting</th></tr>
     {% for d in deliveries %}<tr>
-      <td class="small nowrap">{{ (d.created_at or '')[:16].replace('T', ' ') }}</td>
+      <td class="small nowrap">{{ d.created_at|local(missing='') }}</td>
       <td class="small"><code>{{ d.event_type or '—' }}</code></td>
       <td><span class="pill {{ tones.get(d.outcome, '') }}">{{ d.outcome or 'unknown' }}</span></td>
       <td class="small">{{ d.status_code if d.status_code is not none else '—' }}</td>
@@ -73,9 +78,9 @@
   {% if keys %}<table style="margin-top:12px"><tr><th>Name</th><th>Can</th><th>Created</th><th>Last used</th><th>Expires</th><th></th></tr>
     {% for k in keys %}<tr><td>{{ k.name[key_prefix|length:] }}</td>
       <td class="small">{{ (k.scopes or [])|join(', ') or '—' }}</td>
-      <td class="small">{{ (k.created_at or '')[:16].replace('T', ' ') }}</td>
-      <td class="small">{{ (k.last_used_at or 'never')[:16].replace('T', ' ') }}</td>
-      <td class="small">{{ (k.expires_at or 'never')[:10] }}</td>
+      <td class="small">{{ k.created_at|local(missing='') }}</td>
+      <td class="small">{{ k.last_used_at|local(missing='never') }}</td>
+      <td class="small">{{ k.expires_at|local('%d %b %Y', 'never') }}</td>
       <td><form method="post" action="/profile/keys/{{ k.id }}/revoke" data-confirm="“{{ k.name[key_prefix|length:] }}” stops working at once. Anything still using it will be refused. This can't be undone." data-confirm-title="Revoke this API key?" data-confirm-action="Revoke key"><button class="linkbtn">Revoke</button></form></td></tr>{% endfor %}
   </table>{% else %}<p class="muted small" style="margin:10px 0 0">No API keys.</p>{% endif %}
   </div>

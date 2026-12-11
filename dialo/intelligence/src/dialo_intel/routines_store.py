@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from dialo_intel.db import connect
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS routines (
     id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, name TEXT NOT NULL, question TEXT NOT NULL,
@@ -36,7 +38,7 @@ class Spec:
     account: str                  # the account's domain when scope is "account"
     cadence: str                  # daily | weekly
     weekday: int                  # 0 = Monday (weekly only)
-    at: str                       # HH:MM, this machine's local time
+    at: str                       # HH:MM, in the owner's time zone
     email: bool
 
 
@@ -77,7 +79,7 @@ class RoutineStore:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
+        self._db = connect(path)
         with self._lock, self._db:
             self._db.executescript(SCHEMA)
 

@@ -141,7 +141,8 @@
       });
     });
     var wanted = (window.location.hash || "").slice(1);
-    if (!showTab(wanted)) { showTab(tabs[0].getAttribute("data-tab")); }
+    var first = tabs.filter(function (t) { return t.hasAttribute("data-tab-default"); })[0] || tabs[0];   // e.g. a live call's transcript
+    if (!showTab(wanted)) { showTab(first.getAttribute("data-tab")); }
     window.addEventListener("hashchange", function () { showTab((window.location.hash || "").slice(1)); });
     $(".tabs").forEach(edgeHints);
   }

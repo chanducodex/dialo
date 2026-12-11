@@ -1,13 +1,18 @@
 """Each person's follow-up email template: the tone, opening, sign-off and must-haves Claude writes their
-customer follow-up drafts in. Keyed by the engine account, because that is what a meeting knows."""
+customer follow-up drafts in. Keyed by the engine account, because that is what a meeting knows.
+
+Beside it: which action items people ticked off, and which meetings' customer follow-ups the rep marked as sent
+(or dismissed)."""
 from __future__ import annotations
 
 import re
-import sqlite3
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+
+from dialo_intel.db import connect
+from dialo_intel.engine_client import parse_time
 
 TONES = {"warm": "Warm and friendly", "formal": "Formal", "brief": "Brief and to the point",
          "consultative": "Consultative (lead with their goals)"}
@@ -23,10 +28,24 @@ DONE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS action_items_done (
     item_key TEXT PRIMARY KEY, done_by INTEGER NOT NULL, done_at TEXT NOT NULL);
 """
+# The rep's word on a meeting's customer follow-up: they sent it from their own mail app, or don't need to. Dialo
+# never sends it itself; Home stops nudging about a follow-up with either mark.
+SENT, DISMISSED = "sent", "dismissed"
+SENT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS followups_sent (
+    meeting_id INTEGER PRIMARY KEY, state TEXT NOT NULL, user_id INTEGER NOT NULL, marked_at TEXT NOT NULL);
+"""
 
 
 class StyleError(ValueError):
     """A template that can't be saved; the message says what to fix."""
+
+
+@dataclass(frozen=True)
+class FollowUpMark:
+    state: str                     # SENT or DISMISSED
+    user_id: int
+    at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -81,9 +100,9 @@ class FollowUpStore:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(str(path), check_same_thread=False, timeout=10)
+        self._db = connect(path)
         with self._lock, self._db:
-            self._db.executescript(SCHEMA + DONE_SCHEMA)
+            self._db.executescript(SCHEMA + DONE_SCHEMA + SENT_SCHEMA)
 
     def get(self, engine_user_id: int | None) -> FollowUpStyle | None:
         if engine_user_id is None:
@@ -123,3 +142,35 @@ class FollowUpStore:
                                  (str(item_key), int(engine_user_id), datetime.now(timezone.utc).isoformat()))
             else:
                 self._db.execute("DELETE FROM action_items_done WHERE item_key = ?", (str(item_key),))
+
+    # ---- the customer follow-up: sent from the rep's own mail app, or dismissed ----------------------------------
+    def mark_follow_up(self, meeting_id: int, state: str, user_id: int) -> None:
+        if state not in (SENT, DISMISSED):
+            raise ValueError(f"unknown follow-up state {state!r}")
+        with self._lock, self._db:
+            self._db.execute("INSERT OR REPLACE INTO followups_sent VALUES (?, ?, ?, ?)",
+                             (int(meeting_id), state, int(user_id), datetime.now(timezone.utc).isoformat()))
+
+    def clear_follow_up(self, meeting_id: int) -> None:
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM followups_sent WHERE meeting_id = ?", (int(meeting_id),))
+
+    def follow_up_mark(self, meeting_id: int) -> FollowUpMark | None:
+        with self._lock:
+            row = self._db.execute("SELECT state, user_id, marked_at FROM followups_sent WHERE meeting_id = ?",
+                                   (int(meeting_id),)).fetchone()
+        return FollowUpMark(row[0], int(row[1]), parse_time(row[2])) if row else None
+
+    def settled_follow_ups(self, meeting_ids) -> frozenset[int]:
+        """Which of these meetings' follow-ups were marked sent or dismissed."""
+        asked = sorted({int(i) for i in meeting_ids if i is not None})
+        if not asked:
+            return frozenset()
+        with self._lock:
+            rows = self._db.execute(f"SELECT meeting_id FROM followups_sent WHERE meeting_id IN "
+                                    f"({','.join('?' * len(asked))})", asked).fetchall()
+        return frozenset(int(r[0]) for r in rows)
+
+    def forget_meeting(self, meeting_id: int) -> None:
+        """A deleted meeting's follow-up mark goes with it."""
+        self.clear_follow_up(meeting_id)

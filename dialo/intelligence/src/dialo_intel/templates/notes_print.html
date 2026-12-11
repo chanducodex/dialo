@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+{#- A meeting's notes on one clean page, for printing or saving as PDF from the browser (web_notes_export.py).
+    `notes` is a notes_export.NotesExport. No app frame, no inline script or style. -#}
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ notes.title }} · Notes</title>
+  <link rel="stylesheet" href="/static/notes-print.css?v={{ asset_v }}">
+  <script src="/static/notes-print.js?v={{ asset_v }}" defer></script>
+</head>
+<body>
+<main class="notes-print">
+  <div class="print-bar">
+    <a href="/meetings/{{ meeting_id }}">&larr; Back to the meeting</a>
+    <button type="button" data-print>Print or save as PDF</button>
+  </div>
+  <header>
+    <p class="brand">Dialo meeting notes</p>
+    <h1>{{ notes.title }}</h1>
+    <p class="meta">{{ notes.when }}{% if notes.meeting_type %} · {{ notes.meeting_type }}{% endif %}</p>
+  </header>
+  <section>
+    <h2>Summary</h2>
+    <p class="summary">{{ notes.summary }}</p>
+    {% if notes.summary_note %}<p class="edited">{{ notes.summary_note }}</p>{% endif %}
+  </section>
+  {% if notes.key_points %}<section><h2>Key points</h2><ul>{% for k in notes.key_points %}<li>{{ k }}</li>{% endfor %}</ul></section>{% endif %}
+  {% if notes.decisions %}<section><h2>Decisions</h2><ul>{% for d in notes.decisions %}<li>{{ d }}</li>{% endfor %}</ul></section>{% endif %}
+  {% if notes.items %}<section><h2>Action items</h2>
+    <table><thead><tr><th>Done</th><th>Task</th><th>Owner</th><th>Due</th></tr></thead><tbody>
+    {% for i in notes.items %}<tr class="{{ 'done' if i.done }}"><td>{{ "Yes" if i.done else "" }}</td>
+      <td>{{ i.task }}{% if i.note %}<span class="edited">{{ i.note }}</span>{% endif %}</td><td>{{ i.owner }}</td><td>{{ i.due or "—" }}</td></tr>{% endfor %}
+    </tbody></table></section>{% endif %}
+  {% if notes.next_steps %}<section><h2>Next steps</h2><ul>{% for s in notes.next_steps %}<li>{{ s }}</li>{% endfor %}</ul></section>{% endif %}
+  {% if notes.risks %}<section><h2>Risks</h2><ul>{% for r in notes.risks %}<li>{{ r }}</li>{% endfor %}</ul></section>{% endif %}
+  <footer>{{ notes.footer }}</footer>
+</main>
+</body>
+</html>

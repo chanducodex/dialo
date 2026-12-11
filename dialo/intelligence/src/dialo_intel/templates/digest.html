@@ -9,8 +9,8 @@
 {% with week_scope=("team" if team else "mine"), week_short=false %}{% include "_week_story.html" %}{% endwith %}
 <div class="grid">
   <div class="card"><h2>Hottest deals</h2>
-    {% for s in digest.hottest %}<p style="margin:0 0 8px"><span class="pill {{ 'hot' if s.analysis.lead_score.score >= 70 else '' }}">{{ s.analysis.lead_score.score }}</span>
-      {% if s.meeting.meeting_id is not none %}<a href="/meetings/{{ s.meeting.meeting_id }}">{{ s.meeting.title or s.meeting.native_id }}</a>{% else %}{{ s.meeting.title or s.meeting.native_id }}{% endif %} <span class="muted small">{{ s.analysis.meeting_type }}</span></p>
+    {% for s in digest.hottest %}<p style="margin:0 0 8px"><span class="pill {{ score_tone(s.analysis.lead_score.score) }}">{{ s.analysis.lead_score.score }}</span>
+      {% if s.meeting.meeting_id is not none %}<a href="/meetings/{{ s.meeting.meeting_id }}">{{ meeting_title(s) }}</a>{% else %}{{ meeting_title(s) }}{% endif %} <span class="muted small">{{ s.analysis.meeting_type }}</span></p>
     {% else %}<p class="muted">No meetings this week.</p>{% endfor %}</div>
   <div class="card"><h2>Top risks</h2>
     {% for risk, count in digest.top_risks %}<p style="margin:0 0 8px"><span class="pill bad">{{ risk }}</span> × {{ count }}</p>
@@ -19,10 +19,16 @@
 <div class="card"><h2>Open action items</h2>
   {% for g in groups %}<details class="owner-group{{ ' mine' if g.mine }}"{% if g.mine or g.overdue or loop.index <= 3 %} open{% endif %}>
     <summary><strong>{{ g.owner }}{% if g.mine %} (you){% endif %}</strong> <span class="muted small">{{ g.rows|length }} open</span>{% if g.overdue %} <span class="pill bad">{{ g.overdue }} overdue</span>{% endif %}</summary>
-    <table><tr><th>Task</th><th>Due</th><th>Meeting</th></tr>
-    {% for r in g.rows %}{% set s = r.stored %}<tr{% if r.overdue %} class="overdue"{% endif %}><td>{{ r.item.task }}</td>
+    <table class="notes-items"><tr>{% if action_item_key is defined %}<th>Done</th>{% endif %}<th>Task</th><th>Due</th><th>Meeting</th></tr>
+    {% for r in g.rows %}{% set s = r.stored %}<tr{% if r.overdue %} class="overdue"{% endif %}>
+      {%- if action_item_key is defined %}<td>{% if s.meeting.meeting_id is not none %}<form method="post" action="/actions/{{ action_item_key(s, r.item) }}/done" data-tick>
+        <input type="hidden" name="meeting" value="{{ s.meeting.meeting_id }}"><input type="hidden" name="next" value="/digest{{ '?scope=team' if team }}">
+        <input type="checkbox" name="done" value="1" aria-label="Done: {{ r.item.task }}">
+        <noscript><button class="btn small" type="submit">Save</button></noscript></form>{% endif %}</td>{% endif %}<td>{{ r.item.task }}</td>
       <td>{{ r.item.due or "—" }}{% if r.overdue %} <span class="pill bad">overdue</span>{% endif %}</td>
-      <td>{% if s.meeting.meeting_id is not none %}<a href="/meetings/{{ s.meeting.meeting_id }}">{{ s.meeting.title or s.meeting.native_id }}</a>{% else %}{{ s.meeting.title or s.meeting.native_id }}{% endif %}</td></tr>{% endfor %}
+      <td>{% if s.meeting.meeting_id is not none %}<a href="/meetings/{{ s.meeting.meeting_id }}">{{ meeting_title(s) }}</a>{% else %}{{ meeting_title(s) }}{% endif %}</td></tr>{% endfor %}
     </table></details>
   {% else %}<p class="muted">Nothing open.</p>{% endfor %}</div>
+<link rel="stylesheet" href="/static/notes-edit.css?v={{ asset_v }}">
+<script src="/static/action-items.js?v={{ asset_v }}" defer></script>
 {% endblock %}

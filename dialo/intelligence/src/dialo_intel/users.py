@@ -13,6 +13,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from dialo_intel import audit_log
+from dialo_intel.db import connect
+
 ROLES = ("admin", "manager", "member")
 ROLE_LABELS = {"admin": "Admin", "manager": "Manager", "member": "Member"}
 PERMISSIONS = {
@@ -21,7 +24,8 @@ PERMISSIONS = {
     "admin": frozenset({"meetings.own", "calendar.own", "team.read", "users.manage", "hubspot.setup"}),
 }
 USER_FIELDS = ("id", "email", "name", "role", "active", "engine_user_id", "engine_key", "engine_key_id",
-               "created_at", "last_login_at", "vouched", "entra_oid")
+               "created_at", "last_login_at", "vouched", "entra_oid", "must_change_password", "time_zone",
+               "time_zone_chosen")
 UPDATABLE = frozenset({"name", "role", "active", "engine_key", "engine_key_id", "last_login_at", "vouched"})
 MIGRATIONS = (("vouched", "ALTER TABLE users ADD COLUMN vouched INTEGER NOT NULL DEFAULT 0"),
               ("entra_oid", "ALTER TABLE users ADD COLUMN entra_oid TEXT"),
@@ -29,7 +33,18 @@ MIGRATIONS = (("vouched", "ALTER TABLE users ADD COLUMN vouched INTEGER NOT NULL
               ("password_verified", "ALTER TABLE users ADD COLUMN password_verified INTEGER NOT NULL DEFAULT 0"),
               # passwords already there: admin-added people set theirs with an admin's link (the first admin with
               # the setup code); everyone else typed theirs at an open sign-up that never reached their mailbox
-              ("password_verified", "UPDATE users SET password_verified = 1 WHERE vouched = 1"))
+              ("password_verified", "UPDATE users SET password_verified = 1 WHERE vouched = 1"),
+              # set for a password somebody else knows (a temporary one): the person must choose their own first
+              ("must_change_password", "ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0"),
+              # the person's IANA zone, from their browser, or chosen on Profile (then the browser no longer changes it)
+              ("time_zone", "ALTER TABLE users ADD COLUMN time_zone TEXT NOT NULL DEFAULT ''"),
+              ("time_zone_chosen", "ALTER TABLE users ADD COLUMN time_zone_chosen INTEGER NOT NULL DEFAULT 0"))
+# how a session was started: "password", "code", "microsoft" or "link" (the last three just proved the mailbox)
+SESSION_MIGRATIONS = (("method", "ALTER TABLE sessions ADD COLUMN method TEXT NOT NULL DEFAULT 'password'"),
+                      # when the session was last used: an idle session ends (NULL: not seen since this existed)
+                      ("last_seen", "ALTER TABLE sessions ADD COLUMN last_seen TEXT"))
+SEEN_EVERY = timedelta(minutes=5)      # last_seen is written at most this often per session
+PROVEN_METHODS = frozenset({"code", "microsoft", "link"})
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -88,6 +103,9 @@ class User:
     last_login_at: str | None
     vouched: bool = False         # an admin added this address (or it's the first admin): its invites count
     entra_oid: str | None = None  # the Microsoft account this person signs in with, once they have
+    must_change_password: bool = False   # their password is a temporary one: they choose their own before anything else
+    time_zone: str = ""           # IANA name ("Asia/Kolkata"); "" until their browser reports one
+    time_zone_chosen: bool = False   # set on Profile: their browser's zone no longer replaces it
 
     @property
     def display_name(self) -> str:
@@ -105,22 +123,29 @@ def _user(row: tuple | None) -> User | None:
     if row is None:
         return None
     values = dict(zip(USER_FIELDS, row))
-    return User(**{**values, "active": bool(values["active"]), "vouched": bool(values["vouched"])})
+    return User(**{**values, "active": bool(values["active"]), "vouched": bool(values["vouched"]),
+                      "must_change_password": bool(values["must_change_password"]),
+                      "time_zone": values["time_zone"] or "", "time_zone_chosen": bool(values["time_zone_chosen"])})
 
 
 class UserStore:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(path, check_same_thread=False, timeout=10)
+        self._db = connect(path)
         self._db.executescript(SCHEMA)
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(users)")}
         with self._db:
             for column, statement in MIGRATIONS:
                 if column not in columns:
                     self._db.execute(statement)
+            session_columns = {row[1] for row in self._db.execute("PRAGMA table_info(sessions)")}
+            for column, statement in SESSION_MIGRATIONS:
+                if column not in session_columns:
+                    self._db.execute(statement)
             self._db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_entra_oid ON users (entra_oid) "
                              "WHERE entra_oid IS NOT NULL")
+        audit_log.migrate(self._db)          # the audit log's account and meeting ids, indexes and append-only triggers
 
     def _one(self, sql: str, params: tuple = ()) -> tuple | None:
         with self._lock:
@@ -182,6 +207,23 @@ class UserStore:
             self._db.execute("UPDATE users SET password_hash = NULL, password_verified = 0 WHERE id = ?",
                              (int(user_id),))
 
+    def set_must_change_password(self, user_id: int, required: bool) -> None:
+        with self._lock, self._db:
+            self._db.execute("UPDATE users SET must_change_password = ? WHERE id = ?", (int(required), int(user_id)))
+
+    def set_time_zone(self, user_id: int, zone: str, chosen: bool) -> None:
+        """Save the person's zone (an IANA name the caller has checked); `chosen` when they picked it on Profile."""
+        with self._lock, self._db:
+            self._db.execute("UPDATE users SET time_zone = ?, time_zone_chosen = ? WHERE id = ?",
+                             (zone, int(chosen), int(user_id)))
+
+    def remember_browser_zone(self, user_id: int, zone: str) -> None:
+        """Save the zone the person's browser reported (a checked IANA name), unless they chose one on Profile: the
+        check is part of the update, so a request that loaded them before they chose never undoes the choice."""
+        with self._lock, self._db:
+            self._db.execute("UPDATE users SET time_zone = ? WHERE id = ? AND time_zone_chosen = 0",
+                             (zone, int(user_id)))
+
     def has_password(self, user_id: int) -> bool:
         return self.password_hash(user_id) is not None
 
@@ -235,22 +277,50 @@ class UserStore:
             "(SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1) > 1)", (int(user_id),))
 
     # ---- sessions ----------------------------------------------------------------------------
-    def create_session(self, user_id: int, ttl: timedelta) -> str:
+    def create_session(self, user_id: int, ttl: timedelta, method: str = "password") -> str:
         token, now = secrets.token_urlsafe(32), _now()
         with self._lock, self._db:
             self._db.execute("DELETE FROM sessions WHERE expires_at < ?", (now.isoformat(),))
-            self._db.execute("INSERT INTO sessions VALUES (?, ?, ?, ?)",
-                             (_hash(token), int(user_id), now.isoformat(), (now + ttl).isoformat()))
+            self._db.execute("INSERT INTO sessions (token_hash, user_id, created_at, expires_at, method, last_seen) "
+                             "VALUES (?, ?, ?, ?, ?, ?)",
+                             (_hash(token), int(user_id), now.isoformat(), (now + ttl).isoformat(), method,
+                              now.isoformat()))
         return token
 
-    def session_user(self, token: str) -> User | None:
+    def session_method(self, token: str) -> str | None:
+        """How this session was started (see PROVEN_METHODS); None when there is no such session."""
+        row = self._one("SELECT method FROM sessions WHERE token_hash = ?", (_hash(token),)) if token else None
+        return row[0] if row else None
+
+    def session_user(self, token: str, idle: timedelta | None = None, now: datetime | None = None) -> User | None:
+        """The active person signed in with this session. With `idle`, a session unused for longer ends (and is
+        deleted); using it keeps it alive (last_seen is refreshed, at most every SEEN_EVERY)."""
         if not token or len(token) > 200:
             return None
-        row = self._one("SELECT user_id, expires_at FROM sessions WHERE token_hash = ?", (_hash(token),))
-        if row is None or datetime.fromisoformat(row[1]) <= _now():
+        now = now or _now()
+        row = self._one("SELECT user_id, expires_at, last_seen FROM sessions WHERE token_hash = ?", (_hash(token),))
+        if row is None or datetime.fromisoformat(row[1]) <= now:
             return None
+        seen = datetime.fromisoformat(row[2]) if row[2] else None
+        if idle is not None and seen is not None and now - seen > idle:
+            self.delete_session(token)
+            return None
+        if seen is None or now - seen >= SEEN_EVERY:
+            with self._lock, self._db:
+                self._db.execute("UPDATE sessions SET last_seen = ? WHERE token_hash = ?", (now.isoformat(), _hash(token)))
         user = self.by_id(row[0])
         return user if user is not None and user.active else None
+
+    def sessions_of(self, user_id: int) -> list[dict]:
+        """This person's unexpired sessions, newest first: {key, method, created_at, last_seen} (key: the stored
+        hash, so a caller can tell which one is the browser asking)."""
+        rows = self._all("SELECT token_hash, method, created_at, last_seen FROM sessions WHERE user_id = ? "
+                         "AND expires_at > ? ORDER BY created_at DESC", (int(user_id), _now().isoformat()))
+        return [dict(zip(("key", "method", "created_at", "last_seen"), r)) for r in rows]
+
+    @staticmethod
+    def session_key(token: str) -> str:
+        return _hash(token) if token else ""
 
     def delete_session(self, token: str) -> None:
         with self._lock, self._db:
@@ -262,12 +332,37 @@ class UserStore:
             self._db.execute("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?",
                              (int(user_id), _hash(keep) if keep else ""))
 
-    # ---- audit -------------------------------------------------------------------------------
-    def log(self, actor: str, action: str, target: str, detail: str = "") -> None:
+    # ---- audit (audit_log.py: ids and action names only, append-only, kept over a year) -------
+    _audit_pruned_on: str = ""        # the day this process last pruned the audit log
+
+    def log(self, actor: str, action: str, target: str, detail: str = "", *, meeting_id: int | None = None,
+            actor_id: int | None = None) -> None:
+        """One audit row. The meeting id is read from a target or detail like 'meeting 6' when not given, and the
+        actor's account id from their address."""
         with self._lock, self._db:
-            self._db.execute("INSERT INTO audit (at, actor, action, target, detail) VALUES (?, ?, ?, ?, ?)",
-                             (_now().isoformat(), actor, action, target, detail[:300]))
+            audit_log.insert(self._db, actor, action, target, detail, at=_now(), meeting_id=meeting_id,
+                             actor_id=actor_id)
+        if self._audit_pruned_on != _now().date().isoformat():
+            try:                              # the row is written: a prune that fails waits for tomorrow's first row
+                self.prune_audit()
+            except sqlite3.Error as error:
+                audit_log.log.warning("couldn't prune the audit log: %s", error.__class__.__name__)
 
     def audit(self, limit: int = 50) -> list[dict]:
-        rows = self._all("SELECT at, actor, action, target, detail FROM audit ORDER BY id DESC LIMIT ?", (int(limit),))
-        return [dict(zip(("at", "actor", "action", "target", "detail"), r)) for r in rows]
+        return self.search_audit(limit=limit)
+
+    def search_audit(self, where: audit_log.AuditFilter | None = None, *, zone=timezone.utc,
+                     before_id: int | None = None, limit: int = 200, **fields) -> list[dict]:
+        """Rows newest first, filtered by `where` (or by AuditFilter fields given by name)."""
+        with self._lock:
+            return audit_log.search(self._db, where or audit_log.AuditFilter(**fields), zone, before_id, limit)
+
+    def audit_actions(self) -> list[str]:
+        with self._lock:
+            return audit_log.actions(self._db)
+
+    def prune_audit(self, now: datetime | None = None, keep_days: int = audit_log.KEEP_DAYS) -> int:
+        at = now or _now()
+        self._audit_pruned_on = at.date().isoformat()
+        with self._lock:
+            return audit_log.prune(self._db, at, keep_days)

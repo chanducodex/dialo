@@ -1,0 +1,14 @@
+{#- How long this meeting is kept, and its legal hold (included from meeting.html; context: ref, people, user) -#}
+{% if retention_note is defined and ref.meeting_id is not none %}{% set keeping = retention_note(ref.meeting_id, ref.ended_at or ref.started_at, people.invited if people is defined else []) %}
+{% set may_hold = user is not none and user.can("users.manage") and can_act %}
+{% if keeping or may_hold %}<link rel="stylesheet" href="/static/policy.css?v={{ asset_v }}">
+<div class="card retention-note" id="keeping"><h2>How long it's kept</h2>
+  {% if keeping and keeping.held %}<p class="small"><span class="pill">Legal hold</span> Nothing about this meeting is deleted.</p>
+  {% elif keeping and keeping.next %}<dl class="small">{% for label, at in keeping.next %}
+    <dt>{{ label }}</dt><dd>Deleted after {{ at|local("%d %b %Y") }}</dd>{% endfor %}</dl>
+  {% else %}<p class="muted small">Kept until someone deletes it.</p>{% endif %}
+  {% if may_hold %}<form method="post" action="/meetings/{{ ref.meeting_id }}/hold">
+    {% if keeping and keeping.own_hold %}<input type="hidden" name="hold" value="off"><button class="linkbtn small" type="submit">Lift the legal hold</button>
+    {% else %}<input type="hidden" name="hold" value="on"><button class="linkbtn small" type="submit">Legal hold: keep everything</button>{% endif %}
+  </form>{% endif %}
+</div>{% endif %}{% endif %}

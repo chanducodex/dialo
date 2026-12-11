@@ -47,13 +47,28 @@ def test_meeting_links_and_manual_plans():
 
 @pytest.mark.parametrize("status, reason, hours, expected", [
     ("failed", "", 1, True), ("completed", "awaiting_admission_timeout", 2, True),
-    ("completed", "stopped", 1, False), ("failed", "", 4, False),
+    ("completed", "stopped", 1, True), ("completed", "left_alone", 2, True), ("failed", "", 4, False),
+    ("active", "", 0, False), ("awaiting_admission", "", 0, False), ("stopping", "", 0, False), ("", "", 0, False),
 ])
-def test_send_again_is_offered_for_unrecorded_meetings_within_three_hours(status, reason, hours, expected):
+def test_send_again_is_offered_once_the_notetaker_is_out_within_three_hours(status, reason, hours, expected):
     row = {**ROW, "status": status, "constructed_meeting_url": LINK,
            "start_time": (NOW - timedelta(hours=hours)).replace(tzinfo=None).isoformat(),
            "data": {"completion_reason": reason} if reason else {}}
     assert extras.can_send_again(row, NOW) is expected
+
+
+def test_send_again_counts_three_hours_from_when_the_notetaker_left():
+    row = {**ROW, "status": "completed", "constructed_meeting_url": LINK,
+           "start_time": (NOW - timedelta(hours=5)).replace(tzinfo=None).isoformat(),
+           "end_time": (NOW - timedelta(hours=1)).replace(tzinfo=None).isoformat()}
+    assert extras.can_send_again(row, NOW)
+    assert not extras.can_send_again({**row, "end_time": (NOW - timedelta(hours=4)).replace(tzinfo=None).isoformat()}, NOW)
+    assert not extras.can_send_again({**row, "constructed_meeting_url": None, "data": {}}, NOW)
+
+
+def test_send_again_says_why():
+    assert "didn't record" in extras.send_again_note({**ROW, "status": "failed"})
+    assert "has left" in extras.send_again_note({**ROW, "status": "completed", "data": {"completion_reason": "left_alone"}})
 
 
 def test_repeat_runs_of_one_meeting_show_as_one_row():

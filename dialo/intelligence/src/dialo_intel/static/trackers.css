@@ -1,0 +1,41 @@
+/* trackers: the admin page, the meeting page's Trackers card, the Dashboard tile, and live cue cards */
+
+/* admin page */
+.tracker-admin.off { opacity:.7; }
+.tracker-admin h2 { margin:0; }
+.tracker-people { border:0; padding:0; margin:0 0 10px; display:flex; flex-wrap:wrap; gap:4px 14px; }
+.tracker-people legend { font-weight:600; margin-bottom:4px; }
+.field-form .tracker-people label.check { display:inline-flex; align-items:center; gap:6px; font-weight:400; margin:0; }
+.field-form .tracker-people input { display:inline-block; width:auto; margin:0; }
+.tracker-card-fold, .tracker-edit { margin:8px 0 12px; }
+.tracker-starters { list-style:none; padding:0; margin:0; }
+.tracker-starters li { display:flex; align-items:center; gap:10px; margin:0 0 8px; flex-wrap:wrap; }
+
+/* meeting page */
+.tracker-fold { margin:0 0 8px; }
+.tracker-fold summary { cursor:pointer; }
+.tracker-moments { margin:6px 0 0; padding-left:0; list-style:none; }
+.tracker-moments li { margin:0 0 6px; line-height:1.45; }
+.tracker-who { font-weight:600; }
+
+/* Dashboard tile and the calls behind it */
+.tracker-table td { vertical-align:middle; }
+svg.spark { display:block; width:120px; height:28px; }
+svg.spark rect { fill:var(--accent); opacity:.8; }
+.tracker-note { margin:8px 0 0; }
+.tracker-sub { margin:0 0 14px; }
+
+/* live cue cards: only on the rep's own live page */
+.cue-cards { border-color:var(--accent); }
+.cue-cards h2 { margin:0; }
+.cue-list { display:grid; gap:10px; margin-top:8px; }
+.cue-card { border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:10px; padding:10px 12px;
+            background:var(--card); }
+.cue-head { display:flex; align-items:center; gap:8px; }
+.cue-head .cue-dismiss { margin-left:auto; }
+.cue-said { margin:4px 0 6px; }
+.cue-points-title { font-size:12px; font-weight:600; color:var(--grey); text-transform:uppercase; letter-spacing:.04em; }
+.cue-points ul { margin:2px 0 6px; padding-left:18px; }
+.cue-links { display:flex; flex-wrap:wrap; gap:6px 14px; margin:4px 0 0; }
+.cue-log { margin-top:8px; }
+.cue-log ul { margin:6px 0 0; padding-left:18px; }

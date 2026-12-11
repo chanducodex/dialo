@@ -55,3 +55,10 @@ table.people form.row .btn { padding:6px 12px; }
   details.fold > summary { padding:14px; }
   details.fold > .fold-body { padding:0 14px 14px; }
 }
+/* Profile: time zone (templates/_time_zone.html) */
+.time-zone-form input[type="text"] { flex:1; min-width:12rem; }
+/* Profile and Settings > Deal warnings and Teams: a Teams workflow link (templates/_teams_channel.html, alerts_settings.html) */
+.teams-link-form input[type="url"] { flex:1; min-width:14rem; }
+.teams-actions { margin-top:10px; }
+.alerts-days input[type="number"] { width:5rem; display:inline-block; margin:0 6px; }
+.alerts-rules { margin-top:12px; }

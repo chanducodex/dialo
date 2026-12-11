@@ -12,11 +12,13 @@ from urllib.parse import urlencode, urlparse
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from jinja2 import pass_context
 
 from dialo_intel import meeting_view as view
 from dialo_intel.chat_view import answer_html, seconds_at
 from dialo_intel.engine_client import platform_name
 from dialo_intel.config import Settings
+from dialo_intel.user_tz import format_local, request_zone, server_zone
 from dialo_intel.users import User
 
 HERE = Path(__file__).parent
@@ -26,9 +28,11 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost", "dialo.localhost")
 SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "Content-Security-Policy": "frame-ancestors 'none'; default-src 'self'; img-src 'self' data:; "
-                               "style-src 'self' 'unsafe-inline'; script-src 'self'; form-action 'self'",
+                               "style-src 'self' 'unsafe-inline'; script-src 'self'; form-action 'self'; "
+                               "base-uri 'none'; object-src 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
+    "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",      # dictation needs the microphone
 }
 # The side menu, the same on every signed-in page: (path, label, icon, permission needed, section).
 # Section "" is the everyday menu; "More" is the group of occasional tools, folded until opened; "Settings" is the one
@@ -45,6 +49,7 @@ MENU = (
     ("/workspace", "Workspace", "workspace", None, "More"),
     ("/skills", "Skills", "skills", None, "More"),
     ("/emails", "Emails", "mail", None, "More"),
+    ("/playlists", "Playlists", "play", None, "More"),
     ("/settings", "Settings", "settings", None, "Settings"),
 )
 # Pages that belong to a menu entry without a menu line of their own: the entry is marked while they are open.
@@ -59,7 +64,7 @@ HUBS = ("/settings",)          # entries whose pages show "Settings / page" in t
 SETTINGS = (
     ("/profile", "Profile", "user", None, "personal", "Your name, notetaker limit and webhook"),
     ("/connections", "Connections", "connections", None, "personal",
-     "Notetaker, calendar, HubSpot, Claude and Microsoft 365, and how each is doing"),
+     "Notetaker, calendar, email, Dialo AI, dictation, HubSpot and sign-in, and how each is doing"),
     ("/calendar", "Calendar and recording rule", "calendar", "calendar.own", "personal",
      "Your calendars, and which meetings the notetaker joins"),
     ("/emails#preferences", "Emails you receive", "mail", None, "personal",
@@ -67,11 +72,22 @@ SETTINGS = (
     ("/settings/mcp", "MCP", "mcp", None, "personal", "Use your meetings from Claude, Cursor or VS Code"),
     ("/admin/users", "Users", "users", "users.manage", "admin", "Invite people, set roles and notetaker limits"),
     ("/admin/live", "Live notetakers", "live", "users.manage", "admin", "Every notetaker in a meeting right now"),
+    ("/settings/context", "Company context", "file", "users.manage", "admin",
+     "What you sell, your meeting types and what their notes cover, and names transcription should know"),
     ("/settings/fields", "AI fields", "fields", "users.manage", "admin",
      "What the AI pulls from every meeting, and the HubSpot property each answer fills"),
+    ("/settings/trackers", "Trackers", "filter", "users.manage", "admin",
+     "Competitors, pricing and objections to follow across calls, alerts and live cue cards"),
     ("/settings/ai", "AI models", "ai", "users.manage", "admin", "Which Claude model does each job, and its time limit"),
     ("/admin/health", "System health", "health", "users.manage", "admin",
      "Meeting engine, background work, disk space and calendar sync"),
+    ("/admin/audit", "Audit log", "history", "users.manage", "admin", "Who opened, played, exported, shared or changed what"),
+    ("/settings/alerts", "Deal warnings and Teams", "bell", "users.manage", "admin",
+     "Warnings when a deal turns risky, and recaps and warnings posted to a Teams channel"),
+    ("/settings/recording-policy", "Recording policy", "video-off", "users.manage", "admin",
+     "Which meetings are recorded, which never are, and the notice guests get"),
+    ("/settings/retention", "Data retention", "clock", "users.manage", "admin",
+     "How long recordings, transcripts and notes are kept, and legal holds"),
 )
 SETTINGS_GROUPS = (("personal", "Your settings"), ("admin", "Admin"))
 _BANNER_KEY = secrets.token_bytes(32)          # per process: old banner links simply stop showing
@@ -188,12 +204,37 @@ def asset_version(folders: tuple[Path, ...] = (HERE / "static", BRAND_DIR)) -> s
     return digest.hexdigest()[:10]
 
 
+@pass_context
+def local_time(context, value, fmt: str = "%d %b %Y, %H:%M", missing: str = "—") -> str:
+    """A stored time (UTC) in the reader's own time zone, for templates: {{ when|local("%H:%M") }}."""
+    request = context.get("request")
+    return format_local(value, request_zone(request) if request is not None else server_zone(), fmt, missing)
+
+
+def reader_dated(title_of):
+    """A meeting-title helper for templates (`title_of(item, tz)`) that dates an untitled meeting in the reader's
+    own time zone, as |local shows times."""
+    @pass_context
+    def title(context, item) -> str:
+        request = context.get("request")
+        return title_of(item, request_zone(request) if request is not None else server_zone())
+    return title
+
+
+def score_tone(score) -> str:
+    """The one colour scale for every lead score pill: hot from 70, warn from 40, bad below."""
+    try:
+        value = float(score)
+    except (TypeError, ValueError):
+        return ""
+    return "hot" if value >= 70 else "warn" if value >= 40 else "bad"
+
+
 def make_templates() -> Jinja2Templates:
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.globals["asset_v"] = asset_version()      # computed once, when the app starts
     templates.env.filters["pretty"] = lambda value: json.dumps(value, indent=2, ensure_ascii=False)
-    # times are stored in UTC; show them in this machine's own time zone
-    templates.env.filters["local"] = lambda dt, fmt="%d %b %Y, %H:%M": dt.astimezone().strftime(fmt) if dt else "—"
+    templates.env.filters["local"] = local_time
     templates.env.globals["initials"] = initials
     templates.env.filters["ago"] = view.ago
     templates.env.filters["platform_name"] = platform_name      # "google_meet" -> "Google Meet"
@@ -201,7 +242,10 @@ def make_templates() -> Jinja2Templates:
     # can check `is defined` and still render on a server started before they existed)
     templates.env.globals.update(answer_html=answer_html, seconds_at=seconds_at)
     templates.env.globals.update(duration=view.duration, status_label=view.status_label, status_tone=view.status_tone,
-                                 minutes_since=view.minutes_since, meeting_title=view.stored_title)
+                                 minutes_since=view.minutes_since, meeting_title=reader_dated(view.stored_title))
+    templates.env.globals["ref_title"] = reader_dated(view.ref_title)    # a MeetingRef's title, never the engine's id
+    templates.env.globals["row_title"] = reader_dated(lambda row, tz: view.row_title(row, None, tz))   # an engine row's
+    templates.env.globals["score_tone"] = score_tone
     return templates
 
 

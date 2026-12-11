@@ -22,14 +22,15 @@
     <select name="role" aria-label="Role">{% for r in roles %}<option value="{{ r }}" {{ 'selected' if r == 'member' }}>{{ role_labels[r] }}</option>{% endfor %}</select>
     <button class="btn">Add</button>
   </form>
-  <p class="muted small">Dialo shows a one-time link for them to set a password (and emails it when email is set up).
-    They can also sign in with Microsoft. Their meetings, calendar and notetaker are their own.</p>
+  <p class="muted small">Dialo emails them a one-time link to set a password, and shows it here too in case you'd rather
+    send it yourself.{% if microsoft %} They can also sign in with Microsoft.{% endif %} Their meetings, calendar and
+    notetaker are their own.</p>
 </div>
 
 <div class="card">
   <h2>People ({{ people|length }})</h2>
   <table class="people">
-    <tr><th>Person</th><th>Role</th><th>Bot limit</th><th>Last sign-in</th><th>Sign-in</th><th>Status</th></tr>
+    <tr><th>Person</th><th>Role</th><th>Notetaker limit</th><th>Last sign-in</th><th>Sign-in</th><th>Status</th></tr>
     {% for p in people %}{% set u = p.user %}
     <tr>
       <td><strong>{{ u.display_name }}</strong>{% if u.id == me.id %} <span class="pill">you</span>{% endif %}<br><span class="muted small">{{ u.email }}</span></td>
@@ -37,9 +38,9 @@
         <select name="role" aria-label="Role for {{ u.email }}">{% for r in roles %}<option value="{{ r }}" {{ 'selected' if r == u.role }}>{{ role_labels[r] }}</option>{% endfor %}</select>
         <button class="btn ghost">Save</button></form></td>
       <td>{% if p.bot_limit is not none %}<form method="post" action="/admin/users/{{ u.id }}/bot-limit" class="row">
-        <input type="number" name="limit" min="0" max="20" value="{{ p.bot_limit }}" style="width:70px" aria-label="Bot limit for {{ u.email }}">
+        <input type="number" name="limit" min="0" max="20" value="{{ p.bot_limit }}" style="width:70px" aria-label="Notetaker limit for {{ u.email }}">
         <button class="btn ghost">Save</button></form>{% else %}<span class="muted">—</span>{% endif %}</td>
-      <td class="small">{{ u.last_login_at[:16].replace('T', ' ') ~ ' UTC' if u.last_login_at else 'never' }}</td>
+      <td class="small">{{ u.last_login_at|local(missing='never') }}</td>
       <td class="small">{{ 'Password' if has_password.get(u.id) else 'No password' }}{% if u.entra_oid %} · Microsoft{% endif %}
         <form method="post" action="/admin/users/{{ u.id }}/password-link" style="display:inline">
           <button class="linkbtn small">{{ 'Reset password' if has_password.get(u.id) else 'Set-password link' }}</button></form></td>
@@ -56,8 +57,9 @@
 
 <div class="card">
   <h2>Recent activity</h2>
-  {% if audit %}<table><tr><th>When (UTC)</th><th>Who</th><th>What</th><th>Whom</th><th></th></tr>
-  {% for a in audit %}<tr class="small"><td>{{ a.at[:16].replace('T', ' ') }}</td><td>{{ a.actor }}</td><td>{{ a.action }}</td><td>{{ a.target }}</td><td class="muted">{{ a.detail }}</td></tr>{% endfor %}
+  <p class="muted small">The latest 30 entries. <a href="/admin/audit">Open the audit log</a> to filter, go further back or export.</p>
+  {% if audit %}<table><tr><th>When</th><th>Who</th><th>What</th><th>Whom</th><th></th></tr>
+  {% for a in audit %}<tr class="small"><td>{{ a.at|local }}</td><td>{{ a.actor }}</td><td>{{ a.action }}</td><td>{{ a.target }}</td><td class="muted">{{ a.detail }}</td></tr>{% endfor %}
   </table>{% else %}<p class="muted">Nothing yet.</p>{% endif %}
 </div>
 {% endblock %}

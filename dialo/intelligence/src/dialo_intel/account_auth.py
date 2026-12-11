@@ -2,7 +2,11 @@
 
 Mixed into Accounts, which supplies the user store, the engine-account rules (_register, _ensure_key,
 _target) and the settings. Every password failure gives the same message, costs one argon2 check, is
-counted per email (10 within 15 minutes lock that email for 15 minutes) and is audited.
+counted per email and is audited. Anyone can send failures for any email, so they never refuse the right
+password: they only slow the email's sign-ins down (passwords.delay_s, applied by the sign-in page), and an
+account locked again and again is reported to the admins. Change password allows CHANGE_TRIES tries at the current
+password per person within 15 minutes, each counted before it is checked; the last wrong one ends the session that
+made it.
 
 Open sign-up never starts a session: it makes an account with no password and a set-password link that only
 the address's mailbox sees, so nobody can hold a password for an address they don't read. A password that
@@ -14,7 +18,8 @@ from datetime import datetime, timedelta, timezone
 
 from dialo_intel import passwords as pw
 from dialo_intel.account_basics import AccountError, SignInError, normalise_email
-from dialo_intel.users import User
+from dialo_intel.sign_in_alerts import tell_admins
+from dialo_intel.users import PROVEN_METHODS, User
 
 ACCOUNT_OFF = "Your Dialo account is turned off. Ask a Dialo admin to turn it back on."
 LINK_GONE = "That link has expired or was already used. Ask a Dialo admin for a new one."
@@ -24,6 +29,15 @@ OTHER_MICROSOFT = ("This Dialo account is linked to a different Microsoft accoun
 TAKEN_MICROSOFT = ("That Microsoft account is already linked to another Dialo account. "
                    "Ask a Dialo admin.")
 ASK_FOR_ACCESS = "Ask a Dialo admin to add you"
+SAME_AS_TEMPORARY = "Choose a different password from the temporary one."
+WRONG_CURRENT = "Your current password is incorrect."
+CHANGE_TRIES = 5                     # wrong current passwords per person within passwords.CHANGE_WINDOW
+CHANGE_HELD = "Too many wrong passwords. Try again in 15 minutes."
+SIGNED_OUT_FOR_GUESSING = "Too many wrong passwords, so Dialo signed you out. Sign in again."
+
+
+class SessionEnded(SignInError):
+    """The session that made this request was ended: the person must sign in again."""
 
 
 class SignUpNeeded(SignInError):
@@ -46,22 +60,29 @@ class AccountAuth:
 
     # Provided by Accounts: users, settings, passwords, _register, _ensure_key, _target, needs_setup
 
-    def _start_session(self, user: User, how: str) -> tuple[User, str]:# one error type for every sign-in path
+    def _start_session(self, user: User, how: str, method: str = "password") -> tuple[User, str]:
+        """`method` is how the person just proved who they are (users.PROVEN_METHODS says which prove the mailbox)."""
         if not user.active:
             raise SignInError(ACCOUNT_OFF)
         user = self._ensure_key(user)
         user = self.users.update(user.id, last_login_at=datetime.now(timezone.utc).isoformat())
-        token = self.users.create_session(user.id, timedelta(days=self.settings.session_days))
+        token = self.users.create_session(user.id, timedelta(days=self.settings.session_days), method)
         self.users.log(user.email, how, user.email)
         return user, token
 
     # ---- email + password ----------------------------------------------------------------------
+    def _count_failure(self, email: str) -> None:
+        """A failed sign-in for this email (a password, an emailed code, a current password). When it locks an
+        existing account that was locked earlier today, the admins hear of it (once a day)."""
+        if self.passwords.failed(email) and self.users.by_email(email) is not None and self.passwords.note_lock(email):
+            self.users.log("Dialo", "sign-in locked repeatedly", email, "the admins were notified")
+            tell_admins(self.users, self.settings.data_dir, email)
+
     def sign_in_password(self, raw_email: str, password: str) -> tuple[User, str]:
         email = normalise_email(raw_email) or ""
-        if not email or self.passwords.locked(email):
+        if not email:
             pw.verify(None, password)                       # the same cost as a real check
-            self.users.log(email or "unknown", "sign-in refused", email or "unknown",
-                        "locked for 15 minutes" if email else "not an email address")
+            self.users.log("unknown", "sign-in refused", "unknown", "not an email address")
             raise SignInError(pw.GENERIC_FAILURE)
         user = self.users.by_email(email)
         if user is None and self.settings.allow_registrations:
@@ -69,7 +90,7 @@ class AccountAuth:
             raise SignUpNeeded(email)
         stored = self.users.password_hash(user.id) if user is not None else None
         if not pw.verify(stored, password) or user is None or not user.active:
-            self.passwords.failed(email)
+            self._count_failure(email)
             self.users.log(email, "sign-in failed", email, "email and password")
             raise SignInError(pw.GENERIC_FAILURE)
         self.passwords.cleared(email)
@@ -144,24 +165,65 @@ class AccountAuth:
         if self.passwords.use_link(token) != user.id:
             raise SignInError(LINK_GONE)
         self.users.set_password_hash(user.id, pw.hash_password(password), verified=True)
+        self.users.set_must_change_password(user.id, False)   # they just chose their own
         self.users.delete_sessions_for(user.id)               # signed out everywhere else
         self.passwords.cleared(user.email)
+        self.passwords.change_cleared(user.id)
+        self.codes.clear_failures(user.id)                    # the mailbox is proven: emailed codes work again
         self.users.log(user.email, "password set", user.email, "with a set-password link")
-        return self._start_session(user, "signed in with a password")
+        return self._start_session(user, "signed in with a password", "link")
+
+    def needs_current_password(self, user: User, session: str) -> bool:
+        """Whether changing the password asks for the current one. Always, except when a temporary password is
+        being replaced right after the person proved their mailbox (an emailed code, Microsoft, a link): then
+        they may not even know a password."""
+        return not (user.must_change_password and self.users.session_method(session) in PROVEN_METHODS)
+
+    def _check_current(self, user: User, stored: str | None, current: str, session: str) -> None:
+        """The current password, at most CHANGE_TRIES tries per person within 15 minutes, each counted before it is
+        checked: the last wrong one ends `session` (SessionEnded), and until the window passes no current password
+        is checked. The right one starts the count again."""
+        if stored is None:
+            raise SignInError(NO_PASSWORD_YET)
+        tried = self.passwords.change_try(user.id, CHANGE_TRIES)
+        if tried is None:
+            self.users.log(user.email, "password change refused", user.email, "too many wrong current passwords")
+            raise SignInError(CHANGE_HELD)
+        if pw.verify(stored, current):
+            self.passwords.change_cleared(user.id)
+            return
+        self._count_failure(user.email)
+        self.users.log(user.email, "password change refused", user.email, "wrong current password")
+        if tried >= CHANGE_TRIES:
+            self.users.delete_session(session)
+            self.users.log(user.email, "signed out", user.email, f"{CHANGE_TRIES} wrong current passwords")
+            raise SessionEnded(SIGNED_OUT_FOR_GUESSING)
+        raise SignInError(WRONG_CURRENT)
 
     def change_password(self, user: User, current: str, new: str, keep_session: str) -> None:
         stored = self.users.password_hash(user.id)
-        if stored is None:
-            raise SignInError(NO_PASSWORD_YET)
-        if not pw.verify(stored, current):
-            self.users.log(user.email, "password change refused", user.email, "wrong current password")
-            raise SignInError("Your current password is incorrect.")
+        if self.needs_current_password(user, keep_session):
+            self._check_current(user, stored, current, keep_session)
         issue = pw.problem(new, user.email)
         if issue:
             raise SignInError(issue)
+        if user.must_change_password and stored is not None and pw.verify(stored, new):
+            raise SignInError(SAME_AS_TEMPORARY)
         self.users.set_password_hash(user.id, pw.hash_password(new))
+        self.users.set_must_change_password(user.id, False)
         self.users.delete_sessions_for(user.id, keep=keep_session)
-        self.users.log(user.email, "password changed", user.email)
+        self.passwords.change_cleared(user.id)
+        self.users.log(user.email, "password changed", user.email,
+                       "replacing a temporary password" if user.must_change_password else "")
+
+    def require_password_change(self, raw_email: str, actor: str = "command line") -> User:
+        """Their password is now a temporary one: on their next page they must choose their own."""
+        user = self.users.by_email(normalise_email(raw_email) or "")
+        if user is None:
+            raise AccountError("No Dialo account has that email.")
+        self.users.set_must_change_password(user.id, True)
+        self.users.log(actor, "required a password change", user.email)
+        return self.users.by_id(user.id)
 
     # ---- Microsoft ------------------------------------------------------------------------------
     def sign_in_microsoft(self, raw_email: str, oid: str, setup_code: str = "") -> tuple[User, str]:
@@ -179,9 +241,13 @@ class AccountAuth:
                 raise SignInError(TAKEN_MICROSOFT)
             self.users.log(email, "linked a Microsoft account", email)
             user = self.users.by_id(user.id)
+        self._drop_unproven_password(user)                  # Microsoft just proved the person
+        return self._start_session(user, "signed in with Microsoft", "microsoft")
+
+    def _drop_unproven_password(self, user: User) -> None:
+        """Whoever chose a password that never came through a set-password link never proved this mailbox;
+        signing in through the mailbox (Microsoft, an emailed code) removes it."""
         if self.users.has_password(user.id) and not self.users.password_verified(user.id):
-            # whoever chose it never proved this mailbox; Microsoft just proved the person
             self.users.clear_password(user.id)
             self.users.delete_sessions_for(user.id)
-            self.users.log(email, "password removed", email, "it never came through a set-password link")
-        return self._start_session(user, "signed in with Microsoft")
+            self.users.log(user.email, "password removed", user.email, "it never came through a set-password link")

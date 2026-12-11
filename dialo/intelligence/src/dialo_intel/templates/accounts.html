@@ -23,10 +23,10 @@
     <tr data-href="/accounts/{{ a.domain }}">
       <td><a class="meeting-title" href="/accounts/{{ a.domain }}">{{ a.name }}</a><br>
         <span class="muted small">{{ a.domain }}{% for d in a.deal_ids %} · HubSpot deal {{ d }}{% endfor %}</span></td>
-      <td><span class="pill {{ a.health.tone }}">{{ a.health.label }}</span></td>
+      <td><span class="pill {{ a.health.tone }}">{{ a.health.label }}</span>{% include "_deal_warning_count.html" %}</td>
       <td class="num">{{ a.meetings|length }}</td>
       <td class="small nowrap">{{ a.last_met|local("%d %b") }}<br><span class="muted">{{ a.last_met|ago }}</span></td>
-      <td class="nowrap num"><span class="pill {{ 'hot' if a.trend[-1].lead >= 70 else ('warn' if a.trend[-1].lead >= 40 else 'bad') }}">{{ a.trend[-1].lead }}</span>
+      <td class="nowrap num"><span class="pill {{ score_tone(a.trend[-1].lead) }}">{{ a.trend[-1].lead }}</span>
         {% if a.lead_change %}<span class="acct-trend {{ 'up' if a.lead_change > 0 else 'down' }}">{{ '▲' if a.lead_change > 0 else '▼' }} {{ a.lead_change|abs }}</span>{% endif %}</td>
       <td class="small">{{ prospect_cell(a) }}</td>
       <td class="small">{{ follow_up(a) }}</td>

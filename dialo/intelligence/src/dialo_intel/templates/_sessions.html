@@ -1,0 +1,25 @@
+{#- Profile: the person's own signed-in sessions (sessions from Accounts.sessions_of), and signing out every other
+    one. sessions_idle says how long a session lasts without use ("24 hours"). -#}
+<div class="card" id="sessions">
+  <h2>Signed-in sessions</h2>
+  <p class="muted small">Every browser where you're signed in to Dialo. A session ends after
+    {{ sessions_idle|default('24 hours') }} without use.
+    If you don't recognise one, sign out the others and change your password.</p>
+  <table class="sessions">
+    <tr><th>Signed in with</th><th>Signed in</th><th>Last used</th></tr>
+    {% for s in sessions %}<tr class="session-row{{ ' current' if s.current }}">
+      <td>{{ s.method }}{% if s.current %} <span class="pill good">This browser</span>{% endif %}</td>
+      <td class="small">{{ s.created_at|local(missing='') }}</td>
+      <td class="small">{{ s.last_seen|local }}</td>
+    </tr>{% endfor %}
+  </table>
+  {% if sessions|length > 1 %}
+  <form method="post" action="/profile/sessions/sign-out-others" class="session-actions"
+        data-confirm="Every other browser signed in to your account is signed out at once. This one stays signed in."
+        data-confirm-title="Sign out other sessions?" data-confirm-action="Sign out others">
+    <button class="btn ghost small" type="submit">Sign out other sessions</button>
+  </form>
+  {% else %}
+  <p class="muted small">This browser is your only session.</p>
+  {% endif %}
+</div>

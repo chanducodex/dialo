@@ -144,6 +144,18 @@ def matches_metric(stored: StoredAnalysis, metric: str) -> bool:
     return True if check is None else check(stored)
 
 
+def _same_label(text: str, label: str) -> bool:
+    return " ".join(text.split()).lower() == " ".join(label.split()).lower()
+
+
+def matches_label(stored: StoredAnalysis, risk: str = "", competitor: str = "") -> bool:
+    """Whether a report names this risk and this competitor (each as the Dashboard's pills count them; '' = any)."""
+    a = stored.analysis
+    named_risk = not risk or any(_same_label(f.flag, risk) for f in a.risk_flags)
+    named_rival = not competitor or _same_label(a.meddicc.competition, competitor)     # as `competitors` counts
+    return named_risk and named_rival
+
+
 # ---- choosing the reports ---------------------------------------------------------------------------
 def parse_filters(days: str, rep: str, product: str, meeting_type: str) -> Filters:
     window = int(days) if days.isdigit() and int(days) in WINDOWS else DEFAULT_WINDOW
@@ -189,11 +201,23 @@ def speaker_for(tokens: frozenset[str], speakers) -> str | None:
     return next(iter(found)) if len(found) == 1 else None
 
 
-def _talk(rep: Rep, mine: list[StoredAnalysis], stats: dict[int, CachedStats]):
+def rep_speaker(rep: Rep, names: list[str], linked: dict[int, str] | None = None) -> str | None:
+    """Which of a meeting's speakers is this rep: the one named as them on the meeting page (`linked`: Dialo user
+    id -> the name shown), else the one whose name matches theirs and isn't named as someone else."""
+    linked = linked or {}
+    if linked.get(rep.user_id) in names:
+        return linked[rep.user_id]
+    others = {name for user_id, name in linked.items() if user_id != rep.user_id}
+    return speaker_for(rep.tokens, [n for n in names if n not in others])
+
+
+def _talk(rep: Rep, mine: list[StoredAnalysis], stats: dict[int, CachedStats],
+          linked: dict[int, dict[int, str]] | None = None):
     facts = []
     for stored in mine:
         cached = stats.get(stored.meeting.meeting_id)
-        name = speaker_for(rep.tokens, [s.name for s in cached.speakers]) if cached else None
+        name = (rep_speaker(rep, [s.name for s in cached.speakers], (linked or {}).get(stored.meeting.meeting_id))
+                if cached else None)
         if name is not None:
             facts.append(next(s for s in cached.speakers if s.name == name))
     if not facts:
@@ -218,11 +242,11 @@ def _trend(delta: int | None) -> str | None:
     return "up" if delta >= TREND_STEP else "down" if delta <= -TREND_STEP else "flat"
 
 
-def _row(rep: Rep, mine: list[StoredAnalysis], before: list[StoredAnalysis], stats) -> RepRow:
+def _row(rep: Rep, mine: list[StoredAnalysis], before: list[StoredAnalysis], stats, linked=None) -> RepRow:
     score = average(s.analysis.lead_score.score for s in mine)
     earlier = average(s.analysis.lead_score.score for s in before)
     feel = Counter(s.analysis.sentiment.overall.lower() for s in mine)
-    talk, questions, longest = _talk(rep, mine, stats)
+    talk, questions, longest = _talk(rep, mine, stats, linked)
     delta = None if earlier is None else score - earlier
     return RepRow(rep.user_id, rep.name, len(mine), score, round(sum(meddicc_share(s.analysis) for s in mine) * 100 / len(mine)),
                   percent(feel["positive"], len(mine)), percent(feel["neutral"], len(mine)), percent(feel["negative"], len(mine)),
@@ -238,12 +262,16 @@ def _sort_key(sort: str):
 
 
 def leaderboard(current: list[StoredAnalysis], previous: list[StoredAnalysis], reps: list[Rep],
-                stats: dict[int, CachedStats], sort: str = "score") -> list[RepRow]:
+                stats: dict[int, CachedStats], sort: str = "score",
+                linked: dict[int, dict[int, str]] | None = None) -> list[RepRow]:
+    """One row per rep with meetings. `linked`: per meeting, Dialo user id -> the speaker named as them
+    (SpeakersStore.linked_users), so talk numbers follow the person, not a name match."""
     rows = []
     for rep in reps:
         mine = [s for s in current if s.meeting.owner_id == rep.engine_user_id]
         if mine:
-            rows.append(_row(rep, mine, [s for s in previous if s.meeting.owner_id == rep.engine_user_id], stats))
+            before = [s for s in previous if s.meeting.owner_id == rep.engine_user_id]
+            rows.append(_row(rep, mine, before, stats, linked))
     return sorted(rows, key=lambda r: (_sort_key(sort)(r), r.avg_score, -r.user_id), reverse=True)
 
 
@@ -323,3 +351,33 @@ def line_chart(points: list[tuple[datetime, int]], width: float, height: float, 
                      y=pad + (1 - max(0, min(value, top)) / top) * (height - 2 * pad), value=value, when=at)
                  for at, value in ordered)
     return LineChart("M" + " L".join(f"{d.x:.1f},{d.y:.1f}" for d in dots), dots)
+
+
+# ---- trackers ----------------------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class TrackerRow:
+    tracker_id: int
+    name: str
+    category: str
+    calls: int                   # calls in the period where it came up
+    mentions: int                # how many times, across those calls
+    delta: int | None            # calls against the period before (None with nothing to compare)
+    weeks: tuple[tuple[datetime, int], ...]      # (week start, calls), oldest first
+
+
+def tracker_rows(trackers, counts: dict[int, dict[int, int]], current: list[StoredAnalysis],
+                 previous: list[StoredAnalysis], everything: list[StoredAnalysis], now: datetime,
+                 weeks: int = 8) -> list[TrackerRow]:
+    """One row per tracker: the calls in the period where it came up, the change, and calls per week.
+    `counts` is tracker id -> meeting id -> hits (TrackerStore.counts) for the reports given."""
+    rows = []
+    for tracker in trackers:
+        found = counts.get(tracker.id, {})
+        hit = [s for s in current if s.meeting.meeting_id in found]
+        before = sum(1 for s in previous if s.meeting.meeting_id in found)
+        series = tuple((week.start, week.meetings) for week in
+                       weekly_series([s for s in everything if s.meeting.meeting_id in found], now, weeks))
+        rows.append(TrackerRow(tracker.id, tracker.name, tracker.category_label, len(hit),
+                               sum(found[s.meeting.meeting_id] for s in hit),
+                               len(hit) - before if previous else None, series))
+    return sorted(rows, key=lambda r: (-r.calls, r.name.lower()))

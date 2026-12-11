@@ -11,10 +11,15 @@ no proof). Anyone else's row stays armed, because two notetakers are better than
 fake calendar entry. The people who stand down are on the recorder's invite, so they get the recording
 (see `sharing`).
 
+The company's recording policy (`Policy`, set by an admin) comes first: a meeting it excludes, or one a guest asked
+not to be recorded in, is recorded by nobody, whatever anyone's rule or switch says. It also gives the rule of people
+who haven't chosen one, and can stop people choosing a wider rule than that.
+
 Everything here is pure: the scheduler reads the engine, calls `plan`, and arms or disarms each row.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
@@ -37,6 +42,11 @@ PUBLIC_MAIL_DOMAINS = frozenset({
     "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "gmx.com", "zoho.com", "mail.com",
     "yandex.com", "rediffmail.com",
 })
+RULE_WIDTH = {"manual": 0, "external": 1, "all": 2}     # how many meetings each rule records, narrowest first
+POLICY_PREFIX = "Excluded by company policy"
+OBJECTED = "A guest asked not to be recorded"
+PRIVATE_MARKS = frozenset({"private", "confidential"})   # the invite's CLASS (or sensitivity) when it is private
+CLASS_FIELDS = ("class", "classification", "sensitivity", "privacy")
 
 
 @dataclass(frozen=True)
@@ -52,6 +62,7 @@ class Planned:
     pinned: bool                  # set per meeting (by Dialo), so calendar sync leaves it alone
     managed: bool = True          # the engine made it from the person's calendar (not planned by hand)
     title: str | None = None
+    private: bool = False         # the invite is marked private (its CLASS), when the calendar says so
 
 
 @dataclass(frozen=True)
@@ -94,13 +105,19 @@ def _link(row: dict) -> tuple[str, str]:
     return (platform, native) if platform not in ("", "unknown") and native else ("", "")
 
 
+def marked_private(data: dict) -> bool:
+    """The calendar marks the invite private (CLASS:PRIVATE or CONFIDENTIAL, or a sensitivity of the same)."""
+    return any(str(data.get(name) or "").strip().lower() in PRIVATE_MARKS for name in CLASS_FIELDS)
+
+
 def planned_from_row(row: dict, user_id: int) -> Planned:
     data = _data(row)
     platform, native = _link(row)
     return Planned(row_id=int(row["id"]), user_id=user_id, platform=platform, native_id=native,
                    at=parse_time(data.get("scheduled_at") or row.get("start_time")), attendees=_guests(data),
                    armed=data.get("auto_join") is not False, pinned=bool(data.get("auto_join_user_set")),
-                   managed=any(bool(data.get(k)) for k in TRUSTED_PLANS), title=data.get("title") or None)
+                   managed=any(bool(data.get(k)) for k in TRUSTED_PLANS), title=data.get("title") or None,
+                   private=marked_private(data))
 
 
 def got_in(row: dict) -> bool:
@@ -169,10 +186,65 @@ def switch_for(switches: dict, item: Planned) -> bool | None:
     return bool(record) if same_occurrence(at, item.at) else None
 
 
-def wants(rule: str, switch: bool | None, item: Planned, domains: frozenset[str]) -> tuple[bool, str]:
-    """Whether this person wants a notetaker in this meeting, and why, in their words."""
+def mentions(title: str, keyword: str) -> bool:
+    """The title has the keyword as a word of its own ("HR" in "HR 1:1", not in "Three"), plural or not."""
+    word = (keyword or "").strip().lower()
+    pattern = rf"(?<![0-9a-z]){re.escape(word)}(?:s|es)?(?![0-9a-z])"
+    return bool(word) and re.search(pattern, (title or "").lower()) is not None
+
+
+@dataclass(frozen=True)
+class Policy:
+    """The company's recording policy, as an admin set it. The default keeps the rules as people chose them."""
+    default_rule: str = DEFAULT_RULE           # the rule of people who haven't chosen one
+    allow_wider: bool = True                   # people may choose a rule that records more than the default
+    domains: frozenset[str] = frozenset()      # never record a meeting with an invitee at these domains
+    emails: frozenset[str] = frozenset()       # ... or with these people invited
+    keywords: tuple[str, ...] = ()             # ... or with one of these words in the title
+    skip_private: bool = False                 # ... or an invite the calendar marks private
+
+    @property
+    def excludes_anything(self) -> bool:
+        return bool(self.domains or self.emails or self.keywords or self.skip_private)
+
+    def allows(self, rule: str) -> bool:
+        """Whether a person may choose this rule."""
+        return rule in RULES and (self.allow_wider or RULE_WIDTH[rule] <= RULE_WIDTH[self.default_rule])
+
+    def rule_for(self, chosen: str | None) -> str:
+        """The rule that applies to someone who chose `chosen` (None: they haven't chosen)."""
+        rule = chosen if chosen in RULES else self.default_rule
+        return rule if self.allows(rule) else self.default_rule
+
+    def exclusion(self, item: Planned) -> tuple[str, str] | None:
+        """(kind, why) when the policy excludes this meeting: kind names the list, for the audit log."""
+        if self.skip_private and item.private:
+            return "private invite", "the invite is marked private"
+        if any(guest in self.emails for guest in item.attendees):
+            return "do-not-record address", "someone on the do-not-record list is invited"
+        domain = next((d for d in sorted(self.domains) if any(_inside(g, frozenset({d})) for g in item.attendees)), None)
+        if domain:
+            return "domain", f"someone from {domain} is invited"
+        word = next((k for k in self.keywords if mentions(item.title or "", k)), None)
+        return ("title keyword", f'the title mentions "{word}"') if word else None
+
+    def excludes(self, item: Planned) -> str | None:
+        """Why the policy excludes this meeting, in the words the calendar shows; None when it doesn't."""
+        found = self.exclusion(item)
+        return f"{POLICY_PREFIX}: {found[1]}" if found else None
+
+
+def wants(rule: str, switch: bool | None, item: Planned, domains: frozenset[str], policy: Policy | None = None,
+          objected: bool = False) -> tuple[bool, str]:
+    """Whether this person wants a notetaker in this meeting, and why, in their words. A guest's objection and
+    the company policy come before the person's own switch and rule."""
     if not item.native_id:
         return False, "No Teams, Google Meet or Zoom link in the invite"
+    if objected:
+        return False, OBJECTED
+    excluded = policy.excludes(item) if policy is not None else None
+    if excluded:
+        return False, excluded
     if switch is not None:
         return switch, "You switched it on" if switch else "You switched it off"
     if not item.managed:
@@ -252,14 +324,32 @@ def _decide(item: Planned, wish: tuple[bool, str], cover, chosen, emails: dict, 
                     f"{reason}. {who}'s notetaker records it, and you get the recording too", user)
 
 
+def _objected(item: Planned, objections: frozenset) -> bool:
+    """A guest objected to this occurrence: `objections` holds (row id, start time) pairs."""
+    return any(row_id == item.row_id and same_occurrence(at, item.at) for row_id, at in objections)
+
+
+def _wishes(group: list[Planned], rules: dict, switches: dict, domains: frozenset[str], policy: Policy,
+            objections: frozenset) -> dict[int, tuple[bool, str]]:
+    """Each row's wish. An objection or a policy exclusion on any copy of the invite holds for the whole meeting."""
+    objected = any(_objected(i, objections) for i in group)
+    excluded = next((why for why in (policy.excludes(i) for i in group) if why), None)
+    wishes = {}
+    for i in group:
+        wish = wants(policy.rule_for(rules.get(i.user_id)), switch_for(switches, i), i, domains, policy, objected)
+        wishes[i.row_id] = (False, excluded) if wish[0] and excluded else wish
+    return wishes
+
+
 def plan(items: list[Planned], *, rules: dict[int, str], switches: dict, domains: frozenset[str],
          notetakers: list[Notetaker], previous: dict[int, int], unknown_users: frozenset[int],
-         emails: dict[int, str], names: dict[int, str], now: datetime) -> list[Decision]:
+         emails: dict[int, str], names: dict[int, str], now: datetime, policy: Policy | None = None,
+         objections: frozenset = frozenset()) -> list[Decision]:
     """One decision per row. Rows that vouch for each other share one armed notetaker."""
     decisions: list[Decision] = []
+    policy = policy or Policy()
     for index, group in enumerate(occurrences(items)):
-        wishes = {i.row_id: wants(rules.get(i.user_id, DEFAULT_RULE), switch_for(switches, i), i, domains)
-                  for i in group}
+        wishes = _wishes(group, rules, switches, domains, policy, objections)
         covers = {i.row_id: _cover(i, notetakers, emails, now) for i in group}
         wanting = [i for i in group if wishes[i.row_id][0] and covers[i.row_id] is None]
         chosen = _chosen(group, wanting, previous, unknown_users)

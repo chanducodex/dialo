@@ -5,10 +5,15 @@
 <p class="muted">The notes Dialo sends before and after each meeting, and the weekly summaries. Preview any of them here.</p>
 
 <div class="card email-status {{ 'ok' if configured else '' }}">
-  {% if configured %}<strong>Email is set up.</strong> Dialo sends as <code>{{ sender }}</code> through Microsoft 365.
+  {% if configured %}<strong>Email is set up.</strong> Dialo sends as <code>{{ sender }}</code> through {{ provider }}.
   {% else %}<strong>Preview only.</strong> Email isn't set up yet, so Dialo never sends anything.
-    {% if admin %}<span class="muted small">To send, set <code>DIALO_GRAPH_ENV_FILE</code> (or the <code>DIALO_GRAPH_*</code>
-    settings) to an Entra app with the Mail.Send permission, and <code>DIALO_MAIL_SENDER</code> to the mailbox Dialo sends as.</span>{% endif %}{% endif %}
+    {% if admin %}<span class="muted small">{% if transport == "gmail" %}To send through Gmail, set <code>DIALO_GMAIL_TOKEN_FILE</code>
+    (or <code>DIALO_GMAIL_TOKEN_JSON</code>) to a refresh token with its client id and secret; <code>DIALO_MAIL_SENDER</code> is optional.
+    {% elif transport == "invalid" %}<code>DIALO_MAIL_TRANSPORT</code> must be <code>graph</code> or <code>gmail</code>.
+    {% else %}To send, set <code>DIALO_GRAPH_ENV_FILE</code> (or the <code>DIALO_GRAPH_*</code>
+    settings) to an Entra app with the Mail.Send permission, and <code>DIALO_MAIL_SENDER</code> to the mailbox Dialo sends as.
+    Or set <code>DIALO_MAIL_TRANSPORT=gmail</code> to send through Gmail.{% endif %}</span>{% endif %}{% endif %}
+  {% if admin %}<span class="muted small">Mail transport: {{ provider }}.</span>{% endif %}
 </div>
 
 {% if borrowed %}<div class="banner err">{{ borrowed }}</div>{% endif %}
@@ -22,13 +27,13 @@
       <td class="small">{{ u.to|join(", ") }}</td>
       <td class="small">{% if u.status == "sending" %}<span class="pill warn">Unknown: check the mailbox</span>
         {% elif u.status == "gave_up" %}<span class="pill bad">Gave up</span>
-        {% else %}<span class="pill">Retrying {{ u.next_try_at[11:16] if u.next_try_at else "" }} UTC</span>{% endif %}
+        {% else %}<span class="pill">Retrying {{ u.next_try_at|local("%H:%M", "") }}</span>{% endif %}
         {% if u.error %}<br><span class="muted">{{ u.error }}</span>{% endif %}</td>
       <td>{% if u.status in ("sending", "gave_up") %}<form method="post" action="/emails/retry" class="inline">
         <input type="hidden" name="key" value="{{ u.key }}"><button class="btn ghost small">Send again</button></form>{% endif %}</td>
     </tr>{% endfor %}
   </table>
-  <p class="muted small" style="margin:8px 0 0">"Unknown" means Microsoft may have taken the email before the connection dropped: check the mailbox before sending again.</p>
+  <p class="muted small" style="margin:8px 0 0">"Unknown" means the mail provider may have taken the email before the connection dropped: check the mailbox before sending again.</p>
 </div>{% endif %}
 
 <div class="card">
@@ -37,7 +42,7 @@
       <tr><th>Meeting</th><th>Lead score</th><th></th></tr>
       {% for r in recaps %}{% set s = r.stored %}<tr>
         <td>{{ meeting_title(s) if meeting_title is defined else (s.meeting.title or (s.meeting.platform|platform_name ~ " meeting")) }}<br><span class="muted small">{{ s.analyzed_at|local("%d %b, %H:%M") }}{% if r.sent %} · recap sent{% endif %}</span></td>
-        <td><span class="pill">{{ s.analysis.lead_score.score }}</span></td>
+        <td><span class="pill {{ score_tone(s.analysis.lead_score.score) }}">{{ s.analysis.lead_score.score }}</span></td>
         <td class="nowrap small"><a href="/emails/recap/{{ s.meeting.meeting_id }}">Recap</a> · <a href="/emails/customer/{{ s.meeting.meeting_id }}">Customer draft</a></td>
       </tr>{% endfor %}
     </table>{% else %}<p class="muted">No meetings analysed in the last two weeks.</p>{% endif %}
@@ -76,7 +81,7 @@
 <details class="card fold" id="style">
   <summary><span class="fold-title">Your follow-up email template</span><span class="muted small">{{ 'set' if style else 'how the customer draft should sound' }}</span></summary>
   <div class="fold-body">
-  <p class="muted small">Claude drafts the follow-up email to the customer after each of your meetings. Set how it should sound; it never sends it for you.</p>
+  <p class="muted small">Dialo AI drafts the follow-up email to the customer after each of your meetings. Set how it should sound; it never sends it for you.</p>
   <form method="post" action="/emails/style" class="style-form">
     <label>Tone <select name="tone">{% for key, label in tones.items() %}<option value="{{ key }}" {{ 'selected' if style and style.tone == key }}>{{ label }}</option>{% endfor %}</select></label>
     <label>Opening <input name="greeting" maxlength="80" value="{{ style.greeting if style else '' }}" placeholder="Hi {first name}, thanks for your time today."></label>
@@ -98,7 +103,7 @@
     <label class="choice"><input type="checkbox" name="auto_recaps" {{ 'checked' if settings.auto_recaps }}> Send the recap automatically after each meeting is analysed</label>
     <label class="choice small" style="margin-left:24px">To
       <select name="recap_audience">{% for key, label in audiences.items() %}<option value="{{ key }}" {{ 'selected' if key == settings.recap_audience }}>{{ label }}</option>{% endfor %}</select></label>
-    <label class="choice"><input type="checkbox" name="auto_weekly" {{ 'checked' if settings.auto_weekly }}> Send the weekly emails on Monday at 9:00</label>
+    <label class="choice"><input type="checkbox" name="auto_weekly" {{ 'checked' if settings.auto_weekly }}> Send the weekly emails on Monday at 9:00, in each person's time zone</label>
     <label class="choice"><input type="checkbox" name="auto_prep" {{ 'checked' if settings.auto_prep }}> Send pre-meeting notes before external meetings,
       <select name="prep_hours">{% for h in prep_hours %}<option value="{{ h }}" {{ 'selected' if h == settings.prep_hours }}>{{ h }} hours</option>{% endfor %}</select> before</label>
     <label class="choice small" style="margin-left:24px"><input type="checkbox" name="prep_half_hour" {{ 'checked' if settings.prep_half_hour }}> and again 30 minutes before</label>
@@ -115,7 +120,7 @@
   {% if log %}<table>
     <tr><th>When</th><th>Email</th><th>To</th><th></th></tr>
     {% for e in log %}<tr>
-      <td class="small nowrap">{{ e.sent_at[:16].replace('T', ' ') }} UTC</td>
+      <td class="small nowrap">{{ e.sent_at|local }}</td>
       <td class="small">{{ e.subject }}<br><span class="muted">{{ 'test, ' if e.key.startswith('test:') }}by {{ e.sent_by }}</span></td>
       <td class="small">{{ e.to|join(", ") }}</td>
       <td class="small">{% if e.ok %}<span class="pill good">Sent</span>{% else %}<span class="pill bad">Failed</span><br><span class="muted">{{ e.error }}</span>{% endif %}</td>

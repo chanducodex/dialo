@@ -1,0 +1,16 @@
+{#- The company's recording notice on a live meeting, for the person running it (context: live, can_act) -#}
+{% from "_icons.html" import icon %}
+{% if live and can_act and recording_notice is defined %}{% set notice = recording_notice() %}{% if notice %}
+<link rel="stylesheet" href="/static/policy.css?v={{ asset_v }}">
+<div class="card notice-card">
+  <h2>Recording notice</h2>
+  <p class="muted small">Say this at the start of the call:</p>
+  <p class="notice-say" id="recording-say">{{ notice.say }}</p>
+  <p class="notice-text" id="recording-notice">{{ notice.text }}{% if notice.contact %}
+Privacy questions: {{ notice.contact }}{% endif %}</p>
+  <div class="row">
+    <button type="button" class="btn ghost small" data-copy="recording-say">{{ icon("copy") }}Copy what to say</button>
+    <button type="button" class="btn ghost small" data-copy="recording-notice">{{ icon("copy") }}Copy the notice</button>
+  </div>
+</div>
+{% endif %}{% endif %}

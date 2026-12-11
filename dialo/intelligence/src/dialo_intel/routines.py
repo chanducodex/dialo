@@ -11,12 +11,16 @@ import os
 import re
 import threading
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone, tzinfo
 
+from dialo_intel import heartbeat
 from dialo_intel.accounts_view import outside_domains, own_domains
 from dialo_intel.ask import ask_across, citation_number
 from dialo_intel.engine_client import EngineError
+from dialo_intel.log_redact import describe_error
+from dialo_intel.notes_overlay import edited_all
 from dialo_intel.routines_store import Routine, RoutineStore, Run, Spec
+from dialo_intel.user_tz import person_zone, server_zone
 
 log = logging.getLogger("dialo.routines")
 SCOPES = {"mine": "My meetings", "team": "The team's meetings", "account": "One account"}
@@ -54,16 +58,19 @@ def clean_spec(name: str, question: str, scope: str, account: str, cadence: str,
     return Spec(name, question, scope, domain if scope == "account" else "", cadence, int(day), at.strip(), bool(email))
 
 
-def next_run(spec: Spec, after: datetime) -> datetime:
-    """The first scheduled moment strictly after `after`, in this machine's local time, as UTC."""
-    local = after.astimezone()
+def next_run(spec: Spec, after: datetime, zone: tzinfo | None = None) -> datetime:
+    """The first scheduled moment strictly after `after`, at the routine's wall-clock time in `zone` (the owner's;
+    the server's when None), as UTC. Each day's time is placed on that day's own offset, so it stays put across
+    daylight-saving changes."""
+    zone = zone or server_zone()
     hour, minute = (int(part) for part in spec.at.split(":"))
-    candidate = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    day = after.astimezone(zone).date()
     for _ in range(9):
-        on_day = spec.cadence == "daily" or candidate.weekday() == spec.weekday
-        if on_day and candidate > local:
-            return candidate.astimezone(timezone.utc)
-        candidate = (candidate + timedelta(days=1)).replace(hour=hour, minute=minute)
+        candidate = datetime.combine(day, time(hour, minute), tzinfo=zone).astimezone(timezone.utc)
+        on_day = spec.cadence == "daily" or day.weekday() == spec.weekday
+        if on_day and candidate > after:
+            return candidate
+        day += timedelta(days=1)
     raise ValueError("no next run found")
 
 
@@ -104,11 +111,11 @@ class RoutineRunner:
             if user is None or not user.active:
                 return self.store.record_run(routine.id, False, {}, "The owner's account is turned off.")
             try:
-                answer, links = ask_across(self.service.ask_llm, routine.spec.question, self.material(user, routine.spec),
-                                         link_text=False)
+                reports = edited_all(self.service, self.material(user, routine.spec))   # with people's edits
+                answer, links = ask_across(self.service.ask_llm, routine.spec.question, reports, link_text=False)
             except (RuntimeError, ValueError) as error:
-                log.warning("routine %s failed: %s", routine.id, error)
-                return self.store.record_run(routine.id, False, {}, "Claude couldn't answer this time.")
+                log.warning("routine %s failed: %s", routine.id, describe_error(error))
+                return self.store.record_run(routine.id, False, {}, "Dialo AI couldn't answer this time.")
             cited = [links.get(citation_number(c.where)) for c in answer.citations]
             run = self.store.record_run(routine.id, True, {**answer.model_dump(), "meeting_ids": cited})
         if routine.spec.email and self.deliver is not None:
@@ -129,14 +136,17 @@ class RoutineRunner:
             return 0
         done = 0
         for routine in self.store.due(now):
-            self.store.scheduled(routine.id, next_run(routine.spec, now).isoformat(), now.isoformat())
+            zone = person_zone(self.accounts.users.by_id(routine.user_id))
+            self.store.scheduled(routine.id, next_run(routine.spec, now, zone).isoformat(), now.isoformat())
             self.run(routine)
+            heartbeat.progress("routines")           # a pass of many routines is long, but not stalled
             done += 1
         return done
 
 
 def routines_loop(runner: RoutineRunner, every_s: int, done: threading.Event) -> None:
     while not done.wait(every_s):
+        heartbeat.beat("routines", every_s, stale_after_s=max(3 * every_s, 1800))   # passes wait on Claude
         try:
             runner.run_due()
         except Exception as error:           # the loop must survive anything one pass hits

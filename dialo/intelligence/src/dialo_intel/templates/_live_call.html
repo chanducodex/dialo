@@ -1,0 +1,25 @@
+{# Profile: live-call choices (web_live_call.py). frame.js asks the browser for alert permission (data-browser-alerts). #}
+{% if live_call_choices is defined %}{% with lc = live_call_choices(user) %}
+<div class="card" id="live-call">
+  <h2>Live calls</h2>
+  <form method="post" action="/profile/live-call" class="live-call-form">
+    <fieldset class="live-call-choice">
+      <legend>Live notes in every call</legend>
+      <label><input type="radio" name="live_notes" value="on" {{ 'checked' if lc.chosen is true }}> On: they start when the notetaker gets in</label>
+      <label><input type="radio" name="live_notes" value="off" {{ 'checked' if lc.chosen is false }}> Off: I turn them on during a call</label>
+      <label><input type="radio" name="live_notes" value="default" {{ 'checked' if lc.chosen is none }}> Follow the team default ({{ 'on' if lc.default else 'off' }})</label>
+    </fieldset>
+    <label><input type="checkbox" name="lobby_email" {{ 'checked' if lc.lobby_email }}> Email me when my notetaker is waiting in a lobby</label>
+    {% if not lc.mail_on %}<p class="muted small">Dialo's email isn't set up yet, so nothing is emailed for now.</p>{% endif %}
+    <div><button class="btn ghost">Save</button></div>
+  </form>
+  <h3>Browser alerts</h3>
+  <p class="muted small" data-browser-alerts-state>An alert on this computer when your notetaker is waiting in a lobby or someone mentions you, while Dialo is open in a tab.</p>
+  <button type="button" class="btn ghost small" data-browser-alerts>Turn on browser alerts</button>
+  {% if user.can("users.manage") %}
+  <h3>Team default</h3>
+  <form method="post" action="/profile/live-call/default" class="row">
+    <label><input type="checkbox" name="on" {{ 'checked' if lc.default }}> Live notes in every call for people who haven't chosen</label>
+    <button class="btn ghost small">Save</button>
+  </form>{% endif %}
+</div>{% endwith %}{% endif %}

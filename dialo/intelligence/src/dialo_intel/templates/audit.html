@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Audit log{% endblock %}
+{% block content %}
+<h1>Audit log</h1>
+<p class="muted">Who opened, played, exported, shared or deleted what, and every change to people and settings. Rows hold
+  ids and action names, never a meeting's title or anything said in it. Rows can't be changed, and each is kept for
+  {{ keep_days }} days.</p>
+
+<div class="card">
+  <form method="get" action="/admin/audit" class="row">
+    <input type="text" name="person" value="{{ where.person }}" list="audit-people" placeholder="Person's email" aria-label="Person">
+    <datalist id="audit-people">{% for p in people %}<option value="{{ p }}">{% endfor %}</datalist>
+    <select name="action" aria-label="Action"><option value="">Any action</option>
+      {% for a in actions %}<option value="{{ a }}" {{ 'selected' if a == where.action }}>{{ a }}</option>{% endfor %}</select>
+    <input type="number" name="meeting" min="1" value="{{ where.meeting or '' }}" placeholder="Meeting id" aria-label="Meeting id">
+    <input type="date" name="start" value="{{ where.start or '' }}" aria-label="From">
+    <input type="date" name="end" value="{{ where.end or '' }}" aria-label="To">
+    <button class="btn">Filter</button>
+    {% if where.params() %}<a class="btn ghost" href="/admin/audit">Clear</a>{% endif %}
+    <a class="btn ghost" href="/admin/audit.csv{{ '?' ~ csv_query if csv_query }}">{{ icon("download") }}Download CSV</a>
+  </form>
+  <p class="muted small">A person matches what they did and what was done to them. Dates are in your time zone; the CSV
+    download has the rows shown here, with times in UTC.</p>
+</div>
+
+<div class="card">
+  {% if rows %}
+  <table data-audit-rows>
+    <tr><th>When</th><th>Who</th><th>What</th><th>Meeting</th><th>Whom or what</th><th></th></tr>
+    {% for a in rows %}<tr class="small"><td>{{ a.at|local }}</td><td>{{ a.actor }}</td><td>{{ a.action }}</td>
+      <td>{% if a.meeting_id %}<a href="/meetings/{{ a.meeting_id }}">{{ a.meeting_id }}</a>{% endif %}</td>
+      <td>{{ a.target }}</td><td class="muted">{{ a.detail }}</td></tr>
+    {% endfor %}
+  </table>
+  {% if older %}<p class="small"><a href="/admin/audit?{{ older }}">Older entries</a></p>{% endif %}
+  {% else %}
+  <p class="muted">Nothing matches these filters.</p>
+  {% endif %}
+</div>
+{% endblock %}

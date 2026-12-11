@@ -250,6 +250,45 @@ def test_a_meeting_deleted_while_cutting_leaves_nothing_behind(tmp_path):
     assert world.store.link_by_id(link.id) is None and not any(world.store.clips_dir.iterdir())
 
 
+def test_a_deleted_recording_ends_its_clips_but_not_their_links(world):
+    token, link = make_clip(world)
+    world.jobs.run()
+    assert world.store.drop_meeting_clips(6, "The recording was deleted.", NOW) == [link.id]
+    public = world.client()
+    assert public.get(f"/s/{token}/recording").status_code == 404
+    assert public.get(f"/s/{token}/clip").json() == {"state": "failed"}
+    assert "CAQH" in public.get(f"/s/{token}").text                     # the transcript part still shows
+    assert not world.store.clip_path(link.id).exists() and world.store.link_by_id(link.id).revoked_at is None
+    assert "The recording was deleted." in world.client(ADMIN).get("/meetings/6/share").text
+
+
+def test_a_recording_deleted_while_cutting_is_never_published(tmp_path):
+    holder = {}
+    world = holder["world"] = clip_world(tmp_path, FakeCutter(
+        during=lambda: holder["world"].store.drop_meeting_clips(6, "The recording was deleted.", NOW)))
+    token, link = make_clip(world)
+    world.jobs.run()
+    found = world.store.link_by_id(link.id)
+    assert (found.clip_state, found.clip_error) == ("failed", "The recording was deleted.")
+    assert world.cutter.calls and not any(world.store.clips_dir.iterdir())
+
+
+def test_a_recording_deleted_as_its_clip_is_published_never_shows_ready(world):
+    store, set_clip = world.store, world.store.set_clip
+
+    def deleted_just_before(link_id, state, **kw):
+        if state == "ready":
+            store.drop_meeting_clips(6, "The recording was deleted.", NOW)
+        return set_clip(link_id, state, **kw)
+    store.set_clip = deleted_just_before
+    token, link = make_clip(world)
+    world.jobs.run()
+    found = store.link_by_id(link.id)
+    assert (found.clip_state, found.clip_error) == ("failed", "The recording was deleted.")
+    assert not any(store.clips_dir.iterdir())
+    assert "Clip ready" not in world.client(ADMIN).get("/meetings/6/share").text
+
+
 @pytest.mark.parametrize("status, headers, reason", [
     (500, {"content-length": "4"}, "didn't send the recording (500)"),
     (200, {"content-length": str(9 * GIB)}, "too large"),
