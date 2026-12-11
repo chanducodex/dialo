@@ -1,0 +1,11 @@
+# Adds the Claude CLI to the Dialo image, so Dialo AI can run through a Claude subscription token
+# (CLAUDE_CODE_OAUTH_TOKEN) instead of an API key. Built by ops/build.sh on top of the freshly built Dialo image.
+ARG BASE
+FROM ${BASE}
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends nodejs npm ca-certificates \
+ && npm install -g --omit=dev @anthropic-ai/claude-code@2.1.337 \
+ && npm cache clean --force && rm -rf /var/lib/apt/lists/* /root/.npm \
+ && claude --version
+USER dialo

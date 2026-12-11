@@ -1,0 +1,32 @@
+#!/bin/sh
+# Copy each notetaker's Teams captions out of its container into Dialo's data volume, one folder per meeting:
+#   <dest>/<meeting id>/<session>.captions.jsonl
+# Dialo reads them there (DIALO_CAPTIONS_DIR=/data/captions) as a fallback transcript. A running notetaker is
+# copied on every run; a stopped one is copied once more and then remembered, so it isn't copied again.
+set -eu
+DEST=/var/lib/docker/volumes/dialo-engine_dialo-data/_data/captions
+DONE=/var/lib/dialo-save-captions
+PREFIX=vexa-mtg-
+OWNER=10001
+
+install -d -o "$OWNER" -g "$OWNER" -m 750 "$DEST"
+install -d -o root -g root -m 700 "$DONE"
+
+docker ps -a --filter "name=^${PREFIX}" --format '{{.Names}} {{.State}}' | while read -r name state; do
+  id=$(printf '%s' "$name" | sed -nE "s/^${PREFIX}([0-9]{1,12})-[a-z0-9]{1,32}\$/\\1/p")
+  [ -n "$id" ] || continue
+  [ -e "$DONE/$name" ] && continue
+  tmp=$(mktemp -d)
+  if docker cp "$name:/tmp/captured-signal/." "$tmp" >/dev/null 2>&1; then
+    for f in "$tmp"/*.captions.jsonl; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      dir="$DEST/$id"
+      install -d -o "$OWNER" -g "$OWNER" -m 750 "$dir"
+      base=$(basename "$f")
+      install -o "$OWNER" -g "$OWNER" -m 640 "$f" "$dir/.$base.part"
+      mv -f "$dir/.$base.part" "$dir/$base"
+    done
+  fi
+  rm -rf "$tmp"
+  case "$state" in exited|dead) touch "$DONE/$name" ;; esac
+done

@@ -117,6 +117,7 @@ Enter to save and Ctrl+X to exit.
 | `DIALO_MS_TENANT_ID`, `DIALO_MS_CLIENT_ID`, `DIALO_MS_CLIENT_SECRET` | your Entra sign-in app's tenant ID, client ID and secret (optional) |
 | `HUBSPOT_TOKEN` | a HubSpot private-app token (optional; without it HubSpot is a preview) |
 | `DIALO_GRAPH_*`, `DIALO_MAIL_SENDER` | Microsoft 365 email sending (optional; without it emails are previews) |
+| `DIALO_MAIL_TRANSPORT=gmail`, `DIALO_GMAIL_TOKEN_FILE` or `DIALO_GMAIL_TOKEN_JSON` | send through Gmail instead (a JSON with `refresh_token`, `client_id`, `client_secret`; the file must be inside the container, e.g. `/data/gmail-token.json`). `DIALO_MAIL_SENDER` is then optional. The same mail setup sends the "Email me a code" sign-in codes |
 
 Run `prepare-env.sh` again: it says "settings complete" when nothing required is missing. Never paste this
 file into email or chat. It holds every secret, and it is readable only by the `dialo` user.

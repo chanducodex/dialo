@@ -1,0 +1,223 @@
+diff --git a/core/agent/control_plane/api.py b/core/agent/control_plane/api.py
+index 4625b960..6f6948d6 100644
+--- a/core/agent/control_plane/api.py
++++ b/core/agent/control_plane/api.py
+@@ -24,11 +24,13 @@ import hmac
+ import json
+ import logging
+ import re
++import threading
+ import time
+ from pathlib import Path
+ from typing import Callable, Iterator, Optional
+ 
+ from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
++from fastapi.concurrency import run_in_threadpool
+ from fastapi.responses import JSONResponse, StreamingResponse
+ from jsonschema.exceptions import ValidationError
+ from pydantic import BaseModel
+@@ -71,9 +73,17 @@ from control_plane.dispatch import Dispatcher
+ from control_plane.events import event_to_invocation
+ from shared.ports import SchedulerPort, StreamReader
+ from control_plane.workspace_reader import WorkspaceReader
++from control_plane import workspace_writer as ws_writer
++from shared.adapters import WorkspaceBusyError
+ 
+ logger = logging.getLogger("agent_api.api")
+ MAX_UPLOAD_BYTES = 25 * 1024 * 1024
++# Raw-body cap for the JSON workspace writes: 1 MiB of content can JSON-escape to ~6x; reject anything
++# bigger before parsing it (the content itself is capped at 1 MiB of UTF-8 by workspace_writer).
++MAX_WRITE_BODY_BYTES = 8 * 1024 * 1024
++# At most this many workspace writes run at once (each may wait on a per-workspace lock); more → 503.
++MAX_CONCURRENT_WRITES = 8
++_WRITE_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_WRITES)
+ MEETING_STREAM_TRANSCRIPT_REPLAY = 80
+ MEETING_STREAM_OUTPUT_REPLAY = 160
+ # How long the SSE keeps draining after session_end when the copilot HAS written notes but its
+@@ -1493,6 +1503,129 @@ def create_app(
+             raise HTTPException(status_code=404, detail="not found")
+         return {"path": path, "content": content}
+ 
++    # ── workspace WRITES — create/save, rename/move, delete one path; each is its own commit authored by
++    # the caller (control_plane.workspace_writer). Same resolution + read authorization as the reads
++    # (_read_target); a SHARED workspace additionally needs a writer role (owner/contributor).
++    def _write_target(request: Request, subject: str, slug: Optional[str]) -> Path:
++        if not subject or subject.startswith(".") or "/" in subject or "\\" in subject:
++            raise HTTPException(status_code=400, detail="invalid subject")
++        try:
++            base = _read_target(request, slug)  # identical resolution; a slug outside the mount set → 403
++        except ValueError:
++            raise HTTPException(status_code=400, detail="invalid subject")
++        target = (slug or "").strip()
++        if not target or target == subject or target == system_mounts.SYSTEM_SLUG:
++            return base  # the caller's own primary / own _system
++        if any(m.slug == target for m in active_workspaces(wsr.root, subject)):
++            return base  # one of the caller's own (non-primary) workspaces
++        if membership_mod.is_member(wsr.root, target, subject) in ("owner", "contributor"):
++            return base  # shared: the role is re-read authoritatively from policy/members.json
++        raise HTTPException(status_code=403, detail="read-only access to this workspace")
++
++    def _commit_author(request: Request, subject: str) -> tuple[str, str]:
++        """The git author for this caller's writes — the SAME principal the dispatcher stamps on a chat
++        turn's commit (dispatch.py: name = VEXA_PRINCIPAL_NAME | gateway-verified email | subject, email =
++        VEXA_PRINCIPAL_EMAIL | <subject>@vexa.local), so git_state_at classifies the commit as ``you``."""
++        email = (request.headers.get("x-user-email") or "").strip()
++        name = os.environ.get("VEXA_PRINCIPAL_NAME") or email or subject
++        mail = os.environ.get("VEXA_PRINCIPAL_EMAIL") or f"{subject}@vexa.local"
++
++        def clean(value: str) -> str:
++            return re.sub(r"[<>\x00-\x1f\x7f]", "", value).strip()[:200]
++
++        return clean(name) or subject, clean(mail) or f"{subject}@vexa.local"
++
++    async def _json_object(request: Request) -> dict:
++        """The request body as a JSON object — JSON content type only (a cross-site text/plain "simple
++        request" can't reach a write), bounded read, 400 (not 422) on anything malformed."""
++        media = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
++        if media != "application/json":
++            raise HTTPException(status_code=415, detail="Content-Type must be application/json")
++        size, chunks = 0, []
++        async for chunk in request.stream():
++            size += len(chunk)
++            if size > MAX_WRITE_BODY_BYTES:
++                raise HTTPException(status_code=413, detail="request too large")
++            chunks.append(chunk)
++        try:
++            body = json.loads(b"".join(chunks) or b"null")
++        except (ValueError, RecursionError):
++            raise HTTPException(status_code=400, detail="invalid JSON body")
++        if not isinstance(body, dict):
++            raise HTTPException(status_code=400, detail="body must be a JSON object")
++        if body.get("slug") is not None and not isinstance(body.get("slug"), str):
++            raise HTTPException(status_code=400, detail="slug must be a string or null")
++        return body
++
++    def _run_write(request: Request, slug: Optional[str],
++                   op: Callable[[Path, tuple[str, str]], dict]) -> dict:
++        subject = subject_of(request)
++        base = _write_target(request, subject, slug)
++        try:
++            return op(base, _commit_author(request, subject))
++        except ws_writer.WriteError as e:
++            raise HTTPException(status_code=e.status, detail=e.detail)
++        except WorkspaceBusyError:
++            raise HTTPException(status_code=503, detail="workspace busy, retry")
++        except ws_writer.CommitError:
++            logger.exception("workspace write: commit failed subject=%s", subject)
++            raise HTTPException(status_code=500, detail="commit failed")
++        except OSError:
++            logger.exception("workspace write: filesystem error subject=%s", subject)
++            raise HTTPException(status_code=500, detail="filesystem error")
++
++    async def _dispatch_write(request: Request, slug: Optional[str],
++                              op: Callable[[Path, tuple[str, str]], dict]) -> dict:
++        """Run a write in the threadpool, but never more than MAX_CONCURRENT_WRITES at once — a workspace
++        whose lock is held can't park enough threads to starve the read routes (503 instead)."""
++        if not _WRITE_SLOTS.acquire(blocking=False):
++            raise HTTPException(status_code=503, detail="too many concurrent workspace writes, retry")
++        try:
++            return await run_in_threadpool(_run_write, request, slug, op)
++        finally:
++            _WRITE_SLOTS.release()
++
++    @app.post("/api/workspace/file", status_code=201)
++    async def ws_file_write(request: Request):
++        """Create (``create_only``, the default → 409 if it exists) or save one text file; commits
++        ``Create|Update <path>``. Body ``{path, content, slug?, create_only?}`` → ``{path, sha, created}``."""
++        body = await _json_object(request)
++        create_only = body.get("create_only", True)
++        create_only = True if create_only is None else create_only
++        if not isinstance(create_only, bool):
++            raise HTTPException(status_code=400, detail="create_only must be a boolean")
++
++        def op(base: Path, author: tuple[str, str]) -> dict:
++            res = ws_writer.save_file(wsr.root, base, body.get("path"), body.get("content"),
++                                      create_only=create_only, author=author)
++            return {"path": res.path, "sha": res.sha, "created": res.created}
++
++        return await _dispatch_write(request, body.get("slug"), op)
++
++    @app.post("/api/workspace/file/move")
++    async def ws_file_move(request: Request):
++        """Rename/move a file or folder within one workspace; commits ``Rename <from> → <to>``.
++        Body ``{from, to, slug?}`` → ``{from, to, sha}``. 404 missing · 409 ``to`` exists."""
++        body = await _json_object(request)
++
++        def op(base: Path, author: tuple[str, str]) -> dict:
++            sha = ws_writer.move_path(wsr.root, base, body.get("from"), body.get("to"), author=author)
++            return {"from": body["from"], "to": body["to"], "sha": sha}
++
++        return await _dispatch_write(request, body.get("slug"), op)
++
++    @app.post("/api/workspace/file/delete")
++    async def ws_file_delete(request: Request):
++        """Delete a file or folder (recursive); commits ``Delete <path>`` (recoverable from history).
++        Body ``{path, slug?}`` → ``{path, sha}``. 404 missing."""
++        body = await _json_object(request)
++
++        def op(base: Path, author: tuple[str, str]) -> dict:
++            sha = ws_writer.delete_path(wsr.root, base, body.get("path"), author=author)
++            return {"path": body["path"], "sha": sha}
++
++        return await _dispatch_write(request, body.get("slug"), op)
++
+     @app.get("/api/workspace/git")
+     def ws_git(request: Request, slug: Optional[str] = None):
+         """Author-attributed source-control state (branch · working changes · recent commits) of a
+diff --git a/dialo/deploy/hetzner/scripts/backup.sh b/dialo/deploy/hetzner/scripts/backup.sh
+index 2eb1742b..c6f97fe3 100755
+--- a/dialo/deploy/hetzner/scripts/backup.sh
++++ b/dialo/deploy/hetzner/scripts/backup.sh
+@@ -11,8 +11,8 @@
+ set -euo pipefail
+ . "$(dirname "$0")/lib.sh"
+ 
+-KEEP_DAILY=14
+-KEEP_WEEKLY=8
++KEEP_DAILY=7
++KEEP_WEEKLY=0
+ TOOLS=dialo/backup-tools:1
+ 
+ ts="$(date -u +%Y%m%dT%H%M%SZ)"
+@@ -59,13 +59,14 @@ cp "$ENV_FILE" "$target/settings.env"
+ chmod 600 "$target/settings.env"
+ git -C "$REPO" rev-parse HEAD > "$target/commit"
+ 
+-if [ "$(date -u +%u)" = 7 ] && [ ! -d "$BACKUP_DIR/weekly/${ts:0:8}" ]; then
++if [ "$KEEP_WEEKLY" -gt 0 ] && [ "$(date -u +%u)" = 7 ] && [ ! -d "$BACKUP_DIR/weekly/${ts:0:8}" ]; then
+   cp -al "$target" "$BACKUP_DIR/weekly/${ts:0:8}"
+   log "kept as this week's backup"
+ fi
+ 
+ prune() {
+   local dir="$1" keep="$2"
++  [ "$keep" -gt 0 ] || return 0
+   find "$dir" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | head -n "-$keep" | while read -r old; do
+     rm -rf "${dir:?}/$old"
+   done
+diff --git a/dialo/deploy/hetzner/scripts/lib.sh b/dialo/deploy/hetzner/scripts/lib.sh
+index 36fe28da..531d09d7 100644
+--- a/dialo/deploy/hetzner/scripts/lib.sh
++++ b/dialo/deploy/hetzner/scripts/lib.sh
+@@ -6,18 +6,18 @@
+ DIALO_HOME="${DIALO_HOME:-/opt/dialo}"
+ REPO="$DIALO_HOME/repo"                       # git clone of the Dialo fork (branch: dialo)
+ ENV_FILE="$DIALO_HOME/.env"                   # the ONE settings file (secrets: chmod 600, never in git)
+-BACKUP_DIR="$DIALO_HOME/backups"
++BACKUP_DIR="${BACKUP_DIR:-/var/backups/dialo}"        # server override
+ STATE_DIR="$DIALO_HOME/state"
+ HETZNER="$REPO/dialo/deploy/hetzner"
+ COMPOSE_DIR="$REPO/deploy/compose"
+-PROJECT="vexa-v012"                           # the engine compose file's project name (volume prefix)
++PROJECT="${COMPOSE_PROJECT_NAME:-dialo-engine}"   # server override
+ 
+ # docker compose for the whole system: the engine's compose file + Dialo's production layer.
+ # DIALO_VERSION picks the Dialo image: the one deploy.sh last started, unless the caller sets it.
+ dc() {
+   DIALO_VERSION="${DIALO_VERSION:-$(cat "$STATE_DIR/dialo-version" 2>/dev/null || echo latest)}" \
+   docker compose --project-directory "$COMPOSE_DIR" --env-file "$ENV_FILE" \
+-    -f "$COMPOSE_DIR/docker-compose.yml" -f "$HETZNER/docker-compose.prod.yml" "$@"
++    -f "$COMPOSE_DIR/docker-compose.yml" -f "$HETZNER/docker-compose.prod.yml" -f "$DIALO_HOME/overlay/docker-compose.server.yml" "$@"
+ }
+ 
+ log() { printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }

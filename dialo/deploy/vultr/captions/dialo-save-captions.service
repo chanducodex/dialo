@@ -1,0 +1,8 @@
+[Unit]
+Description=Copy notetaker Teams captions into Dialo data
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/dialo-save-captions

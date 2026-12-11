@@ -34,6 +34,7 @@ services:
       DIALO_HOST: 0.0.0.0
       DIALO_PORT: "3220"
       DIALO_DATA_DIR: /data
+      TZ: ${DIALO_TZ:-UTC}                           # used only for people whose own time zone Dialo hasn't seen yet
       DIALO_BOT_NAME: ${DIALO_BOT_NAME:-Dialo Notetaker}
       DIALO_ALLOWED_EMAIL_DOMAINS: ${DIALO_ALLOWED_EMAIL_DOMAINS:-}
       DIALO_SESSION_COOKIE: ${DIALO_SESSION_COOKIE:-dialo_session}
@@ -47,6 +48,11 @@ services:
       DIALO_GRAPH_CLIENT_ID: ${DIALO_GRAPH_CLIENT_ID:-}
       DIALO_GRAPH_CLIENT_SECRET: ${DIALO_GRAPH_CLIENT_SECRET:-}
       DIALO_MAIL_SENDER: ${DIALO_MAIL_SENDER:-}
+      DIALO_MAIL_TRANSPORT: ${DIALO_MAIL_TRANSPORT:-}
+      DIALO_MAIL_SENDER_NAME: ${DIALO_MAIL_SENDER_NAME:-}
+      DIALO_MAIL_REPLY_TO: ${DIALO_MAIL_REPLY_TO:-}
+      DIALO_GMAIL_TOKEN_FILE: ${DIALO_GMAIL_TOKEN_FILE:-}
+      DIALO_GMAIL_TOKEN_JSON: ${DIALO_GMAIL_TOKEN_JSON:-}
       HUBSPOT_TOKEN: ${HUBSPOT_TOKEN:-}
     volumes:
       - dialo-data:/data

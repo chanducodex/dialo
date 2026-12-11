@@ -1,0 +1,68 @@
+# Server-specific layer on top of the engine's compose file and Dialo's production layer (hetzner/docker-compose.prod.yml).
+# On the server this file is /opt/dialo/overlay/docker-compose.server.yml, outside the git checkout; dialo/deploy/vultr keeps a copy. Adds the CPU speech-to-text service (this server has no GPU).
+# Project name: dialo-engine (COMPOSE_PROJECT_NAME in /opt/dialo/.env).
+services:
+  transcription:
+    build:
+      context: ../..
+      dockerfile: core/meetings/services/transcription/Dockerfile.cpu
+    image: dialo/transcription-cpu:${IMAGE_TAG:-dev}
+    restart: unless-stopped
+    environment:
+      - WORKER_ID=1
+      - MODEL_SIZE=${STT_MODEL_SIZE:-base}
+      - DEVICE=cpu
+      - COMPUTE_TYPE=int8
+      - CPU_THREADS=${STT_CPU_THREADS:-2}
+      - API_TOKEN=${TRANSCRIPTION_SERVICE_TOKEN:-}
+    volumes:
+      - transcription-models:/app/models
+    networks: [vexa]
+    mem_limit: 2g
+  dialo:
+    environment:
+      # empty = Claude API when ANTHROPIC_API_KEY is set, otherwise AI features report that no key is set
+      # (the production layer forces api, which stops Dialo starting while the key is still empty)
+      DIALO_LLM: ${DIALO_LLM:-}
+      DIALO_ENGINE_MEETING_API_URL: http://meeting-api:8080
+      DIALO_ENGINE_ENV_FILE: /run/engine-public.env
+      # Times in India time unless the reader's browser says otherwise; Teams captions copied out of each
+      # notetaker by the host's dialo-save-captions timer, one folder per meeting
+      TZ: Asia/Kolkata
+      DIALO_CAPTIONS_DIR: /data/captions
+      # Email through Gmail (a refresh token for the sending mailbox, in a file only Dialo can read)
+      DIALO_MAIL_TRANSPORT: ${DIALO_MAIL_TRANSPORT:-}
+      DIALO_GMAIL_TOKEN_FILE: /run/dialo-gmail-token.json
+      DIALO_MAIL_SENDER_NAME: ${DIALO_MAIL_SENDER_NAME:-Dialo by Atlas Systems}
+      # Dialo AI through the Claude CLI baked into the image (ops/build.sh), signed in with a long-lived token
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+    volumes:
+      - /opt/dialo/overlay/engine-public.env:/run/engine-public.env:ro
+      - /opt/dialo/state/gmail-token.json:/run/dialo-gmail-token.json:ro
+  # Hosted speech-to-text (Deepgram) for better transcripts. DEMO: meeting audio goes to Deepgram (mip_opt_out=true).
+  stt-adapter:
+    build:
+      context: ../../dialo/stt-adapter
+      dockerfile: Dockerfile
+    image: dialo/stt-adapter:${DIALO_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      STT_PROVIDER: ${STT_PROVIDER:-}
+      STT_ADAPTER_TOKEN: ${STT_ADAPTER_TOKEN:-}
+      DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
+      STT_DEEPGRAM_MODEL: ${STT_DEEPGRAM_MODEL:-nova-3}
+      STT_LANGUAGE_MODE: ${STT_LANGUAGE_MODE:-pinned}
+      STT_MAX_CONCURRENCY: ${STT_MAX_CONCURRENCY:-8}
+    expose: ["8000"]
+    networks: [vexa]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+  meeting-api:
+    depends_on:
+      transcription: {condition: service_healthy}
+
+volumes:
+  transcription-models:

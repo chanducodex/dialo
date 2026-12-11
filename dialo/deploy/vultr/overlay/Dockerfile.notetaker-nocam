@@ -1,0 +1,8 @@
+# The video notetaker (records the meeting screen) without its fake camera. A camera device made Teams fail to set
+# up the call media ("BUNDLE group contains a codec collision for header extension"), so the bot joins with no
+# camera, as the stock bot does (/dev/null), and keeps the screen recording and the wide window.
+ARG BASE
+FROM ${BASE}
+RUN f=/app/core/meetings/modules/remote-browser/dist/args.js \
+ && sed -i "s#--use-file-for-fake-video-capture=/opt/dialo/dialo-camera.y4m#--use-file-for-fake-video-capture=/dev/null#" $f \
+ && grep -q "fake-video-capture=/dev/null" $f && ! grep -q "dialo-camera.y4m" $f
