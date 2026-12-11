@@ -1,0 +1,40 @@
+# Hosted STT adapter, DEMO ONLY: with deepgram/elevenlabs the audio of every meeting turn leaves this machine.
+#
+# An overlay for the engine's compose project. It is OFF unless the `hosted-stt` profile is enabled, so layering
+# this file in changes nothing until someone opts in. Add it after the engine file and the Dialo overlay, e.g.
+#
+#   docker compose --project-directory <repo>/deploy/compose \
+#     -f <repo>/deploy/compose/docker-compose.yml \
+#     -f <repo>/dialo/deploy/hetzner/docker-compose.prod.yml \
+#     -f <repo>/dialo/stt-adapter/compose.stt-adapter.yml \
+#     --profile hosted-stt up -d stt-adapter
+#
+# Paths are relative to the project directory (<repo>/deploy/compose), like the Dialo overlay's.
+# The values come from the project's .env (the root-only /opt/dialo/.env on the server): see README.md.
+#
+# Internal only: no `ports:`. The engine's notetaker containers join the project's `vexa` network and reach this
+# service as http://stt-adapter:8000. Nothing on the host or the internet can reach it.
+
+services:
+  stt-adapter:
+    profiles: ["hosted-stt"]
+    build:
+      context: ../../dialo/stt-adapter
+      dockerfile: Dockerfile
+    image: dialo/stt-adapter:${DIALO_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      STT_PROVIDER: ${STT_PROVIDER:-}              # empty = refuses to start; deepgram | elevenlabs | fake
+      STT_ADAPTER_TOKEN: ${STT_ADAPTER_TOKEN:-}    # also TRANSCRIPTION_SERVICE_TOKEN on the engine side
+      DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      STT_DEEPGRAM_MODEL: ${STT_DEEPGRAM_MODEL:-nova-3}
+      STT_LANGUAGE_MODE: ${STT_LANGUAGE_MODE:-pinned}
+      STT_MAX_CONCURRENCY: ${STT_MAX_CONCURRENCY:-8}
+    expose: ["8000"]
+    networks: [vexa]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128

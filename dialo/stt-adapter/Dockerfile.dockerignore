@@ -1,0 +1,7 @@
+# Build context is dialo/stt-adapter: send only what the image needs.
+*
+!pyproject.toml
+!uv.lock
+!src
+**/__pycache__
+**/*.pyc
