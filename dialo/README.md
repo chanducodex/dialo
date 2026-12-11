@@ -98,8 +98,15 @@ engine itself keeps everyone's meetings apart.
   calendar or because you sent the notetaker, within 3 hours. The time check stops one occurrence of a recurring
   Teams meeting from opening all the others.
 - **Turning someone off** signs them out everywhere, disconnects their calendar so the notetaker stops joining for
-  them, sets their bot limit to 0, and revokes their engine key. Their meetings are kept. The Users page keeps an
-  audit log.
+  them, sets their bot limit to 0, and revokes their engine key. Their meetings are kept.
+- **Audit log** (admins, Settings > Audit log): who viewed a meeting, streamed or downloaded a recording, exported a
+  transcript, created or opened a share link, deleted a meeting, or changed people and settings. Filter by person,
+  action, meeting and dates; export CSV (the export is on record too). Rows hold ids and action names, never a
+  meeting's title or anything said in it; they can't be changed and are kept 400 days.
+- **Recording policy** (admins): which meetings are recorded, meetings never recorded, the recording notice and the
+  guests' "Please don't record me" link. See [Recording policy and guest notice](#recording-policy-and-guest-notice).
+- **Data retention** (admins): how long recordings, transcripts and notes are kept (all off until set), legal hold,
+  and complete deletion. See [Data retention and legal hold](#data-retention-and-legal-hold).
 - **Email sign-in proves nothing about who is typing.** So Dialo only listens on this machine, and the setup code
   guards the admin claim. Use Microsoft single sign-on before Dialo goes on a network. Open it as
   `http://dialo.localhost:3220`, so its session cookie isn't shared with other apps on `127.0.0.1`.
@@ -227,6 +234,79 @@ A shared link opens a plain page with the title, date, recording, speaker timeli
 AI notes, scores, HubSpot or invitees. It isn't indexed by search engines, is rate-limited, and link tokens never
 appear in Dialo's logs. Deleting the meeting ends its links.
 
+## Playlists
+
+**Playlists** (More → Playlists, `/playlists`) are a call library for onboarding and coaching: whole meetings,
+moments and clips, in order, each with a note.
+- **Adding:** anyone who may open a meeting can add it from the meeting page ("Add to playlist"), whole or from one
+  point to another ("Now" takes the recording's current position), or send a clip's start and end from the clip form.
+  A playlist made while adding is private.
+- **Who sees a playlist:** it is private (its owner and the colleagues they share it with by name) or open to the
+  team (everyone signed in to Dialo). Only the owner renames it, changes who sees it, edits notes, reorders or removes
+  items, or deletes it.
+- **Each reader sees an item only when they may open its meeting themselves.** Any other item shows as unavailable,
+  with no title, note or link. An item opens its meeting with the recording at its moment.
+- **Private meetings** can only go in private playlists. They are taken out of a team playlist when it is read, and
+  when a playlist is opened to the team.
+- An item points at the meeting and copies nothing; deleting the meeting removes it. Up to 100 playlists per person
+  and 200 items per playlist. Changes are on the audit log.
+
+## Recording policy and guest notice
+
+Admins set the company's recording rules on Settings > Recording policy (`/settings/recording-policy`). Until an admin
+saves it, everyone's own rule applies and nothing is excluded. The policy comes before everyone's own rule and
+switches, and the planner applies it within a minute (only while `DIALO_PLAN_RECORDINGS` is on).
+- **Which meetings are recorded** for people without a rule: all with a link, only those with outside guests
+  (recommended), or only the ones each person switches on. A tick moves everyone whose rule records more down to it.
+  Untick "People may choose to record more than this" (on by default) to make it the most anyone records.
+- **Never record:** title words (whole words, any case; HR, legal, interview, 1:1 and privileged are suggested), email
+  domains, email addresses, and invites the calendar marks private. These win over anyone's switch.
+- **Manual sends** (Send now, Send again, a pasted link) to an excluded meeting are refused for members, with the
+  reason. An admin may confirm and send anyway; the override is on the audit log.
+
+**Recording notice** (empty means no notice): the notice, what the rep says at the start (a default sentence is
+offered) and an optional privacy contact. It shows on a live meeting to its owner and admins, with "Copy what to say"
+and "Copy the notice", and in prep emails.
+
+**Guest emails** ("Email the notice to outside guests about an hour before each recorded call", off by default):
+- They need Dialo's email set up. They go to the outside guests of calendar meetings Dialo will record, between an
+  hour and 5 minutes before the start, once per guest even when several colleagues have the invite. A meeting with
+  more than 25 outside guests gets none, and its owner is told under the bell to say the notice instead.
+- Each holds the notice, who records the call and when, and a signed "Please don't record me" link (`/optout/…`). The
+  page needs no sign-in, is rate-limited and isn't indexed. Its button is a form, so mail scanners that open links
+  change nothing.
+- **Before the call,** an opt-out switches the owner's notetaker off for that meeting and keeps colleagues' notetakers
+  out; the owner is told under the bell, and a manual send then needs an admin. **After the call,** the owner and every
+  admin are asked under the bell to review the recording and delete it if it should go.
+- The page lists the guests who asked not to be recorded. Each notice sent and each opt-out is on the audit log, and
+  both are kept when the meeting is deleted.
+
+## Data retention and legal hold
+
+Admins set how long Dialo keeps meetings on Settings > Data retention (`/settings/retention`). **Every limit is off
+(keep forever) until set.** Limits are 7 to 3650 days from when the meeting ended, and only finished meetings count.
+- **Recordings:** the video and audio, and clip links' cuts of them. The transcript and notes stay.
+- **Meetings with their transcripts:** the whole meeting, in the meeting engine and in Dialo, with its recording and
+  notes.
+- **AI notes:** the analysis and people's edits to it, Dialo AI answers and live notes, and what was made from them
+  (deal warnings, the week's story, ticked action items). The transcript stays.
+
+**The daily run** deletes what is past the limits, one run at a time; a delete that fails is tried again on the next
+run. Each run is on the audit log, with a row per meeting (what went, never the title).
+- "Show what would be deleted" previews it (it reads every account's meetings), and "Run now" runs it after a
+  confirmation. `dialo retention --dry-run` prints the same list, and `dialo retention` runs it.
+- The daily run needs `DIALO_AUTO_ANALYZE` on (the default).
+
+**Legal hold** keeps everything about a meeting and blocks Delete. An admin who may act on a meeting sets it on the
+meeting page ("Legal hold: keep everything") and lifts it there. The retention page also holds every meeting with an
+invitee at listed domains or addresses. A meeting's "How long it's kept" card shows when each part goes.
+
+**Deleting a meeting** (by hand or by the run) removes it from every Dialo store: notes and their edits, personal
+notes, live notes, comments, tracker hits, deal warnings, playlist items, chats about it, Dialo AI answers that cite it,
+the planner's decisions and ticked action items. Subjects of emails and Teams posts about it become "(meeting
+deleted)", and their send records stay, so nothing goes twice. The audit log, and the notices guests were sent and
+their opt-outs, stay.
+
 ## Accounts
 
 **Accounts** lists every customer company you've met, built from the analysed meetings you may see. Managers and
@@ -255,6 +335,33 @@ top risk, the owner and the HubSpot deal if one was used.
 - risks to address and open action items
 
 A first meeting with a company gets a discovery plan instead.
+
+## Deal warnings and Teams posts
+
+Dialo checks every customer account after each analysis and once a day, and warns when a deal turns risky. Admins set
+it up on Settings > Deal warnings and Teams (`/settings/alerts`). Warnings are on by default.
+- **Rules:** no recent activity (14 days without a meeting by default, 3 to 60 can be chosen), sentiment dropping, no
+  next step agreed, a competitor appeared, the economic buyer never present, single-threaded, and pricing not
+  discussed. Each has a severity and a confidence, and one question to ask on the next call. An account not met for 60
+  days is cold and doesn't warn; gaps that are normal after a first call wait for a second one.
+- **Where:** a count on Accounts, a Deal warnings card on the account with the meeting that shows it, and a Deal
+  warnings card on the Dashboard, high ones first. Each reader's warnings are built from the meetings they may read.
+- **The bell:** a new warning goes to the rep who recorded the meeting that shows it; high ones also go to managers
+  (to admins when there are none). Each warning is told once; one that stops showing is resolved and never fires again.
+- **Email** ("Email warnings too", off by default) goes to the same people once Dialo's email is set up, only to
+  company addresses (never public mail). Each person can turn it off on Profile → Teams channel.
+- **Teams channels:** each person can save a Teams Workflows link ("Post to a channel when a webhook request is
+  received") on Profile, and an admin can save the team channel. Only https links on Microsoft's workflow hosts are
+  accepted, and a saved link is never shown again or logged. **Nothing posts until someone saves a channel.**
+  - A person's channel gets the recaps of their own meetings and warnings about their deals. The team channel gets
+    every recap, and every warning first seen after the channel was saved.
+  - A recap goes once a meeting that ended in the last day is analysed, with the notes as people edited them. Words
+    said in the call, and the lead score and sentiment, are left out unless the admin allows them.
+  - Each post goes once. Failures are retried like emails; a post whose answer was lost waits for an admin to press
+    "Post again". "Send test" checks a link.
+- **Privacy:** a person is told a warning only as it shows in the meetings they may read, and not at all when it
+  doesn't show there. Private meetings never raise a warning, never show as evidence and are never posted.
+- The daily check, the emails and the posts run while `DIALO_AUTO_ANALYZE` is on (the default).
 
 ## Dashboard (analytics)
 
@@ -297,6 +404,32 @@ sees their own rep page.
 Talk numbers come from the transcript. They are kept once a meeting is analysed or its page is opened, so the dashboard
 never re-reads transcripts. A rep is matched to a speaker by name; when Dialo can't tell which speaker is the rep, it
 shows "—".
+
+## Trackers and cue cards
+
+A tracker is a topic the team follows across calls: a competitor, pricing, a product, an objection. Admins manage them
+on Settings > Trackers (`/settings/trackers`).
+- **A tracker has** a name and category, phrases (whole words, any case; up to 40, with plurals and synonyms as their
+  own phrases), an optional one-sentence description the AI also looks for, the people alerted, and an optional cue
+  card.
+- **Starters:** Competitors, Pricing, Security review, Next steps and Objections, each added with one press. Change
+  their phrases to fit your calls.
+- **After each analysis** Dialo finds every phrase in the transcript. For a tracker with a description, Claude checks
+  the transcript too (for calls analysed in the last day). Its match is kept only when the quote is in a transcript
+  line, and shows as "AI match".
+- **Past calls:** new and changed trackers apply to calls analysed from then on. "Scan past calls" looks for phrases
+  only; `dialo trackers-backfill --concepts` also runs the AI checks. Nobody is alerted about past calls.
+- **Where hits show:** a Trackers card on the meeting page, each moment with a play button, and a Trackers tile on the
+  Dashboard: calls per tracker, the change against the period before, and calls per week for eight weeks. A tracker
+  opens the calls behind it (`/analytics/trackers/{id}`). Colleagues' private meetings never count.
+- **Alerts:** the chosen people get a bell notice and, once Dialo's email is set up, an email. Each person hears once
+  per tracker and meeting, only about meetings they may open and that were analysed in the last day.
+- Deleting a tracker deletes its hits and its cue card log.
+
+**Cue cards** hold talking points, proof points and links to Dialo pages. While the transcript streams, a confirmed
+line that says one of a tracker's phrases shows its card on the meeting page, only to the person whose notetaker is in
+the call. A card shows at most once a minute per tracker, and drafts never set one off. After the call, the meeting's
+owner and admins see which cards were shown and when.
 
 ## Workspace
 
@@ -347,6 +480,25 @@ starting `hs_`, and their contact and company equivalents.
 Each field is written in its own update after Dialo's scores. So one field HubSpot refuses (for example a property
 that doesn't exist yet: run HubSpot setup) never blocks the meeting, tasks, scores or other fields.
 
+## Company context
+
+Admins describe their company on Settings → Company context, and the meeting analysis is written from it:
+- **Your company:** its name, the short name calls use for your side, and an optional line about what you do.
+- **Products:** a name, one line each, and field hints (facts worth pulling out, such as `number_of_vendors`).
+- **Meeting types:** discovery, demo, follow-up, renewal, QBR, RFP review, internal and other to start with, each
+  with the questions its notes answer. The AI picks the type; a question the call didn't cover says "Not
+  discussed". The answered questions also go in the recap email and the HubSpot note. On a meeting, anyone who may
+  act on it can pick another type and analyse it again (not while the call is going). The internal type can't be
+  removed: Home, Analytics and the CEO view leave internal meetings out of customer numbers and follow-ups.
+- **Words transcription should know:** product, company and customer names that are easy to mishear. "Add your
+  products and most-met accounts" suggests them. When `DIALO_KEYTERMS_FILE` is set, saving writes them to that file
+  (and Dialo writes it when it starts, if it isn't there yet); point the speech adapter's `STT_KEYTERMS_FILE` at the
+  same file and Deepgram Nova-3 receives them as key terms. Transcription takes about 450 tokens of terms, so the
+  page says when only the first ones fit.
+
+Each save is a new version, starting from version 1 (the built-in Atlas Systems context). Every analysis records the
+version it used, and the meeting's notes show it. Analyses made before versions existed still load.
+
 ## Emails
 
 Emails previews:
@@ -360,6 +512,21 @@ Everyone chooses what they receive. Nothing is sent until Microsoft 365 is set u
   Dialo's mailbox by an Exchange application access policy.
 - `DIALO_MAIL_SENDER`: the mailbox Dialo sends as.
 - `DIALO_PUBLIC_URL`: Dialo's address for links. `DIALO_EMAIL_LOGO_URL`: an https logo (optional).
+
+Or send through Gmail: set `DIALO_MAIL_TRANSPORT=gmail` and `DIALO_GMAIL_TOKEN_FILE` (a JSON file with `refresh_token`,
+`client_id` and `client_secret`) or `DIALO_GMAIL_TOKEN_JSON` (the same JSON as a string). Dialo trades the refresh token for
+a short-lived access token on every send and posts the message to the Gmail API. `DIALO_MAIL_SENDER` is optional there
+(Gmail only honours the authorised mailbox or one of its "send as" aliases). The Emails page shows which transport is active.
+
+The sign-in page's "Email me a code" sends a 6-digit one-time code through the same mail setup, to people who already
+have an active Dialo account (it never creates one). Without mail set up the page says so.
+
+`DIALO_MAIL_SENDER_NAME` is the From name (default "Dialo by Atlas Systems"); `DIALO_MAIL_REPLY_TO` adds a Reply-To only when set.
+Sample sign-in emails (a code, an invitation, a reset, all with made-up values) can be sent to yourself with
+`python -m dialo_intel.cli send-test-email --to you@company.com --kind otp|invite|reset|all`, or saved as HTML with `--save DIR`.
+When `DIALO_ALLOWED_EMAIL_DOMAINS` is set, codes are only made for (and accepted from) addresses on those domains.
+`python -m dialo_intel.cli require-password-change --email someone@company.com` makes an account (for example one with a
+temporary password) choose its own password at its next page; every other page redirects there until it does.
 
 If `DIALO_GRAPH_ENV_FILE` points at another app's file, Dialo also reads its names with the `DIALO_MS_ENV_PREFIX`
 prefix (as for sign-in), and the Emails page
@@ -397,6 +564,49 @@ person whose calendar holds it:
 **Follow-up templates:** each person can save one on Emails (tone, opening, next steps, booking link, sign-off), and
 Claude writes their customer follow-up drafts in it. Set `DIALO_SUPPORT_EMAIL` to show a support contact in the email
 footer.
+
+## Notes you can edit
+
+A meeting's AI notes can be corrected. Claude's analysis stays as it was saved; edits are kept beside it, each with
+who made it and when ("Edited by …").
+- **Who:** the meeting's owner or an admin edits. Anyone who may open the meeting can tick an action item done, on
+  the meeting page, Home, the digest or the account. A tick is shared with everyone who sees the item, and it stays
+  when the item's words change.
+- **What:** the summary, and each action item's task, owner and due date. Items can be removed or added (up to 10
+  per meeting). "Restore Dialo's summary" and "Restore Dialo's version" bring Claude's text back.
+- **Where edits show:** the meeting page, Home, Accounts, the digest, the weekly emails, "This week: what changed",
+  the Dashboard, Dialo AI, routines, prep emails, deal warnings and exports. Copies that leave Dialo (the recap email,
+  HubSpot and Teams recaps) also end the summary with who edited it.
+- Each edit is on the audit log by part (summary, action item, follow-up draft), never its words.
+
+**Improve with Dialo AI** (My notes, your own private notes) sends the text in the box, saved first, and the
+meeting's transcript to Claude. It keeps your structure and wording where they are right, corrects names, numbers
+and dates the transcript shows were noted wrongly, adds decisions, commitments and next steps, and ends each line it
+took from the call with "[from the call]". It needs a transcript and runs one at a time per person; a transcript over
+120,000 characters goes without its middle.
+
+**Earlier versions:** when Dialo AI improves your notes, or you restore a version, the text it replaces is kept
+under Earlier versions (up to 10 per note) and can be restored. They are as private as the note.
+
+**Export:** the meeting's "⋯" menu has "Notes (Markdown)" (`/meetings/{id}/notes.md`) and "Notes to print or save as
+PDF" (`/meetings/{id}/notes/print`, printed from the browser). Both hold the notes as people left them: summary, key
+points, decisions, action items with their ticks and who edited or added them, next steps and risks, with times in
+your zone. Anyone who may open the meeting may export, and each export is on the audit log.
+
+## Follow-up email
+
+Every analysed meeting has a customer follow-up draft, written in the rep's follow-up template. The rep sends it from
+their own mail app: **Dialo never emails customers itself.**
+- **Where:** the meeting's Follow-up email section, and the customer draft on Emails.
+- **Edit:** the meeting's owner or an admin edits the subject and body and saves the draft; "Restore Dialo's draft"
+  brings Claude's back. Others who may open the meeting see it read-only.
+- **Open in email** opens your mail app with the customer's addresses, the subject and the body. The addresses are
+  the invite's organiser and guests outside the company's domains, minus anyone who declined, up to 20. Mail apps cut
+  links over 2,000 characters, so then the button hides and the page says to copy instead.
+- **Copy subject and body** puts both on the clipboard. With JavaScript on, both follow what you type before you save.
+- **Mark as sent** keeps the draft as it was sent, and Undo opens it again. Home lists recent customer calls (the last
+  4 days) whose follow-up isn't marked sent or dismissed, each with Dismiss.
+- Saving, restoring, marking as sent, dismissing and reopening are on the audit log.
 
 ## Search, shortcuts and dictation
 
@@ -494,12 +704,45 @@ your meetings, one account's, or (for managers and admins) the team's, with your
 - Results are kept with their quotes and meeting links. Run now answers at once.
 - Start from a template: weekly deal risk review, competitor mentions this week, or follow-ups I owe.
 - Once Microsoft 365 mail is set up, each result can be emailed to you, once.
+- Times are in your own time zone and stay put across daylight-saving changes.
+
+**Time zones.** Dialo saves each person's time zone from their browser, or the one they choose on Profile. Routines
+run at their owner's local time, weekly emails go at 09:00 on Monday in each reader's zone (once per local week),
+prep emails show times in the reader's zone and recaps the meeting's date in the rep's zone (one recap goes to
+everyone on it), and "today" and "overdue" on the digest and account pages follow the reader's day. Until a
+person's zone is known, the server's zone is used (`TZ`; the production compose file sets it from `DIALO_TZ`, UTC by
+default). Zones need the machine's IANA time zone list (the Docker image has it); without one, Dialo logs a warning
+at start and Profile says it can't save a zone.
 
 ## Live notes
 
 During a live meeting, turn on Live notes on the meeting page. About every 90 seconds Dialo writes clean notes, the
 people and companies mentioned, action items and open questions, keeping only what the transcript supports. The final
 notes stay on the meeting page after the call.
+- **Who:** anyone who may open the meeting can turn them on or off. Turning them off keeps the notes so far.
+- **In every call:** on Profile → Live calls, each person picks "On" (they start by themselves when the notetaker
+  gets in), "Off" (turn them on during a call) or the team default. Admins set the team default on the same card; it
+  is off until set. Starting by themselves needs the recording planner (`DIALO_PLAN_RECORDINGS`, on by default).
+- **After the first update, Claude gets only the new lines:** those said since the last update, with the notes so
+  far and the agenda, never the whole transcript again. Quotes are still checked against the whole transcript.
+- **Limits:** updates never overlap, two run at once across Dialo, and a meeting gets at most 60 (about 90 minutes).
+  They stop after one last update when the meeting ends, or when the meeting can't be read for about 15 minutes.
+  After a restart, Dialo picks up the meetings whose live notes were on.
+
+## Agenda and time during a call
+
+Live notes show what the call should cover and how much time is left:
+- **Agenda:** the list in the calendar invite: bullets, numbers, the lines under an "Agenda" heading, or a "Topics:
+  a; b; c" line, up to 12 items. Links, dial-in numbers and passcodes are left out, and prose is not an agenda.
+  Without one, the prep brief's suggested agenda shows, marked as suggested.
+- **The invite is read only when the meeting engine passes its text on.** The engine's calendar rows don't carry it
+  today, so in practice the agenda is the suggested one.
+- **Still to cover:** the MEDDICC topics that earlier meetings with the account left unanswered, each with a question.
+- An item ticks itself ("Heard in the meeting") once the live notes show it was discussed, and stays ticked. During
+  the call, anyone who may open the meeting can tick or hide an item by hand; the marks are theirs, for that meeting.
+- **Time:** minutes left until the scheduled end when Dialo knows it, a nudge past halfway naming the agenda items
+  still open, and a warning in the last five minutes to agree next steps. Without a known end it shows how many
+  minutes the call has run.
 
 ## Real-time transcript and live pages
 
@@ -516,6 +759,9 @@ While the notetaker is in a meeting, the meeting page shows the transcript as it
 - **Limits:** each person may have 4 live streams open and the server 200 in all; a stream reconnects after 4 hours.
 - **Fallback:** if the feed can't be used, or the page shows Teams captions rather than Dialo's transcription, the
   page falls back to the updates below.
+- **Light checks while streaming:** the page asks `/meetings/{id}/live/state` for a short state token and fetches its
+  other parts only when it changes: the notetaker's state, an analysis starting, finishing or failing, new live
+  notes, or once a minute.
 
 Live pages (a meeting being recorded or analysed, and Live notetakers) update in place:
 - **What updates:** every 10 seconds (20 on Live notetakers) Dialo refreshes only the parts that change: status,
@@ -527,6 +773,30 @@ Live pages (a meeting being recorded or analysed, and Live notetakers) update in
   playing the recording or using a menu, it waits and offers "Show it" instead, so unsaved text is never lost.
 - **No idle work:** updates pause while the tab is hidden. When you've been signed out, the page says so rather than
   showing the sign-in form inside the page.
+
+## Live calls
+
+**Lobby alerts.** When your notetaker waits in a meeting's lobby, or needs help to get in, the bell says where to
+admit it: the Teams lobby (under Suspected threats), the Google Meet waiting list or the Zoom waiting room. It leaves
+after 15 minutes if nobody admits it. Each run gives one alert, marked read once the notetaker is in.
+- **By email:** Profile → Live calls → "Email me when my notetaker is waiting in a lobby" (off by default; it needs
+  Dialo's email set up). One email per run.
+- **Browser alerts:** "Turn on browser alerts" on the same card shows a new notetaker alert, mention or reply as a
+  notification on this computer while Dialo is open in a tab.
+- Lobby alerts come from the recording planner's pass, so they need `DIALO_PLAN_RECORDINGS` on (the default).
+- The prep email for a Teams call that another company hosts (or where Dialo can't tell) reminds you to admit the
+  notetaker.
+
+**Live now** on Home lists your own notetakers in meetings right now: what each is doing, when it started, and a
+link to the transcript. One waiting in a lobby or needing help comes first.
+
+**The meeting page during a call:**
+- The transcript opens on its newest lines and follows new ones. Scroll up to read and it keeps your place; a
+  "New lines ↓" button takes you back to the newest.
+- On screens wider than 640 px, the header (title and actions) and the Live bar stay at the top while you scroll.
+  Once you scroll, the header shrinks to the title and actions on one line. The tabs stay in view under them.
+- The Live bar says what the notetaker is doing. The meeting's owner or an admin can press "Stop the notetaker"
+  there; it asks first, because a stopped notetaker can't rejoin on its own.
 
 ## Sending the notetaker
 
@@ -540,10 +810,15 @@ Live pages (a meeting being recorded or analysed, and Live notetakers) update in
 - **Why it wasn't recorded:** when the meeting platform turns the notetaker away before anyone sees a request (for
   example a Google Meet whose access setting doesn't let guests ask to join), the meeting says so and what to change,
   instead of blaming someone in the meeting.
+- **A cap on notetakers at once.** Every notetaker is a browser on the server, so `DIALO_MAX_LIVE_NOTETAKERS`
+  (default 4, 0 for no limit) caps how many are in meetings at once across everyone. At the cap, Send notetaker,
+  Send now and Send again say "Dialo is at capacity", and the planner leaves a meeting starting within 5 minutes
+  unarmed with the same reason under "Not recorded"; it arms it on a later pass once a notetaker leaves.
 
 ## Settings
 
-**Profile** holds your name, how many notetakers you may have at once, and your webhook:
+**Profile** holds your name, how many notetakers you may have at once, your time zone (your browser's until you
+choose one), and your webhook:
 - Choose which events are sent: meeting completed (the default), meeting started, every status change, notetaker
   failed.
 - Events are signed. `X-Webhook-Signature` is `sha256=` followed by the HMAC of `timestamp.body` with your secret, and
@@ -556,6 +831,12 @@ Live pages (a meeting being recorded or analysed, and Live notetakers) update in
 **AI models** (admins) sets the Claude model and time limit for meeting analysis and for Dialo AI (Chat and Quick ask). Choose
 sonnet, opus, haiku or a full `claude-…` id. Changes apply from the next call, and **Test** makes one small call. The
 page also shows the meeting engine's transcription state (read-only).
+- It names the back end Dialo's AI runs on and its data terms: the Claude API when a key is set (commercial terms,
+  not used for training), else Claude Code on this machine (a subscription under consumer terms: check them before
+  recording customer calls). `DIALO_LLM=api` or `cli` forces one.
+- **Test** goes through that same back end and the same model analysis uses (on the Claude API, Opus until an admin
+  chooses another), and reports which one answered, the model and the time taken. A failed Claude API test says
+  why, for example a refused key.
 
 **System health** (admins) runs read-only checks with short time limits:
 - the engine's gateway, account service and meeting service: timings, transcription and storage state, the
@@ -564,6 +845,28 @@ page also shows the meeting engine's transcription state (read-only).
   two lines are read)
 - each person's calendar sync, with links removed from errors
 - the recording planner, automatic analysis, email set-up, and free disk space
+- Configuration: email, the AI back end and its data terms, HubSpot and dictation's speech-to-text, each with the
+  reason when it isn't set up (Dialo logs the same lines when it starts, never a secret)
+- live notetakers against `DIALO_MAX_LIVE_NOTETAKERS`, with a warning at capacity, and each background loop's last
+  pass (a loop with no pass for three times its interval, or longer for loops that wait on Claude or send emails,
+  shows as stalled)
+- the engine's three services are probed side by side, so a slow engine holds the page up for one probe's time
+  limit, not three
+
+**Error messages.** When the meeting service, the account service or Dialo AI fails, pages show one plain sentence
+with a next step, for example "Dialo can't reach its meeting service right now. Try again in a minute; if it keeps
+happening, tell your admin." The technical detail goes to Dialo's log (and a failed analysis's detail to System
+health). Invite answers and the notetaker's timeline read as words too ("No reply", "Maybe"), and the timeline's last
+step says why the notetaker left.
+
+**Readiness.** `/readyz` opens without a session for an uptime monitor or a container health check (the image's own
+health check still calls `/healthz`, which only says the web app answers). It answers 200
+when Dialo's database takes a write lock within 2 s, the engine's gateway answers within 2 s and no background loop
+has stalled, else 503 with the failing check's name (no addresses or secrets). With `DIALO_EXIT_WHEN_STALLED=1`
+Dialo stops itself when a loop stalls, so its container restarts. On stop, Dialo takes no new work and waits up to
+22 s for its background workers to finish the pass they are in; emails a stop cut off mid-send are marked on Emails
+at the next start. Unusable `DIALO_*` numbers and true/false values stop Dialo at start with a message naming the
+setting.
 
 **MCP** lists the engine's 14 tools and gives copy-paste settings for Claude Code, Claude Desktop, Cursor and VS Code.
 Paste a Dialo API key where the settings say `<your Dialo API key>`.
@@ -578,7 +881,7 @@ that don't include one. Jitsi links (meet.jit.si) work too.
 - the meeting notetaker
 - the calendar
 - HubSpot (live or preview only)
-- Claude
+- Claude: which back end (Claude API or a Claude Code subscription) and its data terms
 - Microsoft 365 (not connected yet)
 - sign-in
 
@@ -599,9 +902,12 @@ Every screen has the same frame:
   (and API keys, for admins), Settings, Keyboard shortcuts and Sign out.
 - **Settings** is one page of cards, one per settings page. Everyone gets Profile, Connections, Calendar and
   recording rule, Emails you receive, and MCP. Admins also get an Admin group: Users, Live notetakers, AI fields,
-  AI models and System health. A card shows only to people its page lets in, the same check the page makes.
+  AI models, System health and Audit log. A card shows only to people its page lets in, the same check the page makes.
 - **Dialo AI** is one menu line with two ways in, switched at the top of the page: **Chat** (a conversation with
-  memory, files and dictation) and **Quick ask** (one question across the meeting reports, kept as a history).
+  memory, files and dictation) and **Quick ask** (one question across every meeting you can see, kept as a history).
+  Both read the 40 reports and the transcript moments that best match the question, narrowed to any period or
+  account it names ("last month", "Acme"); Quick ask says "Answered from N of M meetings". When Claude is busy a
+  question waits its turn and the page shows its place.
 - Rarely used actions sit behind a "⋯" button: on a meeting, Download, Re-analyse, Make private and Rename or
   delete (Share is the main action; Analyse while there are no notes yet); the same on a chat, a routine and the
   Workspace. Developer and admin sections (webhook, API keys, technical settings, email template, automatic
@@ -723,6 +1029,11 @@ In `deploy/transcription/.env`, set `COMPUTE_TYPE=float16`.
   confirms "Send mine anyway".
 - Teams' default policy for outside bots is "require approval before joining". In a customer's Teams meeting the
   notetaker may wait in the lobby until someone admits it.
+- The live agenda and the prep email's "Agenda from the invite" come from the invite text only when the meeting
+  engine passes it on. The engine's calendar rows don't carry it today, so live notes use the prep brief's suggested
+  agenda, and the prep email has no invite agenda.
+- Dialo posts to Teams channels through a Workflows link. It does not post into a Teams meeting's chat.
+- Tracker alerts go by email and the bell, not to Teams.
 
 - After Windows restarts, check the engine. If this machine's Ubuntu also runs its own Docker, that Docker can take
   over the Docker socket inside WSL, so `docker` in WSL no longer reaches Docker Desktop. The engine's bot launcher
